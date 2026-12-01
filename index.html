@@ -579,11 +579,16 @@ tr:hover td{background:var(--bg-hover)}
       </div>
       <div class="chart-box">
         <div class="chart-title" style="margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <span><span data-asset="base">NDX</span> 滾動年化歷史波動率（HV）</span>
             <label style="display:flex;align-items:center;gap:5px;font-size:0.78rem;color:var(--text-dim);font-weight:normal;cursor:pointer">
-              <input type="checkbox" id="hv-fwd-ret" checked onchange="drawHVChart()">往後1年報酬率
+              <input type="checkbox" id="hv-fwd-ret" checked onchange="drawHVChart()">往後報酬率
             </label>
+            <select id="hv-fwd-yr" style="font-size:0.75rem" onchange="drawHVChart()">
+              <option value="1" selected>1年</option>
+              <option value="3">3年年化</option>
+              <option value="5">5年年化</option>
+            </select>
           </div>
           <span id="hv-latest" style="font-size:0.75rem;color:var(--text-dim);font-weight:normal"></span>
         </div>
@@ -5596,6 +5601,13 @@ function drawHVChart(xMinArg, xMaxArg) {
   const xMin = xMinArg || dates[0];
   const xMax = xMaxArg || dates[N - 1];
   const showFwdRet = document.getElementById('hv-fwd-ret')?.checked ?? true;
+  const yrSel = document.getElementById('hv-fwd-yr');
+  const fwdYrs = parseInt(yrSel?.value || '1', 10) || 1;
+  if (yrSel) {
+    yrSel.disabled = !showFwdRet;
+    yrSel.style.opacity = showFwdRet ? '1' : '0.45';
+  }
+  const fwdLabel = fwdYrs === 1 ? '往後1年報酬率' : `往後${fwdYrs}年年化報酬`;
   const { fullVol, latest } = computeHVSnapshot(ndxR);
 
   // Prefix sums for O(1) window variance and forward cumulative return queries
@@ -5608,7 +5620,7 @@ function drawHVChart(xMinArg, xMaxArg) {
     prefLog[i + 1] = prefLog[i] + Math.log(Math.max(1e-12, 1 + ndxR[i]));
   }
 
-  // Forward 1-year target index for each date (calendar +1 year ≈ 252 trading days for equities, ~365 days for 24/7 assets)
+  // Forward N-year target index for each date (calendar +fwdYrs years ≈ 252*N trading days for equities, ~365*N days for 24/7 assets)
   const fwdIdx = new Int32Array(N);
   fwdIdx.fill(-1);
   if (showFwdRet) {
@@ -5616,7 +5628,7 @@ function drawHVChart(xMinArg, xMaxArg) {
     for (let t = 0; t < N; t++) {
       if (t > 0 && dates[t] < dates[t - 1]) j = t + 1;
       if (j <= t) j = t + 1;
-      const targetDate = (parseInt(dates[t].slice(0, 4), 10) + 1) + dates[t].slice(4);
+      const targetDate = (parseInt(dates[t].slice(0, 4), 10) + fwdYrs) + dates[t].slice(4);
       while (j < N && dates[j] < targetDate) j++;
       if (j < N) fwdIdx[t] = j;
     }
@@ -5643,11 +5655,13 @@ function drawHVChart(xMinArg, xMaxArg) {
     if (showFwdRet) {
       const j = fwdIdx[t];
       if (j >= 0) {
-        const ret = (Math.exp(prefLog[j + 1] - prefLog[t + 1]) - 1) * 100;
-        fwdRetSeries.push({ x: dates[t], y: ret, endDate: dates[j] });
+        const cumLog = prefLog[j + 1] - prefLog[t + 1];
+        const annRet = (Math.exp(cumLog / fwdYrs) - 1) * 100;
+        const cumRet = (Math.exp(cumLog) - 1) * 100;
+        fwdRetSeries.push({ x: dates[t], y: annRet, cumRet, endDate: dates[j] });
         hasFwdRet = true;
       } else {
-        fwdRetSeries.push({ x: dates[t], y: null, endDate: null });
+        fwdRetSeries.push({ x: dates[t], y: null, cumRet: null, endDate: null });
       }
     }
   };
@@ -5700,7 +5714,7 @@ function drawHVChart(xMinArg, xMaxArg) {
 
   if (drawFwd) {
     datasets.push({
-      label: '往後1年報酬率（綠+／紅-）',
+      label: `${fwdLabel}（綠+／紅-）`,
       data: fwdRetSeries,
       yAxisID: 'yRet',
       borderColor: '#4ade80',
@@ -5803,10 +5817,14 @@ function drawHVChart(xMinArg, xMaxArg) {
             },
             label: c => {
               if (c.dataset.yAxisID === 'yRet') {
-                if (c.raw?.y == null) return '往後1年報酬率: —（未滿1年）';
+                if (c.raw?.y == null) return `${fwdLabel}: —（未滿${fwdYrs}年）`;
                 const sign = c.raw.y >= 0 ? '+' : '';
                 const endStr = c.raw.endDate ? `（→ ${c.raw.endDate}）` : '';
-                return `往後1年報酬率: ${sign}${c.raw.y.toFixed(1)}%${endStr}`;
+                if (fwdYrs > 1 && c.raw.cumRet != null) {
+                  const cSign = c.raw.cumRet >= 0 ? '+' : '';
+                  return `${fwdLabel}: ${sign}${c.raw.y.toFixed(1)}%｜累積 ${cSign}${c.raw.cumRet.toFixed(1)}%${endStr}`;
+                }
+                return `${fwdLabel}: ${sign}${c.raw.y.toFixed(1)}%${endStr}`;
               }
               return c.raw?.y != null ? `${c.dataset.label}: ${c.raw.y.toFixed(1)}%` : '—';
             },
