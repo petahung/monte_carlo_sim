@@ -579,7 +579,12 @@ tr:hover td{background:var(--bg-hover)}
       </div>
       <div class="chart-box">
         <div class="chart-title" style="margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-          <span><span data-asset="base">NDX</span> 滾動年化歷史波動率（HV）</span>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <span><span data-asset="base">NDX</span> 滾動年化歷史波動率（HV）</span>
+            <label style="display:flex;align-items:center;gap:5px;font-size:0.78rem;color:var(--text-dim);font-weight:normal;cursor:pointer">
+              <input type="checkbox" id="hv-fwd-ret" checked onchange="drawHVChart()">往後1年報酬率
+            </label>
+          </div>
           <span id="hv-latest" style="font-size:0.75rem;color:var(--text-dim);font-weight:normal"></span>
         </div>
         <canvas id="hv-chart" height="160"></canvas>
@@ -5590,37 +5595,69 @@ function drawHVChart(xMinArg, xMaxArg) {
   const { N, dates, ndxR } = D;
   const xMin = xMinArg || dates[0];
   const xMax = xMaxArg || dates[N - 1];
+  const showFwdRet = document.getElementById('hv-fwd-ret')?.checked ?? true;
   const { fullVol, latest } = computeHVSnapshot(ndxR);
 
-  // Prefix sums for O(1) window variance queries
-  const prefS  = new Float64Array(N + 1);
-  const prefS2 = new Float64Array(N + 1);
+  // Prefix sums for O(1) window variance and forward cumulative return queries
+  const prefS   = new Float64Array(N + 1);
+  const prefS2  = new Float64Array(N + 1);
+  const prefLog = new Float64Array(N + 1);
   for (let i = 0; i < N; i++) {
-    prefS[i + 1]  = prefS[i]  + ndxR[i];
-    prefS2[i + 1] = prefS2[i] + ndxR[i] * ndxR[i];
+    prefS[i + 1]   = prefS[i]   + ndxR[i];
+    prefS2[i + 1]  = prefS2[i]  + ndxR[i] * ndxR[i];
+    prefLog[i + 1] = prefLog[i] + Math.log(Math.max(1e-12, 1 + ndxR[i]));
+  }
+
+  // Forward 1-year target index for each date (calendar +1 year ≈ 252 trading days for equities, ~365 days for 24/7 assets)
+  const fwdIdx = new Int32Array(N);
+  fwdIdx.fill(-1);
+  if (showFwdRet) {
+    let j = 1;
+    for (let t = 0; t < N; t++) {
+      if (t > 0 && dates[t] < dates[t - 1]) j = t + 1;
+      if (j <= t) j = t + 1;
+      const targetDate = (parseInt(dates[t].slice(0, 4), 10) + 1) + dates[t].slice(4);
+      while (j < N && dates[j] < targetDate) j++;
+      if (j < N) fwdIdx[t] = j;
+    }
   }
 
   const STEP = N <= 1500 ? 1 : N <= 5000 ? 3 : 5;
   const hvSeries = HV_WINDOWS.map(() => []);
+  const fwdRetSeries = [];
+  let hasFwdRet = false;
 
   const pushPoint = (t) => {
     for (let wi = 0; wi < HV_WINDOWS.length; wi++) {
       const W = HV_WINDOWS[wi].days;
-      if (t < W - 1) continue;
+      if (t < W - 1) {
+        hvSeries[wi].push({ x: dates[t], y: null });
+        continue;
+      }
       const a = t - W + 1, b = t + 1;
       const meanR = (prefS[b] - prefS[a]) / W;
       const varP  = Math.max(0, (prefS2[b] - prefS2[a]) / W - meanR * meanR);
       const hv    = Math.sqrt((varP * W / (W - 1)) * 252) * 100;
       hvSeries[wi].push({ x: dates[t], y: hv });
     }
+    if (showFwdRet) {
+      const j = fwdIdx[t];
+      if (j >= 0) {
+        const ret = (Math.exp(prefLog[j + 1] - prefLog[t + 1]) - 1) * 100;
+        fwdRetSeries.push({ x: dates[t], y: ret, endDate: dates[j] });
+        hasFwdRet = true;
+      } else {
+        fwdRetSeries.push({ x: dates[t], y: null, endDate: null });
+      }
+    }
   };
 
   let lastT = -1;
-  for (let t = HV_WINDOWS[0].days - 1; t < N; t += STEP) {
+  for (let t = 0; t < N; t += STEP) {
     pushPoint(t);
     lastT = t;
   }
-  if (N - 1 > lastT && N - 1 >= HV_WINDOWS[0].days - 1) {
+  if (N - 1 > lastT) {
     pushPoint(N - 1);
   }
 
@@ -5634,64 +5671,145 @@ function drawHVChart(xMinArg, xMaxArg) {
     latestEl.innerHTML = '最新：' + parts.join(' ｜ ');
   }
 
+  const drawFwd = showFwdRet && hasFwdRet;
+  const datasets = [
+    {
+      label: `全樣本均值 (${fullVol.toFixed(1)}%)`,
+      data: [{ x: xMin, y: fullVol }, { x: xMax, y: fullVol }],
+      yAxisID: 'yHV',
+      borderColor: '#64748b',
+      borderWidth: 1.3,
+      borderDash: [5, 4],
+      pointRadius: 0,
+      fill: false,
+      order: 10,
+    },
+    ...HV_WINDOWS.map((w, wi) => ({
+      label: w.label,
+      data: hvSeries[wi],
+      yAxisID: 'yHV',
+      borderColor: w.color,
+      borderWidth: w.width,
+      pointRadius: 0,
+      tension: 0.2,
+      fill: false,
+      order: HV_WINDOWS.length - wi,
+      spanGaps: false,
+    })),
+  ];
+
+  if (drawFwd) {
+    datasets.push({
+      label: '往後1年報酬率（綠+／紅-）',
+      data: fwdRetSeries,
+      yAxisID: 'yRet',
+      borderColor: '#4ade80',
+      backgroundColor: 'rgba(74, 222, 128, 0.20)',
+      borderWidth: 1.1,
+      pointRadius: 0,
+      pointHoverBorderColor: ctx => (ctx.raw?.y ?? 0) >= 0 ? '#4ade80' : '#ef4444',
+      pointHoverBackgroundColor: ctx => (ctx.raw?.y ?? 0) >= 0 ? 'rgba(74, 222, 128, 0.35)' : 'rgba(239, 68, 68, 0.35)',
+      tension: 0.15,
+      spanGaps: false,
+      order: 20,
+      fill: {
+        target: 'origin',
+        above: 'rgba(74, 222, 128, 0.20)',
+        below: 'rgba(239, 68, 68, 0.24)',
+      },
+      segment: {
+        borderColor: ctx => {
+          const y0 = ctx.p0.parsed.y, y1 = ctx.p1.parsed.y;
+          if (y0 == null || y1 == null) return 'transparent';
+          return (y0 + y1) / 2 >= 0 ? 'rgba(74, 222, 128, 0.55)' : 'rgba(239, 68, 68, 0.60)';
+        },
+      },
+    });
+  }
+
+  const scales = {
+    x: {
+      type: 'time',
+      time: { unit: 'year', displayFormats: { year: 'yyyy' } },
+      min: xMin, max: xMax, offset: false,
+      ticks: { color: _tc, maxTicksLimit: 15, source: 'auto' },
+      grid: { display: false },
+    },
+    yHV: {
+      position: 'left',
+      min: 0,
+      afterFit(s) { s.width = 56; },
+      title: { display: true, text: '年化波動率 HV (%)', color: _lc, font: { size: 10 } },
+      ticks: { color: _lc, callback: v => v.toFixed(0) + '%' },
+      grid: { color: _gc },
+    },
+  };
+
+  if (drawFwd) {
+    scales.yRet = {
+      position: 'right',
+      afterFit(s) { s.width = 46; },
+      ticks: {
+        color: _tc,
+        callback: v => Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + 'k%' : Math.round(v) + '%',
+      },
+      grid: { drawOnChartArea: false },
+    };
+  }
+
   if (CHARTS.hv) CHARTS.hv.destroy();
   CHARTS.hv = new Chart(document.getElementById('hv-chart'), {
     type: 'line',
-    data: {
-      datasets: [
-        {
-          label: `全樣本均值 (${fullVol.toFixed(1)}%)`,
-          data: [{ x: xMin, y: fullVol }, { x: xMax, y: fullVol }],
-          yAxisID: 'yHV',
-          borderColor: '#64748b',
-          borderWidth: 1.3,
-          borderDash: [5, 4],
-          pointRadius: 0,
-          fill: false,
-          order: 10,
-        },
-        ...HV_WINDOWS.map((w, wi) => ({
-          label: w.label,
-          data: hvSeries[wi],
-          yAxisID: 'yHV',
-          borderColor: w.color,
-          borderWidth: w.width,
-          pointRadius: 0,
-          tension: 0.2,
-          fill: false,
-          order: HV_WINDOWS.length - wi,
-          spanGaps: false,
-        })),
-      ],
-    },
+    data: { datasets },
     options: {
       animation: false,
       responsive: true,
       interaction: { mode: 'index', intersect: false },
-      layout: { padding: { right: 46 } },
-      scales: {
-        x: {
-          type: 'time',
-          time: { unit: 'year', displayFormats: { year: 'yyyy' } },
-          min: xMin, max: xMax, offset: false,
-          ticks: { color: _tc, maxTicksLimit: 15, source: 'auto' },
-          grid: { display: false },
-        },
-        yHV: {
-          position: 'left',
-          min: 0,
-          afterFit(s) { s.width = 56; },
-          title: { display: true, text: '年化波動率 HV (%)', color: _lc, font: { size: 10 } },
-          ticks: { color: _lc, callback: v => v.toFixed(0) + '%' },
-          grid: { color: _gc },
-        },
-      },
+      layout: { padding: { right: drawFwd ? 0 : 46 } },
+      scales,
       plugins: {
         legend: { labels: { color: _lc, boxWidth: 10, font: { size: 11 } } },
+        ...(drawFwd ? {
+          annotation: {
+            annotations: {
+              zeroRet: {
+                type: 'line',
+                yScaleID: 'yRet',
+                yMin: 0,
+                yMax: 0,
+                borderColor: 'rgba(148, 163, 184, 0.45)',
+                borderWidth: 1,
+                borderDash: [3, 3],
+              },
+            },
+          },
+        } : {}),
         tooltip: {
           callbacks: {
-            title: items => items[0]?.raw?.x?.slice(0, 10) ?? '',
-            label: c => c.raw?.y != null ? `${c.dataset.label}: ${c.raw.y.toFixed(1)}%` : '—',
+            title: items => (items.find(it => it.dataset.data.length > 2) || items[0])?.raw?.x?.slice(0, 10) ?? '',
+            labelColor: c => {
+              if (c.dataset.yAxisID === 'yRet') {
+                if (c.raw?.y == null) return { borderColor: '#64748b', backgroundColor: 'rgba(100,116,139,0.25)' };
+                const pos = c.raw.y >= 0;
+                return {
+                  borderColor: pos ? '#4ade80' : '#ef4444',
+                  backgroundColor: pos ? 'rgba(74, 222, 128, 0.45)' : 'rgba(239, 68, 68, 0.45)',
+                };
+              }
+              return {
+                borderColor: c.dataset.borderColor,
+                backgroundColor: c.dataset.backgroundColor || c.dataset.borderColor,
+              };
+            },
+            label: c => {
+              if (c.dataset.yAxisID === 'yRet') {
+                if (c.raw?.y == null) return '往後1年報酬率: —（未滿1年）';
+                const sign = c.raw.y >= 0 ? '+' : '';
+                const endStr = c.raw.endDate ? `（→ ${c.raw.endDate}）` : '';
+                return `往後1年報酬率: ${sign}${c.raw.y.toFixed(1)}%${endStr}`;
+              }
+              return c.raw?.y != null ? `${c.dataset.label}: ${c.raw.y.toFixed(1)}%` : '—';
+            },
           },
         },
       },
