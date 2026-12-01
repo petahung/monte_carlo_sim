@@ -2271,7 +2271,7 @@ f*：最優下注比例　b：賠率　p：勝率　q = 1−p</div>
     <div>本工具僅供學術研究與教育用途，不構成任何投資建議、要約或招攬。模擬結果基於歷史資料，不代表未來表現。</div>
     <div>槓桿投資涉及高度風險，可能導致損失超過本金，投資前請諮詢合格的財務顧問。</div>
     <div>For educational and research purposes only. Not investment advice. Leveraged instruments involve substantial risk and may result in losses exceeding initial capital. Past performance does not guarantee future results.</div>
-    <div style="margin-top:6px;color:var(--text-muted)">© 2026 Peta Hung · NDX Monte Carlo Simulator · All rights reserved · 本工具由 Claude (Anthropic) 協作開發</div>
+    <div style="margin-top:6px;color:var(--text-muted)">© 2026 Peta Hung · <span data-asset="base">NDX</span> Monte Carlo Simulator · All rights reserved · 本工具由 Claude (Anthropic) 協作開發</div>
   </div>
 
 </div><!-- /main -->
@@ -2867,7 +2867,7 @@ async function buildPrintCanvas(tabId) {
   const tabNames = { res:'模擬結果', cmp:'比較分析', dat:'歷史資料' };
   const hdr = document.createElement('div');
   hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid #1f2937;margin-bottom:8px';
-  hdr.innerHTML = `<span style="font-size:13px;font-weight:700;color:#60a5fa">NDX Monte Carlo — ${tabNames[tabId]||tabId}</span><span style="font-size:9px;color:#4b5563">${new Date().toLocaleDateString('zh-TW')}</span>`;
+  hdr.innerHTML = `<span style="font-size:13px;font-weight:700;color:#60a5fa">${ASSET_META.base} Monte Carlo — ${tabNames[tabId]||tabId}</span><span style="font-size:9px;color:#4b5563">${new Date().toLocaleDateString('zh-TW')}</span>`;
   wrap.appendChild(hdr);
 
   // Param summary (not shown for comparison or historical data tab)
@@ -2954,7 +2954,7 @@ async function buildPrintCanvas(tabId) {
       clone.style.marginBottom = '8px';
       wrap.appendChild(clone);
     }
-    for (const [id, title] of [['ann-chart','NDX 年度報酬率'],['m2-chart','USD M2'],['rf-chart','無風險利率'],['kelly-chart','Kelly Fraction']]) {
+    for (const [id, title] of [['ann-chart',`${ASSET_META.base} 年度報酬率`],['m2-chart','USD M2'],['rf-chart','無風險利率'],['kelly-chart','Kelly Fraction']]) {
       const box = chartBox(title, await hiResImg(id));
       if (box) wrap.appendChild(box);
     }
@@ -2965,9 +2965,9 @@ async function buildPrintCanvas(tabId) {
   rptFooter.style.cssText = 'margin-top:14px;padding-top:8px;border-top:1px solid #1f2937;font-size:7.5px;color:#374151;line-height:1.7;text-align:center';
   rptFooter.innerHTML = `
     <div style="color:#4b5563;font-weight:600;margin-bottom:2px">⚠ 風險聲明 · Risk Disclaimer</div>
-    <div>本報告由 NDX Monte Carlo Simulator 自動產生，僅供學術研究與教育用途，不構成任何投資建議或要約。槓桿投資涉及高度風險，可能導致損失超過本金。</div>
+    <div>本報告由 ${ASSET_META.base} Monte Carlo Simulator 自動產生，僅供學術研究與教育用途，不構成任何投資建議或要約。槓桿投資涉及高度風險，可能導致損失超過本金。</div>
     <div>This report is for educational and research purposes only and does not constitute investment advice. Leveraged instruments involve substantial risk and may result in losses exceeding initial capital. Past performance does not guarantee future results.</div>
-    <div style="margin-top:4px">© 2026 Peta Hung · NDX Monte Carlo Simulator · All rights reserved · 本工具由 Claude (Anthropic) 協作開發</div>`;
+    <div style="margin-top:4px">© 2026 Peta Hung · ${ASSET_META.base} Monte Carlo Simulator · All rights reserved · 本工具由 Claude (Anthropic) 協作開發</div>`;
   wrap.appendChild(rptFooter);
 
   document.body.appendChild(wrap);
@@ -2987,7 +2987,8 @@ async function exportReport(tabId, fmt) {
     const canvas = await buildPrintCanvas(tabId);
     const imgData = canvas.toDataURL('image/png');
     const tabNames = { res:'模擬結果', cmp:'比較分析', dat:'歷史資料' };
-    const filename = `NDX_${tabNames[tabId]||tabId}_${new Date().toISOString().slice(0,10)}`;
+    const safeAsset = (ASSET_META.base || 'NDX').replace(/[^A-Za-z0-9._-]/g, '') || 'asset';
+    const filename = `${safeAsset}_${tabNames[tabId]||tabId}_${new Date().toISOString().slice(0,10)}`;
     if (fmt === 'png') {
       const a = document.createElement('a');
       a.href = imgData; a.download = filename + '.png'; a.click();
@@ -5950,11 +5951,17 @@ function kellyAnimDraw(idx) {
 
   // ── 固定 β 垂直線：β=1, 2, 3 ──
   const FIXED = [
-    { b: 1, name: 'NDX',   sub: '1×', color: '#94a3b8' },
-    { b: 2, name: 'NDX2L', sub: '2×', color: '#fb923c' },
-    { b: 3, name: 'NDX3L', sub: '3×', color: '#f87171' },
+    { b: 1, name: ASSET_META.base, sub: '1×', color: '#94a3b8' },
+    { b: 2, name: ASSET_META.lev2, sub: '2×', color: '#fb923c' },
+    { b: 3, name: ASSET_META.lev3, sub: '3×', color: '#f87171' },
   ];
-  for (const { b, name, sub, color } of FIXED) {
+  ctx.font = 'bold 10px sans-serif';
+  const stepW = cw / BMAX;
+  const lblWidths = FIXED.map(item => ctx.measureText(item.name).width);
+  const crowded = (lblWidths[0] / 2 + lblWidths[1] / 2 + 4 > stepW)
+               || (lblWidths[1] / 2 + lblWidths[2] / 2 + 4 > stepW);
+
+  FIXED.forEach(({ b, name, sub, color }, i) => {
     const x = xOf(b);
     const v = curve(b);
     // 垂直虛線
@@ -5966,12 +5973,23 @@ function kellyAnimDraw(idx) {
     // 曲線上的點
     ctx.beginPath(); ctx.arc(x, yOf(v), 4, 0, Math.PI * 2);
     ctx.fillStyle = color; ctx.fill();
-    // 標籤：畫在 y=1/4 高度處
-    ctx.fillStyle = color; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(name, x, PAD.t + ch * 0.75);
-    ctx.font = '10px sans-serif';
-    ctx.fillText(sub, x, PAD.t + ch * 0.75 + 12);
-  }
+    // 標籤：空間足夠時單列顯示；較窄或名稱較長時錯開三行避免重疊
+    ctx.fillStyle = color; ctx.textAlign = 'center';
+    if (!crowded) {
+      const tx = Math.max(PAD.l + lblWidths[i] / 2 + 2, Math.min(PAD.l + cw - lblWidths[i] / 2 - 2, x));
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillText(name, tx, PAD.t + ch * 0.75);
+      ctx.font = '10px sans-serif';
+      ctx.fillText(sub, tx, PAD.t + ch * 0.75 + 12);
+    } else {
+      const label = `${name} (${sub})`;
+      ctx.font = 'bold 10px sans-serif';
+      const tw = ctx.measureText(label).width;
+      const tx = Math.max(PAD.l + tw / 2 + 2, Math.min(PAD.l + cw - tw / 2 - 2, x));
+      const ty = PAD.t + ch - 40 + i * 15;
+      ctx.fillText(label, tx, ty);
+    }
+  });
 
   // ── 軸標籤 ──
   ctx.fillStyle = _T.axis; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'right';
