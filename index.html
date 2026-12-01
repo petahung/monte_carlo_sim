@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
@@ -576,6 +576,13 @@ tr:hover td{background:var(--bg-hover)}
       <div class="chart-box">
         <div class="chart-title" style="margin-bottom:8px">無風險利率（年化）</div>
         <canvas id="rf-chart" height="160"></canvas>
+      </div>
+      <div class="chart-box">
+        <div class="chart-title" style="margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <span><span data-asset="base">NDX</span> 滾動年化歷史波動率（HV）</span>
+          <span id="hv-latest" style="font-size:0.75rem;color:var(--text-dim);font-weight:normal"></span>
+        </div>
+        <canvas id="hv-chart" height="160"></canvas>
       </div>
       <div class="chart-box">
         <div class="chart-title" style="margin-bottom:8px;display:flex;align-items:center;gap:12px">
@@ -5543,8 +5550,152 @@ function renderDataTab() {
     }
   });
 
+  drawHVChart(xMin, xMax);
   drawKellyChart(xMin, xMax);
   initKellyAnim();
+}
+
+const HV_WINDOWS = [
+  { days: 21,  label: '21日（1月）',  short: '21日',  color: '#38bdf8', width: 1.1 },
+  { days: 63,  label: '63日（3月）',  short: '63日',  color: '#f59e0b', width: 1.4 },
+  { days: 125, label: '125日（6月）', short: '125日', color: '#a855f7', width: 1.8 },
+  { days: 252, label: '252日（1年）', short: '252日', color: '#ef4444', width: 2.0 },
+];
+
+function computeHVSnapshot(ndxR) {
+  const N = ndxR.length;
+  let sum = 0;
+  for (let i = 0; i < N; i++) sum += ndxR[i];
+  const mean = sum / N;
+  let sq = 0;
+  for (let i = 0; i < N; i++) { const d = ndxR[i] - mean; sq += d * d; }
+  const fullVol = N > 0 ? Math.sqrt((sq / N) * 252) * 100 : 0;
+
+  const latest = {};
+  for (const { days: W } of HV_WINDOWS) {
+    if (N < W) { latest[W] = null; continue; }
+    let s = 0;
+    for (let i = N - W; i < N; i++) s += ndxR[i];
+    const m = s / W;
+    let v = 0;
+    for (let i = N - W; i < N; i++) { const d = ndxR[i] - m; v += d * d; }
+    latest[W] = Math.sqrt((v / (W - 1)) * 252) * 100;
+  }
+  return { fullVol, latest };
+}
+
+function drawHVChart(xMinArg, xMaxArg) {
+  if (!D) return;
+  const { N, dates, ndxR } = D;
+  const xMin = xMinArg || dates[0];
+  const xMax = xMaxArg || dates[N - 1];
+  const { fullVol, latest } = computeHVSnapshot(ndxR);
+
+  // Prefix sums for O(1) window variance queries
+  const prefS  = new Float64Array(N + 1);
+  const prefS2 = new Float64Array(N + 1);
+  for (let i = 0; i < N; i++) {
+    prefS[i + 1]  = prefS[i]  + ndxR[i];
+    prefS2[i + 1] = prefS2[i] + ndxR[i] * ndxR[i];
+  }
+
+  const STEP = N <= 1500 ? 1 : N <= 5000 ? 3 : 5;
+  const hvSeries = HV_WINDOWS.map(() => []);
+
+  const pushPoint = (t) => {
+    for (let wi = 0; wi < HV_WINDOWS.length; wi++) {
+      const W = HV_WINDOWS[wi].days;
+      if (t < W - 1) continue;
+      const a = t - W + 1, b = t + 1;
+      const meanR = (prefS[b] - prefS[a]) / W;
+      const varP  = Math.max(0, (prefS2[b] - prefS2[a]) / W - meanR * meanR);
+      const hv    = Math.sqrt((varP * W / (W - 1)) * 252) * 100;
+      hvSeries[wi].push({ x: dates[t], y: hv });
+    }
+  };
+
+  let lastT = -1;
+  for (let t = HV_WINDOWS[0].days - 1; t < N; t += STEP) {
+    pushPoint(t);
+    lastT = t;
+  }
+  if (N - 1 > lastT && N - 1 >= HV_WINDOWS[0].days - 1) {
+    pushPoint(N - 1);
+  }
+
+  // Latest HV summary badge in chart header
+  const latestEl = document.getElementById('hv-latest');
+  if (latestEl) {
+    const parts = HV_WINDOWS
+      .filter(w => latest[w.days] != null)
+      .map(w => `<span style="color:${w.color}">${w.short} ${latest[w.days].toFixed(1)}%</span>`);
+    parts.push(`<span>全樣本 ${fullVol.toFixed(1)}%</span>`);
+    latestEl.innerHTML = '最新：' + parts.join(' ｜ ');
+  }
+
+  if (CHARTS.hv) CHARTS.hv.destroy();
+  CHARTS.hv = new Chart(document.getElementById('hv-chart'), {
+    type: 'line',
+    data: {
+      datasets: [
+        {
+          label: `全樣本均值 (${fullVol.toFixed(1)}%)`,
+          data: [{ x: xMin, y: fullVol }, { x: xMax, y: fullVol }],
+          yAxisID: 'yHV',
+          borderColor: '#64748b',
+          borderWidth: 1.3,
+          borderDash: [5, 4],
+          pointRadius: 0,
+          fill: false,
+          order: 10,
+        },
+        ...HV_WINDOWS.map((w, wi) => ({
+          label: w.label,
+          data: hvSeries[wi],
+          yAxisID: 'yHV',
+          borderColor: w.color,
+          borderWidth: w.width,
+          pointRadius: 0,
+          tension: 0.2,
+          fill: false,
+          order: HV_WINDOWS.length - wi,
+          spanGaps: false,
+        })),
+      ],
+    },
+    options: {
+      animation: false,
+      responsive: true,
+      interaction: { mode: 'index', intersect: false },
+      layout: { padding: { right: 46 } },
+      scales: {
+        x: {
+          type: 'time',
+          time: { unit: 'year', displayFormats: { year: 'yyyy' } },
+          min: xMin, max: xMax, offset: false,
+          ticks: { color: _tc, maxTicksLimit: 15, source: 'auto' },
+          grid: { display: false },
+        },
+        yHV: {
+          position: 'left',
+          min: 0,
+          afterFit(s) { s.width = 56; },
+          title: { display: true, text: '年化波動率 HV (%)', color: _lc, font: { size: 10 } },
+          ticks: { color: _lc, callback: v => v.toFixed(0) + '%' },
+          grid: { color: _gc },
+        },
+      },
+      plugins: {
+        legend: { labels: { color: _lc, boxWidth: 10, font: { size: 11 } } },
+        tooltip: {
+          callbacks: {
+            title: items => items[0]?.raw?.x?.slice(0, 10) ?? '',
+            label: c => c.raw?.y != null ? `${c.dataset.label}: ${c.raw.y.toFixed(1)}%` : '—',
+          },
+        },
+      },
+    },
+  });
 }
 
 function drawKellyChart(xMinArg, xMaxArg) {
@@ -6063,14 +6214,21 @@ async function askAI(tabId) {
     const vk = slice.reduce((s,v)=>s+(v-mu)**2,0)/slice.length;
     const kelly = vk > 1e-12 ? Math.min(8, Math.max(-2, mu/vk)).toFixed(2) : 'N/A';
 
+    const hvSnap = computeHVSnapshot(ndxR);
+    const hvStr = HV_WINDOWS
+      .map(w => `${w.short} ${hvSnap.latest[w.days] != null ? hvSnap.latest[w.days].toFixed(1) + '%' : 'N/A'}`)
+      .join(' / ');
+    const hv21Str  = hvSnap.latest[21]  != null ? hvSnap.latest[21].toFixed(1)  + '%' : 'N/A';
+    const hv125Str = hvSnap.latest[125] != null ? hvSnap.latest[125].toFixed(1) + '%' : 'N/A';
+
     prompt = `根據以下 ${ASSET_META.name} 歷史數據，用繁體中文撰寫三個章節，各約150字。
 輸出格式：三個章節，每章節以「### 章節標題」開頭，結尾不加免責聲明。
 
-數據：期間 ${dates[0].slice(0,7)}～${dates[N-1].slice(0,7)}（${nYrs.toFixed(1)}年）｜CAGR ${cagr.toFixed(1)}%｜年化波動 ${volA.toFixed(1)}%｜無風險利率 ${rfLast.toFixed(1)}%｜M2年增率 ${m2Yoy}%｜Kelly ${kelly}×
+數據：期間 ${dates[0].slice(0,7)}～${dates[N-1].slice(0,7)}（${nYrs.toFixed(1)}年）｜CAGR ${cagr.toFixed(1)}%｜全樣本年化波動 ${volA.toFixed(1)}%｜最新滾動HV（${hvStr}）｜無風險利率 ${rfLast.toFixed(1)}%｜M2年增率 ${m2Yoy}%｜Kelly ${kelly}×
 
 為何應該投資 ${ASSET_META.name}？（特別提示觀察USD M2隱含的購買力變化)
 怎樣評估投資時間跨度？（資金分層順序：先留緊急預備金，再扣短期支出，剩餘才投入市場，投資期間不動用）
-怎樣評估合適的槓桿比例？（Kelly ${kelly}× 具時變性不可固定；時間跨度越短槓桿應越低；無風險利率 ${rfLast.toFixed(1)}% 直接推高借貸成本，利率越高槓桿優勢越低）`;
+怎樣評估合適的槓桿比例？（Kelly ${kelly}× 具時變性不可固定；結合目前短期21日HV ${hv21Str} 與中期125日HV ${hv125Str} 相對全樣本年化波動 ${volA.toFixed(1)}% 的高低評估當前波動環境；時間跨度越短槓桿應越低；無風險利率 ${rfLast.toFixed(1)}% 直接推高借貸成本，利率越高槓桿優勢越低）`;
 
   } else if (tabId === 'res' && lastResult) {
     const { finalV, mddArr, volArr, sharpArr, survRate, years, p } = lastResult;
