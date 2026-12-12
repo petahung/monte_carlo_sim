@@ -11,7 +11,7 @@ A single-file, client-side Monte Carlo simulator for Nasdaq-100 (NDX) portfolios
 
 ## Features
 
-- **Bootstrap sampling** — daily (i.i.d.) or annual block resampling from historical NDX data (1985–present)
+- **Bootstrap sampling** — Moving Block Bootstrap (MBB, default L=126d), Stationary Bootstrap (Politis & Romano), daily (i.i.d.), and annual block resampling from historical NDX data (1985–present)
 - **Leveraged ETFs** — synthetic NDX 2× and 3× with daily compounding, embedded borrowing cost, and expense ratio
 - **7 rebalancing strategies** — none, fixed interval, beta threshold, smart, defensive/aggressive flexible, and glide path
 - **DCA** — periodic investment at monthly / quarterly / annual intervals
