@@ -264,6 +264,29 @@ tr:hover td{background:var(--bg-hover)}
   .hbx-tick{font-size:0.64rem}
   .cmp-box-vert-grid{grid-template-columns:1fr}
 }
+
+/* ── Multi-series Comparison Charts (Responsive Height + External HTML Legend) ── */
+.cls-chart-wrap{position:relative;width:100%;height:360px}
+.cls-chart-wrap.cls-chart-med{height:300px}
+.cls-chart-wrap.cls-chart-box{height:320px}
+.cls-legend{display:flex;flex-wrap:wrap;gap:5px 6px;margin-bottom:10px;align-items:center}
+.cls-leg-item{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:5px;border:1px solid var(--border);background:var(--bg-input);color:var(--text);font-size:0.72rem;line-height:1.25;cursor:pointer;user-select:none;transition:opacity .15s,border-color .15s,background .15s;max-width:100%}
+.cls-leg-item:hover{border-color:var(--border-mid);background:var(--bg-hover)}
+.cls-leg-item.off{opacity:0.38;text-decoration:line-through;background:transparent}
+.cls-leg-swatch{display:inline-block;width:14px;height:0;border-top:2.5px solid currentColor;border-radius:1px;flex-shrink:0}
+.cls-leg-swatch.dashed{border-top-style:dashed}
+.cls-leg-sub{font-size:0.67rem;color:var(--text-muted);font-variant-numeric:tabular-nums;margin-left:2px;white-space:nowrap}
+.cls-leg-reset{padding:3px 8px;border-radius:5px;border:1px dashed var(--border-mid);background:transparent;color:var(--accent-text);font-size:0.7rem;cursor:pointer;transition:.15s}
+.cls-leg-reset:hover{background:var(--bg-btn-hover)}
+@media(max-width:768px){
+  .cls-chart-wrap{height:300px}
+  .cls-chart-wrap.cls-chart-med{height:260px}
+  .cls-chart-wrap.cls-chart-box{height:300px}
+  .cls-legend{gap:4px 5px;margin-bottom:8px}
+  .cls-leg-item{padding:2px 6px;font-size:0.68rem;gap:4px}
+  .cls-leg-swatch{width:11px}
+  .cls-leg-sub{font-size:0.63rem}
+}
 </style>
 </head>
 <body>
@@ -3139,7 +3162,7 @@ function canvasImg(id, style) {
   img.style.cssText = style || 'width:100%;display:block';
   return img;
 }
-function chartBox(title, imgEl) {
+function chartBox(title, imgEl, beforeEl) {
   if (!imgEl) return null;
   const box = document.createElement('div');
   box.style.cssText = 'background:#151e2d;border:1px solid #1f2937;border-radius:6px;padding:6px;margin-bottom:6px';
@@ -3149,8 +3172,26 @@ function chartBox(title, imgEl) {
     lbl.textContent = title;
     box.appendChild(lbl);
   }
+  if (beforeEl) box.appendChild(beforeEl);
   box.appendChild(imgEl);
   return box;
+}
+
+function _cloneLegendForPrint(legId) {
+  const src = document.getElementById(legId);
+  if (!src || !src.children.length) return null;
+  const clone = src.cloneNode(true);
+  clone.removeAttribute('id');
+  clone.querySelectorAll('.cls-leg-reset').forEach(n => n.remove());
+  clone.style.cssText = 'display:flex;flex-wrap:wrap;gap:3px 5px;margin-bottom:5px;align-items:center';
+  clone.querySelectorAll('.cls-leg-item').forEach(item => {
+    const isOff = item.classList.contains('off');
+    item.style.cssText = `display:inline-flex;align-items:center;gap:4px;padding:1px 5px;border-radius:4px;border:1px solid #1f2937;background:${isOff?'transparent':'#0f172a'};color:#cbd5e1;font-size:7.5px;line-height:1.25;opacity:${isOff?0.35:1};text-decoration:${isOff?'line-through':'none'}`;
+  });
+  clone.querySelectorAll('.cls-leg-sub').forEach(sub => {
+    sub.style.cssText = 'font-size:6.8px;color:#64748b;margin-left:2px';
+  });
+  return clone;
 }
 
 function buildParamSummary() {
@@ -3256,22 +3297,22 @@ async function hiResChartDataURL(canvas, scale = 3) {
   const w = canvas.offsetWidth  || canvas.width  || 600;
   const h = canvas.offsetHeight || canvas.height || 300;
 
+  const holder = document.createElement('div');
+  holder.style.cssText = `width:${w}px;height:${h}px;position:fixed;left:-9999px;top:0;pointer-events:none`;
   const tmp = document.createElement('canvas');
-  tmp.style.cssText = `width:${w}px;height:${h}px;position:fixed;left:-9999px;top:0`;
-  tmp.width  = w * scale;
-  tmp.height = h * scale;
-  document.body.appendChild(tmp);
+  holder.appendChild(tmp);
+  document.body.appendChild(holder);
 
   const tmpChart = new Chart(tmp, {
     type:    chart.config.type,
     data:    chart.config.data,
-    options: { ...chart.config.options, animation: false, devicePixelRatio: scale },
+    options: { ...chart.config.options, animation: false, responsive: true, maintainAspectRatio: false, devicePixelRatio: scale },
   });
 
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   const url = tmp.toDataURL('image/png');
   tmpChart.destroy();
-  document.body.removeChild(tmp);
+  document.body.removeChild(holder);
   return url;
 }
 
@@ -3349,10 +3390,9 @@ async function buildPrintCanvas(tabId) {
     const boxMode = tabId === 'cls' ? window._clsBoxMode : window._cmpBoxMode;
     const fanC = document.getElementById(pfx + '-fan');
     if (fanC) {
-      const img = document.createElement('img');
-      img.src = await hiResChartDataURL(fanC, 3);
-      img.style.cssText = 'width:100%;display:block;margin-bottom:6px;border-radius:6px;border:1px solid #1f2937';
-      wrap.appendChild(img);
+      const fanTitle = tabId === 'cls' ? '蒙地卡羅路徑對比（累積資產）' : '路徑對比（累積資產）';
+      const b = chartBox(fanTitle, await hiResImg(pfx + '-fan'), _cloneLegendForPrint(pfx + '-fan-leg'));
+      if (b) wrap.appendChild(b);
     }
     const horizCard = document.getElementById(pfx + '-box-horiz-card');
     if (boxMode !== 'vert' && horizCard && !horizCard.classList.contains('hidden')) {
@@ -3380,12 +3420,13 @@ async function buildPrintCanvas(tabId) {
     if (tabId === 'cls') {
       const hEq = document.getElementById('cls-hist-eq');
       if (hEq) {
-        const b = chartBox('完整歷史回測淨值曲線（對數軸）', await hiResImg('cls-hist-eq'));
+        const eqTitle = document.getElementById('cls-hist-eq-title')?.textContent || '完整歷史回測淨值曲線';
+        const b = chartBox(eqTitle, await hiResImg('cls-hist-eq'), _cloneLegendForPrint('cls-hist-eq-leg'));
         if (b) wrap.appendChild(b);
       }
       const hBeta = document.getElementById('cls-hist-beta');
       if (hBeta) {
-        const b = chartBox('完整歷史動態有效 Beta 走勢', await hiResImg('cls-hist-beta'));
+        const b = chartBox('完整歷史動態有效 Beta 走勢', await hiResImg('cls-hist-beta'), _cloneLegendForPrint('cls-hist-beta-leg'));
         if (b) wrap.appendChild(b);
       }
     }
@@ -5214,11 +5255,13 @@ function drawCompFan(all) {
        </select>
        <div style="display:flex;gap:10px;align-items:center;font-size:0.78rem;color:#9ca3af">${checkboxes}</div>
      </div>
-     <canvas id="cmp-fan" height="144"></canvas>`;
+     <div class="cls-legend" id="cmp-fan-leg"></div>
+     <div class="cls-chart-wrap"><canvas id="cmp-fan"></canvas></div>`;
   document.getElementById('comp-results').appendChild(el);
 
   window._cmpFanTracks   = tracks;
   window._cmpFanPctDefs  = PCT_DEFS;
+  window._cmpFanHidden   = new Set();
   setTimeout(redrawCompFan, 50);
 }
 
@@ -5227,6 +5270,7 @@ function redrawCompFan() {
   const defs    = window._cmpFanPctDefs;
   if (!tracks || !document.getElementById('cmp-fan') || typeof Chart === 'undefined') return;
 
+  const hiddenSet = window._cmpFanHidden || (window._cmpFanHidden = new Set());
   const checked = new Set(
     Array.from(document.querySelectorAll('#cmp-fan-box input[type=checkbox]:checked'), e => +e.value)
   );
@@ -5236,8 +5280,9 @@ function redrawCompFan() {
   const useGross   = assetEl && assetEl.value === 'gross';
 
   const datasets = [];
-  for (const { label, rgba, pathsNet, pathsGross, K, T } of tracks) {
+  tracks.forEach(({ label, rgba, pathsNet, pathsGross, K }, ti) => {
     const paths = useGross ? pathsGross : pathsNet;
+    const isHidden = hiddenSet.has(ti);
     for (const { p, dash, w, a } of activeDefs) {
       datasets.push({
         label: multiPct ? `${label} P${p}` : label,
@@ -5246,26 +5291,31 @@ function redrawCompFan() {
         borderWidth: w,
         borderDash: dash,
         pointRadius: 0, tension: 0.3,
+        hidden: isHidden,
+        _trackIdx: ti,
       });
     }
-  }
+  });
 
   const fmtY = v => v >= 1e6 ? f2(v/1e6, 2)+'M' : v >= 1e3 ? f2(v/1e3, 1)+'K' : Math.round(v).toString();
+  const isMob = window.innerWidth <= 520;
 
   if (CHARTS.cmpFan) CHARTS.cmpFan.destroy();
   CHARTS.cmpFan = new Chart(document.getElementById('cmp-fan'), {
     type: 'line', data: { datasets },
     options: {
-      animation: false, responsive: true,
+      animation: false, responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       scales: {
-        x: { type:'linear', ticks:{ color:_tc, callback: v => v+'y' }, grid:{ color:_gc } },
-        y: { ticks:{ color:_tc, callback: fmtY }, grid:{ color:_gc } }
+        x: { type:'linear', ticks:{ color:_tc, maxTicksLimit: isMob ? 5 : 8, callback: v => v+'y' }, grid:{ color:_gc } },
+        y: { ticks:{ color:_tc, maxTicksLimit: 7, callback: fmtY }, grid:{ color:_gc } }
       },
       plugins: {
-        legend: { labels: { color:_lc, boxWidth:10, font:{ size:11 } } },
+        legend: { display: false },
         tooltip: {
           position: 'followFirst',
+          titleFont: { size: 11 }, bodyFont: { size: 11 }, padding: 8, boxWidth: 8, boxHeight: 8,
+          itemSort: (a, b) => (b.parsed?.y ?? -Infinity) - (a.parsed?.y ?? -Infinity),
           callbacks: {
             title: items => items[0]?.raw?.x != null ? f2(items[0].raw.x, 1) + 'y' : '',
             label: c => {
@@ -5278,10 +5328,61 @@ function redrawCompFan() {
       }
     }
   });
+
+  const legItems = tracks.map(t => ({ label: t.label, color: `rgb(${t.rgba})` }));
+  const syncLegend = () => renderSeriesLegend('cmp-fan-leg', legItems, hiddenSet,
+    (ti) => {
+      if (hiddenSet.has(ti)) hiddenSet.delete(ti); else hiddenSet.add(ti);
+      const ch = CHARTS.cmpFan;
+      if (ch) {
+        const hide = hiddenSet.has(ti);
+        ch.data.datasets.forEach((ds, di) => {
+          if (ds._trackIdx === ti) { ds.hidden = hide; ch.setDatasetVisibility(di, !hide); }
+        });
+        ch.update();
+      }
+      syncLegend();
+    },
+    () => {
+      hiddenSet.clear();
+      const ch = CHARTS.cmpFan;
+      if (ch) {
+        ch.data.datasets.forEach((ds, di) => { ds.hidden = false; ch.setDatasetVisibility(di, true); });
+        ch.update();
+      }
+      syncLegend();
+    }
+  );
+  syncLegend();
 }
 
 function _escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function renderSeriesLegend(containerId, items, hiddenSet, onToggle, onReset) {
+  const wrap = document.getElementById(containerId);
+  if (!wrap) return;
+  wrap.innerHTML = items.map((it, idx) => {
+    const off = hiddenSet.has(idx);
+    const dashCls = it.dashed ? ' dashed' : '';
+    const subHtml = it.sub ? `<span class="cls-leg-sub">${_escHtml(it.sub)}</span>` : '';
+    return `<button type="button" class="cls-leg-item${off ? ' off' : ''}" data-sidx="${idx}" title="點擊顯示／隱藏此策略">` +
+      `<span class="cls-leg-swatch${dashCls}" style="color:${it.color}"></span>` +
+      `<span>${_escHtml(it.label)}</span>${subHtml}` +
+    `</button>`;
+  }).join('') + (hiddenSet.size > 0 ? `<button type="button" class="cls-leg-reset" data-reset="1">↺ 全部顯示</button>` : '');
+
+  wrap.querySelectorAll('.cls-leg-item').forEach(btn => {
+    btn.addEventListener('click', () => onToggle(+btn.dataset.sidx));
+  });
+  const rst = wrap.querySelector('.cls-leg-reset');
+  if (rst) rst.addEventListener('click', onReset);
+}
+
+function _truncAxisLabel(s, maxLen = 14) {
+  const str = String(s || '');
+  return str.length > maxLen ? str.slice(0, maxLen - 1) + '…' : str;
 }
 
 function _hbxNiceScale(rawMin, rawMax, maxTicks) {
@@ -5439,10 +5540,10 @@ function drawCompBoxPlots(all) {
   window._cmpMddData = { mddDatasets, recDatasets, labels };
 
   const boxOpts = (titleText, unit, yMin) => ({
-    animation: false, responsive: true,
+    animation: false, responsive: true, maintainAspectRatio: false,
     scales: {
-      x: { ticks: { color: _lc, font: { size: 10 }, maxRotation: 30 }, grid: { color: _gc } },
-      y: { min: yMin, ticks: { color: _tc, callback: v => f2(v, 1) + unit }, grid: { color: _gc } }
+      x: { ticks: { color: _lc, font: { size: 10 }, autoSkip: false, maxRotation: 40, callback: function(v){ return _truncAxisLabel(this.getLabelForValue(v), 14); } }, grid: { color: _gc } },
+      y: { min: yMin, ticks: { color: _tc, maxTicksLimit: 7, callback: v => f2(v, 1) + unit }, grid: { color: _gc } }
     },
     plugins: {
       legend: { display: false },
@@ -5537,8 +5638,8 @@ function drawCompBoxPlots(all) {
         modeTogHtml('vert') +
       `</div>` +
       `<div class="cmp-box-vert-grid">` +
-        `<div class="chart-box" style="margin-bottom:0"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="chart-title" style="margin:0">報酬分佈對比（P5–P95）</span><select id="cmp-box-left-metric" style="font-size:0.75rem" onchange="redrawCompBoxLeft()"><option value="cagr">CAGR</option><option value="mwrr" selected>MWRR</option></select></div><canvas id="cmp-box-cagr" height="260"></canvas></div>` +
-        `<div class="chart-box" style="margin-bottom:0"><div class="chart-header" style="margin-bottom:8px"><span class="chart-title" id="cmp-mdd-title" style="margin:0">MDD 分佈對比（P5–P95）</span><div style="display:flex;gap:4px"><button id="cmp-mdd-btn-mdd" class="btn-sm btn-active" onclick="setCmpMddView('mdd')">MDD</button><button id="cmp-mdd-btn-rec" class="btn-sm" onclick="setCmpMddView('rec')">恢復期</button></div></div><canvas id="cmp-box-mdd" height="260"></canvas></div>` +
+        `<div class="chart-box" style="margin-bottom:0"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="chart-title" style="margin:0">報酬分佈對比（P5–P95）</span><select id="cmp-box-left-metric" style="font-size:0.75rem" onchange="redrawCompBoxLeft()"><option value="cagr">CAGR</option><option value="mwrr" selected>MWRR</option></select></div><div class="cls-chart-wrap cls-chart-box"><canvas id="cmp-box-cagr"></canvas></div></div>` +
+        `<div class="chart-box" style="margin-bottom:0"><div class="chart-header" style="margin-bottom:8px"><span class="chart-title" id="cmp-mdd-title" style="margin:0">MDD 分佈對比（P5–P95）</span><div style="display:flex;gap:4px"><button id="cmp-mdd-btn-mdd" class="btn-sm btn-active" onclick="setCmpMddView('mdd')">MDD</button><button id="cmp-mdd-btn-rec" class="btn-sm" onclick="setCmpMddView('rec')">恢復期</button></div></div><div class="cls-chart-wrap cls-chart-box"><canvas id="cmp-box-mdd"></canvas></div></div>` +
       `</div>` +
     `</div>`;
 
@@ -6015,7 +6116,7 @@ function drawClassicFan(all) {
       }
       paths[pv] = arr;
     }
-    return { label: preset.short, rgba: preset.rgb, paths, K, T };
+    return { key: preset.key, label: preset.short, rgba: preset.rgb, paths, K, T };
   });
 
   const checkboxes = PCT_DEFS.map(({ p }) =>
@@ -6036,11 +6137,13 @@ function drawClassicFan(all) {
        </select>
        <div style="display:flex;gap:10px;align-items:center;font-size:0.78rem;color:#9ca3af">${checkboxes}</div>
      </div>
-     <canvas id="cls-fan" height="148"></canvas>`;
+     <div class="cls-legend" id="cls-fan-leg"></div>
+     <div class="cls-chart-wrap"><canvas id="cls-fan"></canvas></div>`;
   document.getElementById('cls-results').appendChild(el);
 
   window._clsFanTracks  = tracks;
   window._clsFanPctDefs = PCT_DEFS;
+  window._clsFanHidden  = new Set();
   setTimeout(redrawClassicFan, 50);
 }
 
@@ -6049,6 +6152,7 @@ function redrawClassicFan() {
   const defs   = window._clsFanPctDefs;
   if (!tracks || !document.getElementById('cls-fan') || typeof Chart === 'undefined') return;
 
+  const hiddenSet = window._clsFanHidden || (window._clsFanHidden = new Set());
   const checked = new Set(
     Array.from(document.querySelectorAll('#cls-fan-box input[type=checkbox]:checked'), e => +e.value)
   );
@@ -6057,34 +6161,41 @@ function redrawClassicFan() {
   const yType      = document.getElementById('cls-fan-scale')?.value || 'logarithmic';
 
   const datasets = [];
-  for (const { label, rgba, paths, K } of tracks) {
+  tracks.forEach(({ key, label, rgba, paths, K }, ti) => {
+    const isHidden = hiddenSet.has(ti);
     for (const { p, dash, w, a } of activeDefs) {
+      const lineDash = (!multiPct && key === 'bh_100') ? [5, 3] : dash;
       datasets.push({
         label: multiPct ? `${label} P${p}` : label,
         data:  paths[p].map((v, t) => ({ x: t * K / 252, y: yType === 'logarithmic' ? Math.max(v, 1) : v })),
         borderColor: `rgba(${rgba},${a})`,
-        borderWidth: w,
-        borderDash: dash,
+        borderWidth: key === 'rate_kelly' ? w + 0.3 : w,
+        borderDash: lineDash,
         pointRadius: 0, tension: 0.25,
+        hidden: isHidden,
+        _trackIdx: ti,
       });
     }
-  }
+  });
 
   const fmtY = v => v >= 1e6 ? f2(v/1e6, 2)+'M' : v >= 1e3 ? f2(v/1e3, 1)+'K' : Math.round(v).toString();
+  const isMob = window.innerWidth <= 520;
   if (CHARTS.clsFan) CHARTS.clsFan.destroy();
   CHARTS.clsFan = new Chart(document.getElementById('cls-fan'), {
     type: 'line', data: { datasets },
     options: {
-      animation: false, responsive: true,
+      animation: false, responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       scales: {
-        x: { type:'linear', ticks:{ color:_tc, callback: v => v+'y' }, grid:{ color:_gc } },
-        y: { type: yType, ticks:{ color:_tc, callback: fmtY }, grid:{ color:_gc } }
+        x: { type:'linear', ticks:{ color:_tc, maxTicksLimit: isMob ? 5 : 8, callback: v => v+'y' }, grid:{ color:_gc } },
+        y: { type: yType, ticks:{ color:_tc, maxTicksLimit: 7, callback: fmtY }, grid:{ color:_gc } }
       },
       plugins: {
-        legend: { labels: { color:_lc, boxWidth:10, font:{ size:11 } } },
+        legend: { display: false },
         tooltip: {
           position: 'followFirst',
+          titleFont: { size: 11 }, bodyFont: { size: 11 }, padding: 8, boxWidth: 8, boxHeight: 8,
+          itemSort: (a, b) => (b.parsed?.y ?? -Infinity) - (a.parsed?.y ?? -Infinity),
           callbacks: {
             title: items => items[0]?.raw?.x != null ? f2(items[0].raw.x, 1) + 'y' : '',
             label: c => {
@@ -6097,6 +6208,32 @@ function redrawClassicFan() {
       }
     }
   });
+
+  const legItems = tracks.map(t => ({ label: t.label, color: `rgb(${t.rgba})`, dashed: !multiPct && t.key === 'bh_100' }));
+  const syncLegend = () => renderSeriesLegend('cls-fan-leg', legItems, hiddenSet,
+    (ti) => {
+      if (hiddenSet.has(ti)) hiddenSet.delete(ti); else hiddenSet.add(ti);
+      const ch = CHARTS.clsFan;
+      if (ch) {
+        const hide = hiddenSet.has(ti);
+        ch.data.datasets.forEach((ds, di) => {
+          if (ds._trackIdx === ti) { ds.hidden = hide; ch.setDatasetVisibility(di, !hide); }
+        });
+        ch.update();
+      }
+      syncLegend();
+    },
+    () => {
+      hiddenSet.clear();
+      const ch = CHARTS.clsFan;
+      if (ch) {
+        ch.data.datasets.forEach((ds, di) => { ds.hidden = false; ch.setDatasetVisibility(di, true); });
+        ch.update();
+      }
+      syncLegend();
+    }
+  );
+  syncLegend();
 }
 
 function drawClassicBoxPlots(all) {
@@ -6152,10 +6289,10 @@ function drawClassicBoxPlots(all) {
   window._clsMddData = { mddDatasets, recDatasets, labels };
 
   const clsBoxOpts = (unit) => ({
-    animation: false, responsive: true,
+    animation: false, responsive: true, maintainAspectRatio: false,
     scales: {
-      x: { ticks: { color: _lc, font: { size: 10 }, maxRotation: 30 }, grid: { color: _gc } },
-      y: { ticks: { color: _tc, callback: v => f2(v, 1) + unit }, grid: { color: _gc } }
+      x: { ticks: { color: _lc, font: { size: 10 }, autoSkip: false, maxRotation: 40, callback: function(v){ return _truncAxisLabel(this.getLabelForValue(v), 14); } }, grid: { color: _gc } },
+      y: { ticks: { color: _tc, maxTicksLimit: 7, callback: v => f2(v, 1) + unit }, grid: { color: _gc } }
     },
     plugins: {
       legend: { display: false },
@@ -6227,8 +6364,8 @@ function drawClassicBoxPlots(all) {
         modeTogHtml('vert') +
       `</div>` +
       `<div class="cmp-box-vert-grid">` +
-        `<div class="chart-box" style="margin-bottom:0"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="chart-title" style="margin:0">報酬分佈對比（P5–P95）</span><select id="cls-box-left-metric" style="font-size:0.75rem" onchange="redrawClassicBoxLeft()"><option value="cagr" selected>CAGR</option><option value="mwrr">MWRR</option></select></div><canvas id="cls-box-cagr" height="260"></canvas></div>` +
-        `<div class="chart-box" style="margin-bottom:0"><div class="chart-header" style="margin-bottom:8px"><span class="chart-title" id="cls-mdd-title" style="margin:0">MDD 分佈對比（P5–P95）</span><div style="display:flex;gap:4px"><button id="cls-mdd-btn-mdd" class="btn-sm btn-active" onclick="setClassicMddView('mdd')">MDD</button><button id="cls-mdd-btn-rec" class="btn-sm" onclick="setClassicMddView('rec')">恢復期</button></div></div><canvas id="cls-box-mdd" height="260"></canvas></div>` +
+        `<div class="chart-box" style="margin-bottom:0"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="chart-title" style="margin:0">報酬分佈對比（P5–P95）</span><select id="cls-box-left-metric" style="font-size:0.75rem" onchange="redrawClassicBoxLeft()"><option value="cagr" selected>CAGR</option><option value="mwrr">MWRR</option></select></div><div class="cls-chart-wrap cls-chart-box"><canvas id="cls-box-cagr"></canvas></div></div>` +
+        `<div class="chart-box" style="margin-bottom:0"><div class="chart-header" style="margin-bottom:8px"><span class="chart-title" id="cls-mdd-title" style="margin:0">MDD 分佈對比（P5–P95）</span><div style="display:flex;gap:4px"><button id="cls-mdd-btn-mdd" class="btn-sm btn-active" onclick="setClassicMddView('mdd')">MDD</button><button id="cls-mdd-btn-rec" class="btn-sm" onclick="setClassicMddView('rec')">恢復期</button></div></div><div class="cls-chart-wrap cls-chart-box"><canvas id="cls-box-mdd"></canvas></div></div>` +
       `</div>` +
     `</div>`;
   document.getElementById('cls-results').appendChild(section);
@@ -6405,58 +6542,104 @@ function drawClassicHistCharts(all) {
   const wrap = document.createElement('div');
   wrap.innerHTML =
     `<div class="chart-box">` +
-      `<div class="chart-header">` +
-        `<span class="chart-title">完整歷史路徑回測（${h0.startDate} ~ ${h0.endDate}，初始 = 1.0×，對數軸）</span>` +
+      `<div class="chart-header" style="flex-wrap:wrap;gap:6px">` +
+        `<span class="chart-title" id="cls-hist-eq-title">完整歷史路徑回測（${h0.startDate} ~ ${h0.endDate}，初始 = 1.0×，對數軸）</span>` +
         `<select id="cls-hist-scale" style="font-size:0.75rem" onchange="redrawClassicHistEq()">` +
           `<option value="logarithmic" selected>對數軸</option>` +
           `<option value="linear">線性軸</option>` +
         `</select>` +
       `</div>` +
-      `<canvas id="cls-hist-eq" height="150"></canvas>` +
+      `<div class="cls-legend" id="cls-hist-eq-leg"></div>` +
+      `<div class="cls-chart-wrap"><canvas id="cls-hist-eq"></canvas></div>` +
     `</div>` +
     `<div class="chart-box">` +
       `<div class="chart-header">` +
         `<span class="chart-title">完整歷史動態有效 Beta 走勢（對照各策略危機期降倉行為）</span>` +
       `</div>` +
-      `<canvas id="cls-hist-beta" height="115"></canvas>` +
+      `<div class="cls-legend" id="cls-hist-beta-leg"></div>` +
+      `<div class="cls-chart-wrap cls-chart-med"><canvas id="cls-hist-beta"></canvas></div>` +
     `</div>`;
   document.getElementById('cls-results').appendChild(wrap);
 
-  window._clsHistAll = valid;
+  window._clsHistAll        = valid;
+  window._clsHistEqHidden   = new Set();
+  window._clsHistBetaHidden = new Set();
   setTimeout(() => {
     redrawClassicHistEq();
-    if (CHARTS.clsHistBeta) CHARTS.clsHistBeta.destroy();
-    CHARTS.clsHistBeta = new Chart(document.getElementById('cls-hist-beta'), {
-      type: 'line',
-      data: {
-        labels: h0.ptDates,
-        datasets: valid.map(x => ({
-          label: x.preset.short,
-          data: x.hist.ptBeta,
-          borderColor: `rgb(${x.preset.rgb})`,
-          borderWidth: x.preset.key === 'rate_kelly' ? 2.1 : 1.35,
-          borderDash: x.preset.key === 'bh_100' ? [5,3] : [],
-          pointRadius: 0, tension: 0.15,
-        }))
+    redrawClassicHistBeta();
+  }, 60);
+}
+
+function redrawClassicHistBeta() {
+  const valid = window._clsHistAll;
+  const cv = document.getElementById('cls-hist-beta');
+  if (!valid || !cv || typeof Chart === 'undefined') return;
+  const h0 = valid[0].hist;
+  const hiddenSet = window._clsHistBetaHidden || (window._clsHistBetaHidden = new Set());
+  const isMob = window.innerWidth <= 520;
+  if (CHARTS.clsHistBeta) CHARTS.clsHistBeta.destroy();
+  CHARTS.clsHistBeta = new Chart(cv, {
+    type: 'line',
+    data: {
+      labels: h0.ptDates,
+      datasets: valid.map((x, idx) => ({
+        label: x.preset.short,
+        data: x.hist.ptBeta,
+        borderColor: `rgb(${x.preset.rgb})`,
+        borderWidth: x.preset.key === 'rate_kelly' ? 2.1 : 1.4,
+        borderDash: x.preset.key === 'bh_100' ? [5,3] : [],
+        pointRadius: 0, tension: 0.15,
+        hidden: hiddenSet.has(idx),
+      }))
+    },
+    options: {
+      animation: false, responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      scales: {
+        x: { ticks: { color:_tc, maxTicksLimit: isMob ? 6 : 10, callback: function(v){ return (this.getLabelForValue(v)||'').slice(0,4); } }, grid:{ color:_gc } },
+        y: { min: 0, ticks: { color:_tc, maxTicksLimit: 7, callback: v => f2(v,1)+'×' }, grid:{ color:_gc } }
       },
-      options: {
-        animation: false, responsive: true,
-        interaction: { mode: 'index', intersect: false },
-        scales: {
-          x: { ticks: { color:_tc, maxTicksLimit:10, callback: function(v){ return (this.getLabelForValue(v)||'').slice(0,4); } }, grid:{ color:_gc } },
-          y: { min: 0, ticks: { color:_tc, callback: v => f2(v,1)+'×' }, grid:{ color:_gc } }
-        },
-        plugins: {
-          legend: { labels: { color:_lc, boxWidth:10, font:{ size:11 } } },
-          tooltip: {
-            callbacks: {
-              label: c => `${c.dataset.label}: ${f2(c.parsed.y, 2)}×`
-            }
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          titleFont: { size: 11 }, bodyFont: { size: 11 }, padding: 8, boxWidth: 8, boxHeight: 8,
+          itemSort: (a, b) => (b.parsed?.y ?? -Infinity) - (a.parsed?.y ?? -Infinity),
+          callbacks: {
+            label: c => `${c.dataset.label}: ${f2(c.parsed.y, 2)}×`
           }
         }
       }
-    });
-  }, 60);
+    }
+  });
+
+  const legItems = valid.map(x => ({
+    label: x.preset.short,
+    color: `rgb(${x.preset.rgb})`,
+    dashed: x.preset.key === 'bh_100',
+  }));
+  const syncLegend = () => renderSeriesLegend('cls-hist-beta-leg', legItems, hiddenSet,
+    (idx) => {
+      if (hiddenSet.has(idx)) hiddenSet.delete(idx); else hiddenSet.add(idx);
+      const ch = CHARTS.clsHistBeta;
+      if (ch && ch.data.datasets[idx]) {
+        const hide = hiddenSet.has(idx);
+        ch.data.datasets[idx].hidden = hide;
+        ch.setDatasetVisibility(idx, !hide);
+        ch.update();
+      }
+      syncLegend();
+    },
+    () => {
+      hiddenSet.clear();
+      const ch = CHARTS.clsHistBeta;
+      if (ch) {
+        ch.data.datasets.forEach((ds, di) => { ds.hidden = false; ch.setDatasetVisibility(di, true); });
+        ch.update();
+      }
+      syncLegend();
+    }
+  );
+  syncLegend();
 }
 
 function redrawClassicHistEq() {
@@ -6465,37 +6648,76 @@ function redrawClassicHistEq() {
   if (!valid || !cv || typeof Chart === 'undefined') return;
   const yType = document.getElementById('cls-hist-scale')?.value || 'logarithmic';
   const h0 = valid[0].hist;
+  const titleEl = document.getElementById('cls-hist-eq-title');
+  if (titleEl) {
+    titleEl.textContent = `完整歷史路徑回測（${h0.startDate} ~ ${h0.endDate}，初始 = 1.0×，${yType === 'logarithmic' ? '對數軸' : '線性軸'}）`;
+  }
+  const hiddenSet = window._clsHistEqHidden || (window._clsHistEqHidden = new Set());
+  const isMob = window.innerWidth <= 520;
   if (CHARTS.clsHistEq) CHARTS.clsHistEq.destroy();
   CHARTS.clsHistEq = new Chart(cv, {
     type: 'line',
     data: {
       labels: h0.ptDates,
-      datasets: valid.map(x => ({
-        label: `${x.preset.short} (${fp(x.hist.cagr,1)} / MDD ${fp(x.hist.mdd,0)})`,
+      datasets: valid.map((x, idx) => ({
+        label: x.preset.short,
         data: x.hist.ptEq.map(v => yType === 'logarithmic' ? Math.max(v, 0.01) : v),
         borderColor: `rgb(${x.preset.rgb})`,
         borderWidth: x.preset.key === 'rate_kelly' ? 2.4 : 1.5,
         borderDash: x.preset.key === 'bh_100' ? [5,3] : [],
         pointRadius: 0, tension: 0.15,
+        hidden: hiddenSet.has(idx),
       }))
     },
     options: {
-      animation: false, responsive: true,
+      animation: false, responsive: true, maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
       scales: {
-        x: { ticks: { color:_tc, maxTicksLimit:10, callback: function(v){ return (this.getLabelForValue(v)||'').slice(0,4); } }, grid:{ color:_gc } },
-        y: { type: yType, ticks: { color:_tc, callback: v => v >= 10 ? Math.round(v)+'×' : f2(v,1)+'×' }, grid:{ color:_gc } }
+        x: { ticks: { color:_tc, maxTicksLimit: isMob ? 6 : 10, callback: function(v){ return (this.getLabelForValue(v)||'').slice(0,4); } }, grid:{ color:_gc } },
+        y: { type: yType, ticks: { color:_tc, maxTicksLimit: 7, callback: v => v >= 10 ? Math.round(v)+'×' : f2(v,1)+'×' }, grid:{ color:_gc } }
       },
       plugins: {
-        legend: { labels: { color:_lc, boxWidth:10, font:{ size:11 } } },
+        legend: { display: false },
         tooltip: {
+          titleFont: { size: 11 }, bodyFont: { size: 11 }, padding: 8, boxWidth: 8, boxHeight: 8,
+          itemSort: (a, b) => (b.parsed?.y ?? -Infinity) - (a.parsed?.y ?? -Infinity),
           callbacks: {
-            label: c => `${c.dataset.label.split(' (')[0]}: ${f2(c.parsed.y, 2)}×`
+            label: c => `${c.dataset.label}: ${f2(c.parsed.y, 2)}×`
           }
         }
       }
     }
   });
+
+  const legItems = valid.map(x => ({
+    label: x.preset.short,
+    sub: `${fp(x.hist.cagr,1)} / MDD ${fp(x.hist.mdd,0)}`,
+    color: `rgb(${x.preset.rgb})`,
+    dashed: x.preset.key === 'bh_100',
+  }));
+  const syncLegend = () => renderSeriesLegend('cls-hist-eq-leg', legItems, hiddenSet,
+    (idx) => {
+      if (hiddenSet.has(idx)) hiddenSet.delete(idx); else hiddenSet.add(idx);
+      const ch = CHARTS.clsHistEq;
+      if (ch && ch.data.datasets[idx]) {
+        const hide = hiddenSet.has(idx);
+        ch.data.datasets[idx].hidden = hide;
+        ch.setDatasetVisibility(idx, !hide);
+        ch.update();
+      }
+      syncLegend();
+    },
+    () => {
+      hiddenSet.clear();
+      const ch = CHARTS.clsHistEq;
+      if (ch) {
+        ch.data.datasets.forEach((ds, di) => { ds.hidden = false; ch.setDatasetVisibility(di, true); });
+        ch.update();
+      }
+      syncLegend();
+    }
+  );
+  syncLegend();
 }
 
 // ╔══════════════════════════════════════════════════════════════╗
