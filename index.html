@@ -47,12 +47,12 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 ::-webkit-scrollbar-thumb{background:var(--scrollbar-thumb);border-radius:3px}
 
 /* Layout */
-.app{display:grid;grid-template-rows:48px 1fr;height:100vh}
-.topbar{background:var(--bg-surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 16px;gap:12px}
-.topbar h1{font-size:1rem;font-weight:700;color:var(--accent-title);flex:1}
-.body{display:grid;grid-template-columns:300px 1fr;overflow:hidden}
+.app{display:grid;grid-template-rows:48px 1fr;grid-template-columns:minmax(0,1fr);height:100vh;width:100%;max-width:100vw}
+.topbar{background:var(--bg-surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 16px;gap:12px;min-width:0}
+.topbar h1{font-size:1rem;font-weight:700;color:var(--accent-title);flex:1;min-width:0}
+.body{display:grid;grid-template-columns:300px minmax(0,1fr);overflow:hidden;min-width:0}
 .sidebar{background:var(--bg-surface);border-right:1px solid var(--border);overflow-y:auto;padding:10px}
-.main{overflow-y:auto;padding:14px}
+.main{overflow-y:auto;padding:14px;min-width:0}
 
 /* Panels */
 .panel{background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px}
@@ -169,12 +169,16 @@ tr:hover td{background:var(--bg-hover)}
 .sidebar-overlay{display:none;position:fixed;inset:48px 0 0 0;background:rgba(0,0,0,.55);z-index:199}
 @media(max-width:768px){
   .hamburger{display:block}
-  .body{grid-template-columns:1fr}
+  .body{grid-template-columns:minmax(0,1fr)}
   .sidebar{position:fixed;left:-105%;top:48px;width:88%;max-width:300px;height:calc(100vh - 48px);height:calc(100dvh - 48px);z-index:200;transition:left .25s ease;box-shadow:6px 0 24px rgba(0,0,0,.6);overflow-y:auto;-webkit-overflow-scrolling:touch}
   .sidebar.mob-open{left:0}
   .sidebar-overlay.mob-open{display:block}
-  .topbar h1{font-size:0.82rem}
+  .topbar{padding:0 8px;gap:6px}
+  .topbar h1{font-size:0.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #ds-badge{font-size:0.68rem;padding:2px 6px;white-space:nowrap;flex-shrink:0}
   #ds-range{display:none}
+  .topbar .preset-sel{max-width:104px;font-size:0.7rem;padding:3px 4px;flex-shrink:0}
+  .topbar .btn-sm,.topbar .theme-btn{padding:3px 6px;font-size:0.7rem;flex-shrink:0;white-space:nowrap}
   .main{padding:10px}
   .stat-grid{grid-template-columns:repeat(auto-fill,minmax(100px,1fr))}
   .tabs{gap:2px}
@@ -182,10 +186,84 @@ tr:hover td{background:var(--bg-hover)}
   .chart-box{padding:8px}
   input[type=range]{min-width:40px}
 }
+@media(max-width:480px){
+  .topbar h1{display:none}
+}
 .export-wrap .export-menu{display:none;position:absolute;right:0;top:100%;margin-top:3px;background:var(--bg-btn);border:1px solid var(--border-mid);border-radius:6px;z-index:100;min-width:110px;overflow:hidden}
 .export-wrap:focus-within .export-menu,.export-wrap.open .export-menu{display:block}
 .export-menu button{display:block;width:100%;padding:7px 14px;background:none;border:none;color:var(--text);font-size:0.8rem;text-align:left;cursor:pointer;white-space:nowrap}
 .export-menu button:hover{background:var(--border-mid)}
+
+/* ── Horizontal Box-Whisker Comparison Chart ── */
+:root{
+  --hbx-lbl-w:minmax(130px,230px);
+  --hbx-val-w:68px;
+  --hbx-grid:rgba(255,255,255,0.07);
+  --hbx-zero:rgba(255,255,255,0.22);
+  --hbx-median:#f8fafc;
+  --hbx-row-hover:rgba(148,163,184,0.09);
+  --hbx-tip-bg:rgba(15,23,42,0.96);
+  --hbx-tip-border:#334155;
+}
+[data-theme="light"]{
+  --hbx-grid:rgba(15,23,42,0.08);
+  --hbx-zero:rgba(15,23,42,0.24);
+  --hbx-median:#0f172a;
+  --hbx-row-hover:rgba(15,23,42,0.045);
+  --hbx-tip-bg:rgba(255,255,255,0.97);
+  --hbx-tip-border:#cbd5e1;
+}
+.hbx-header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.hbx-title{font-size:0.86rem;font-weight:700;color:var(--text-bright);letter-spacing:.01em}
+.hbx-mode-tog{display:inline-flex;border:1px solid var(--border-mid);border-radius:6px;overflow:hidden;flex-shrink:0}
+.hbx-mode-btn{padding:3px 9px;font-size:0.72rem;font-weight:600;background:transparent;color:var(--text-dim);border:none;cursor:pointer;transition:.15s;white-space:nowrap}
+.hbx-mode-btn:hover{background:var(--bg-btn-hover);color:var(--text-bright)}
+.hbx-mode-btn.act{background:var(--accent);color:#fff}
+.hbx-metrics{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.hbx-mbtn{padding:5px 12px;font-size:0.78rem;font-weight:600;border-radius:6px;border:1px solid var(--border-mid);background:transparent;color:var(--text-dim);cursor:pointer;transition:.15s;white-space:nowrap}
+.hbx-mbtn:hover{background:var(--bg-btn-hover);color:var(--text-bright)}
+.hbx-mbtn.act{background:var(--accent);border-color:var(--accent);color:#fff}
+.hbx-sub{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;font-size:0.74rem;color:var(--text-dim);margin-bottom:12px;line-height:1.45}
+.hbx-legend{display:inline-flex;align-items:center;gap:10px;font-size:0.7rem;color:var(--text-muted);white-space:nowrap}
+.hbx-legend-med{display:inline-block;width:2.5px;height:10px;background:var(--hbx-median);vertical-align:middle;margin-right:3px}
+.hbx-legend-mean{display:inline-block;width:6px;height:6px;background:#facc15;border:1px solid rgba(0,0,0,0.35);transform:rotate(45deg);vertical-align:middle;margin-right:4px}
+.hbx-rows{display:flex;flex-direction:column}
+.hbx-row{display:grid;grid-template-columns:var(--hbx-lbl-w) 1fr var(--hbx-val-w);align-items:center;min-height:44px;padding:4px 4px;border-radius:6px;cursor:pointer;transition:background .12s}
+.hbx-row:hover,.hbx-row.active{background:var(--hbx-row-hover)}
+.hbx-lbl{text-align:right;padding-right:14px;font-size:0.78rem;line-height:1.3;color:var(--text-dim);word-break:normal;overflow-wrap:break-word;transition:color .12s;min-width:0}
+.hbx-row:hover .hbx-lbl,.hbx-row.active .hbx-lbl{color:var(--text-bright);font-weight:600}
+.hbx-track{position:relative;height:36px;margin:0 10px;min-width:0}
+.hbx-gridline{position:absolute;top:-4px;bottom:-4px;width:1px;background:var(--hbx-grid);pointer-events:none}
+.hbx-gridline.zero{background:var(--hbx-zero)}
+.hbx-whisker{position:absolute;top:50%;height:2px;transform:translateY(-50%);pointer-events:none}
+.hbx-cap{position:absolute;top:50%;width:2px;height:16px;transform:translate(-50%,-50%);pointer-events:none}
+.hbx-box{position:absolute;top:50%;height:22px;min-width:3px;transform:translateY(-50%);border-width:2px;border-style:solid;border-radius:2px;pointer-events:none;transition:filter .12s}
+.hbx-row:hover .hbx-box,.hbx-row.active .hbx-box{filter:brightness(1.15)}
+.hbx-median{position:absolute;top:50%;width:2.5px;height:22px;transform:translate(-50%,-50%);background:var(--hbx-median);z-index:2;pointer-events:none}
+.hbx-mean{position:absolute;top:50%;width:7px;height:7px;transform:translate(-50%,-50%) rotate(45deg);background:#facc15;border:1px solid rgba(0,0,0,0.4);z-index:3;pointer-events:none}
+.hbx-val{padding-left:10px;font-size:0.84rem;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text-bright);text-align:right;white-space:nowrap}
+.hbx-axis-row{display:grid;grid-template-columns:var(--hbx-lbl-w) 1fr var(--hbx-val-w);padding:6px 4px 2px}
+.hbx-axis-track{position:relative;height:18px;margin:0 10px;min-width:0}
+.hbx-tick{position:absolute;top:0;transform:translateX(-50%);font-size:0.7rem;font-variant-numeric:tabular-nums;color:var(--text-muted);white-space:nowrap}
+.hbx-tooltip{position:fixed;z-index:9999;pointer-events:none;background:var(--hbx-tip-bg);border:1px solid var(--hbx-tip-border);border-radius:8px;padding:9px 12px;box-shadow:0 8px 24px rgba(0,0,0,0.38);font-size:0.75rem;color:var(--text);min-width:190px;max-width:290px;display:none}
+.hbx-tip-title{display:flex;align-items:center;gap:6px;font-weight:700;color:var(--text-bright);margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid var(--border);line-height:1.3;word-break:break-word}
+.hbx-tip-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.hbx-tip-grid{display:grid;grid-template-columns:1fr auto;gap:2px 14px;font-variant-numeric:tabular-nums}
+.hbx-tip-k{color:var(--text-dim)}
+.hbx-tip-v{text-align:right;color:var(--text-bright);font-weight:500}
+.hbx-tip-p50{color:var(--text-bright);font-weight:700}
+.hbx-tip-mean{color:#facc15;font-weight:600}
+[data-theme="light"] .hbx-tip-mean{color:#b45309}
+.cmp-box-vert-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:768px){
+  :root{--hbx-lbl-w:minmax(84px,34%);--hbx-val-w:52px}
+  .hbx-lbl{padding-right:8px;font-size:0.7rem}
+  .hbx-val{padding-left:6px;font-size:0.74rem}
+  .hbx-track,.hbx-axis-track{margin:0 6px}
+  .hbx-mbtn{padding:4px 9px;font-size:0.73rem}
+  .hbx-tick{font-size:0.64rem}
+  .cmp-box-vert-grid{grid-template-columns:1fr}
+}
 </style>
 </head>
 <body>
@@ -2311,6 +2389,9 @@ function applyTheme(t){
     if(typeof kellyAnimDraw === 'function' && typeof _kellyAnimIdx !== 'undefined')
       requestAnimationFrame(() => kellyAnimDraw(_kellyAnimIdx));
   }
+  // Re-render horizontal comparison boxplot if active
+  if(typeof renderCompBoxHoriz === 'function' && window._cmpBoxState)
+    renderCompBoxHoriz();
 }
 function toggleTheme(){
   const cur = document.documentElement.dataset.theme || 'dark';
@@ -2326,17 +2407,19 @@ const _tc = () => getComputedStyle(document.documentElement).getPropertyValue('-
 const _gc = () => getComputedStyle(document.documentElement).getPropertyValue('--chart-grid').trim() || '#1f2937';
 const _lc = () => getComputedStyle(document.documentElement).getPropertyValue('--text-dim').trim()   || '#9ca3af';
 
-// Tooltip positioner: anchors to the P50 dataset's y position at the hovered x
-Chart.Tooltip.positioners.followP50 = function(items, eventPosition) {
-  const p50 = items.find(it => this.chart.data.datasets[it.datasetIndex]?.label === 'P50');
-  if (p50) return { x: eventPosition.x, y: p50.element.y };
-  return Chart.Tooltip.positioners.average.call(this, items, eventPosition);
-};
-// Tooltip positioner: anchors to the first dataset's y position (for comparison chart)
-Chart.Tooltip.positioners.followFirst = function(items, eventPosition) {
-  if (items.length > 0) return { x: eventPosition.x, y: items[0].element.y };
-  return Chart.Tooltip.positioners.average.call(this, items, eventPosition);
-};
+if (typeof Chart !== 'undefined' && Chart.Tooltip?.positioners) {
+  // Tooltip positioner: anchors to the P50 dataset's y position at the hovered x
+  Chart.Tooltip.positioners.followP50 = function(items, eventPosition) {
+    const p50 = items.find(it => this.chart.data.datasets[it.datasetIndex]?.label === 'P50');
+    if (p50) return { x: eventPosition.x, y: p50.element.y };
+    return Chart.Tooltip.positioners.average.call(this, items, eventPosition);
+  };
+  // Tooltip positioner: anchors to the first dataset's y position (for comparison chart)
+  Chart.Tooltip.positioners.followFirst = function(items, eventPosition) {
+    if (items.length > 0) return { x: eventPosition.x, y: items[0].element.y };
+    return Chart.Tooltip.positioners.average.call(this, items, eventPosition);
+  };
+}
 
 // ╔══════════════════════════════════════════════════════════════╗
 //   DATA
@@ -2700,6 +2783,7 @@ function closeSidebar() {
 
 function switchTab(id, el) {
   closeSidebar();
+  if (typeof _hbxHideTooltip === 'function') _hbxHideTooltip();
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('act'));
   document.querySelectorAll('.tab-body').forEach(t=>t.classList.remove('act'));
   el.classList.add('act');
@@ -2934,19 +3018,29 @@ async function buildPrintCanvas(tabId) {
       img.style.cssText = 'width:100%;display:block;margin-bottom:6px;border-radius:6px;border:1px solid #1f2937';
       wrap.appendChild(img);
     }
-    // Box plots — keep side-by-side layout, each rendered at high res
-    const boxCagr = document.getElementById('cmp-box-cagr');
-    const boxMdd  = document.getElementById('cmp-box-mdd');
-    if (boxCagr || boxMdd) {
-      const row = document.createElement('div');
-      row.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px';
-      for (const c of [boxCagr, boxMdd].filter(Boolean)) {
-        const img = document.createElement('img');
-        img.src = await hiResChartDataURL(c, 3);
-        img.style.cssText = 'width:100%;display:block;border-radius:6px;border:1px solid #1f2937';
-        row.appendChild(img);
+    // Box plots — horizontal card (default) or legacy side-by-side canvases
+    const horizCard = document.getElementById('cmp-box-horiz-card');
+    if (window._cmpBoxMode !== 'vert' && horizCard && !horizCard.classList.contains('hidden')) {
+      const clone = horizCard.cloneNode(true);
+      clone.removeAttribute('id');
+      clone.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+      clone.querySelectorAll('.hbx-mode-tog').forEach(n => n.remove());
+      clone.style.cssText = 'background:#151e2d;border:1px solid #1f2937;border-radius:6px;padding:10px;margin-bottom:6px;color:#cbd5e1;--bg-card:#151e2d;--border:#1f2937;--border-mid:#374151;--text:#cbd5e1;--text-bright:#e2e8f0;--text-dim:#94a3b8;--text-muted:#64748b;--accent:#3b82f6;--hbx-grid:rgba(255,255,255,0.07);--hbx-zero:rgba(255,255,255,0.22);--hbx-median:#f8fafc;--hbx-lbl-w:170px;--hbx-val-w:58px';
+      wrap.appendChild(clone);
+    } else {
+      const boxCagr = document.getElementById('cmp-box-cagr');
+      const boxMdd  = document.getElementById('cmp-box-mdd');
+      if (boxCagr || boxMdd) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px';
+        for (const c of [boxCagr, boxMdd].filter(Boolean)) {
+          const img = document.createElement('img');
+          img.src = await hiResChartDataURL(c, 3);
+          img.style.cssText = 'width:100%;display:block;border-radius:6px;border:1px solid #1f2937';
+          row.appendChild(img);
+        }
+        wrap.appendChild(row);
       }
-      wrap.appendChild(row);
     }
     // Comparison table
     const tbl = document.querySelector('#comp-results table');
@@ -4992,6 +5086,8 @@ function removeComp(id) {
 
 function clearComps() {
   comps = [];
+  window._cmpBoxState = null;
+  if (typeof _hbxHideTooltip === 'function') _hbxHideTooltip();
   renderCompTags();
   document.getElementById('comp-results').innerHTML = '';
 }
@@ -5185,7 +5281,7 @@ function drawCompFan(all) {
 function redrawCompFan() {
   const tracks  = window._cmpFanTracks;
   const defs    = window._cmpFanPctDefs;
-  if (!tracks || !document.getElementById('cmp-fan')) return;
+  if (!tracks || !document.getElementById('cmp-fan') || typeof Chart === 'undefined') return;
 
   const checked = new Set(
     Array.from(document.querySelectorAll('#cmp-fan-box input[type=checkbox]:checked'), e => +e.value)
@@ -5240,52 +5336,160 @@ function redrawCompFan() {
   });
 }
 
+function _escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function _hbxNiceScale(rawMin, rawMax, maxTicks) {
+  let lo = rawMin, hi = rawMax;
+  if (!isFinite(lo) || !isFinite(hi)) { lo = 0; hi = 1; }
+  if (Math.abs(hi - lo) < 1e-9) { lo -= 1; hi += 1; }
+  const span = hi - lo;
+  let min0 = lo - span * 0.06;
+  let max0 = hi + span * 0.06;
+  if (lo >= 0 && min0 < 0) min0 = 0;
+  if (hi <= 0 && max0 > 0) max0 = 0;
+
+  const rough = (max0 - min0) / Math.max(2, maxTicks - 1);
+  const pow10 = Math.pow(10, Math.floor(Math.log10(rough)));
+  const norm  = rough / pow10;
+  const mult  = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+  const step  = mult * pow10;
+
+  const dMin = Math.floor(min0 / step + 1e-9) * step;
+  const dMax = Math.ceil(max0 / step - 1e-9) * step;
+  const ticks = [];
+  const count = Math.round((dMax - dMin) / step);
+  for (let i = 0; i <= count; i++) {
+    const v = Math.round((dMin + i * step) / step) * step;
+    ticks.push(Math.abs(v) < 1e-9 ? 0 : +v.toPrecision(10));
+  }
+  return { dMin, dMax, step, ticks };
+}
+
+function _hbxEnsureTooltip() {
+  let tip = document.getElementById('hbx-tooltip');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.id = 'hbx-tooltip';
+    tip.className = 'hbx-tooltip';
+    document.body.appendChild(tip);
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.hbx-row')) {
+        _hbxHideTooltip();
+        document.querySelectorAll('.hbx-row.active').forEach(r => r.classList.remove('active'));
+      }
+    });
+  }
+  return tip;
+}
+
+function _hbxHideTooltip() {
+  const tip = document.getElementById('hbx-tooltip');
+  if (tip) tip.style.display = 'none';
+}
+
+function _hbxShowTooltip(rowEl, item, meta, strokeColor, clientX, clientY) {
+  const tip = _hbxEnsureTooltip();
+  const fmt = v => f2(v, meta.tipDec) + meta.unit;
+  const iqr = item.q3 - item.q1;
+  tip.innerHTML =
+    `<div class="hbx-tip-title"><span class="hbx-tip-dot" style="background:${strokeColor}"></span><span>${_escHtml(item.label)}</span></div>` +
+    `<div class="hbx-tip-grid">` +
+      `<span class="hbx-tip-k">P95</span><span class="hbx-tip-v">${fmt(item.max)}</span>` +
+      `<span class="hbx-tip-k">P75 (Q3)</span><span class="hbx-tip-v">${fmt(item.q3)}</span>` +
+      `<span class="hbx-tip-k hbx-tip-p50">P50 中位數</span><span class="hbx-tip-v hbx-tip-p50">${fmt(item.median)}</span>` +
+      `<span class="hbx-tip-k hbx-tip-mean">◆ 平均值</span><span class="hbx-tip-v hbx-tip-mean">${fmt(item.mean)}</span>` +
+      `<span class="hbx-tip-k">P25 (Q1)</span><span class="hbx-tip-v">${fmt(item.q1)}</span>` +
+      `<span class="hbx-tip-k">P5</span><span class="hbx-tip-v">${fmt(item.min)}</span>` +
+      `<span class="hbx-tip-k">IQR (P75−P25)</span><span class="hbx-tip-v">${fmt(iqr)}</span>` +
+    `</div>`;
+  tip.style.display = 'block';
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  let x, y;
+  if (clientX != null && clientY != null) {
+    x = clientX + 14;
+    if (x + tw > vw - 10) x = clientX - tw - 14;
+    if (x < 8) x = Math.max(8, (vw - tw) / 2);
+    y = clientY - th / 2;
+    if (y + th > vh - 10) y = vh - th - 10;
+    if (y < 8) y = 8;
+  } else {
+    const r = rowEl.getBoundingClientRect();
+    x = Math.min(Math.max(8, r.left + (r.width - tw) / 2), vw - tw - 8);
+    y = r.top - th - 8;
+    if (y < 8) y = r.bottom + 8;
+  }
+  tip.style.left = x + 'px';
+  tip.style.top  = y + 'px';
+}
+
 function drawCompBoxPlots(all) {
-  const COLORS = [
+  const COLORS_DARK = [
     'rgba(74,222,128,', 'rgba(96,165,250,', 'rgba(245,158,11,',
     'rgba(248,113,113,', 'rgba(167,139,250,', 'rgba(52,211,153,'
+  ];
+  const COLORS_LIGHT = [
+    'rgba(22,163,74,', 'rgba(37,99,235,', 'rgba(217,119,6,',
+    'rgba(220,38,38,', 'rgba(124,58,237,', 'rgba(5,150,105,'
   ];
 
   const labels = all.map(({p}) => p._label);
 
-  function makeBoxData(arr) {
-    return {
-      min:    pct(arr, 5),
-      q1:     pct(arr, 25),
-      median: pct(arr, 50),
-      q3:     pct(arr, 75),
-      max:    pct(arr, 95)
+  function makeBoxData(arr, withMean) {
+    const clean = [];
+    let sum = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const v = arr[i];
+      if (isFinite(v)) { clean.push(v); sum += v; }
+    }
+    if (clean.length === 0) clean.push(0);
+    const f = Float64Array.from(clean);
+    const out = {
+      min:    pct(f, 5),
+      q1:     pct(f, 25),
+      median: pct(f, 50),
+      q3:     pct(f, 75),
+      max:    pct(f, 95),
     };
+    if (withMean) out.mean = sum / clean.length;
+    return out;
   }
 
-  // Precompute both CAGR and MWRR box data for the left chart toggle
-  const cagrBoxData = all.map(({res, p}) => makeBoxData(cagrOf(res.finalV, p)));
-  const mwrrBoxData = all.map(({res, p}) => makeBoxData(computeMWRR(res.finalV, p)));
-  window._cmpBoxLeftData = { cagrBoxData, mwrrBoxData, labels, COLORS };
+  // Precompute all metrics once
+  const cagrArrays   = all.map(({res, p}) => cagrOf(res.finalV, p));
+  const mwrrArrays   = all.map(({res, p}) => computeMWRR(res.finalV, p));
+  const mddArrays    = all.map(({res}) => Float64Array.from(res.mddArr, v => -v * 100));
+  const recArrays    = all.map(({res}) => Float64Array.from(res.recArr, v => v));
+  const sharpeArrays = all.map(({res}) => res.sharpArr);
+  const calmarArrays = all.map(({res}, idx) => {
+    const cArr = cagrArrays[idx];
+    return Float64Array.from(cArr, (c, s) => {
+      const dd = Math.abs(res.mddArr[s]) * 100;
+      return dd > 0.01 ? c / dd : NaN;
+    });
+  });
 
-  const cagrDatasets = [{
-    label: 'CAGR',
-    data: cagrBoxData,
-    backgroundColor: all.map((_, i) => COLORS[i % COLORS.length] + '0.35)'),
-    borderColor:     all.map((_, i) => COLORS[i % COLORS.length] + '0.9)'),
-    borderWidth: 1.5,
-    itemRadius: 0,
-    outlierRadius: 0,
-    medianColor: '#f8fafc',
-  }];
+  // Legacy vertical Chart.js box data (exact P5-P95 structure)
+  const cagrBoxData = cagrArrays.map(a => makeBoxData(a, false));
+  const mwrrBoxData = mwrrArrays.map(a => makeBoxData(a, false));
+  const mddBoxData  = mddArrays.map(a => makeBoxData(a, false));
+  const recBoxData  = recArrays.map(a => makeBoxData(a, false));
+  window._cmpBoxLeftData = { cagrBoxData, mwrrBoxData, labels, COLORS: COLORS_DARK };
 
   const mddDatasets = [{
     label: 'MDD',
-    data: all.map(({res}) => makeBoxData(Float64Array.from(res.mddArr, v => -v * 100))),
-    backgroundColor: all.map((_, i) => COLORS[i % COLORS.length] + '0.35)'),
-    borderColor:     all.map((_, i) => COLORS[i % COLORS.length] + '0.9)'),
+    data: mddBoxData,
+    backgroundColor: all.map((_, i) => COLORS_DARK[i % COLORS_DARK.length] + '0.35)'),
+    borderColor:     all.map((_, i) => COLORS_DARK[i % COLORS_DARK.length] + '0.9)'),
     borderWidth: 1.5, itemRadius: 0, outlierRadius: 0, medianColor: '#f8fafc',
   }];
   const recDatasets = [{
     label: '恢復期（月）',
-    data: all.map(({res}) => makeBoxData(Float64Array.from(res.recArr, v => v))),
-    backgroundColor: all.map((_, i) => COLORS[i % COLORS.length] + '0.35)'),
-    borderColor:     all.map((_, i) => COLORS[i % COLORS.length] + '0.9)'),
+    data: recBoxData,
+    backgroundColor: all.map((_, i) => COLORS_DARK[i % COLORS_DARK.length] + '0.35)'),
+    borderColor:     all.map((_, i) => COLORS_DARK[i % COLORS_DARK.length] + '0.9)'),
     borderWidth: 1.5, itemRadius: 0, outlierRadius: 0, medianColor: '#f8fafc',
   }];
   window._cmpMddData = { mddDatasets, recDatasets, labels };
@@ -5315,40 +5519,263 @@ function drawCompBoxPlots(all) {
       }
     }
   });
-
-  // CAGR + MDD box plots in one row
-  const elRow = document.createElement('div');
-  elRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px';
-  elRow.innerHTML =
-    '<div class="chart-box" style="margin-bottom:0"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="chart-title" style="margin:0">報酬分佈對比（P5–P95）</span><select id="cmp-box-left-metric" style="font-size:0.75rem" onchange="redrawCompBoxLeft()"><option value="cagr">CAGR</option><option value="mwrr" selected>MWRR</option></select></div><canvas id="cmp-box-cagr" height="260"></canvas></div>' +
-    '<div class="chart-box" style="margin-bottom:0"><div class="chart-header" style="margin-bottom:8px"><span class="chart-title" id="cmp-mdd-title" style="margin:0">MDD 分佈對比（P5–P95）</span><div style="display:flex;gap:4px"><button id="cmp-mdd-btn-mdd" class="btn-sm btn-active" onclick="setCmpMddView(\'mdd\')">MDD</button><button id="cmp-mdd-btn-rec" class="btn-sm" onclick="setCmpMddView(\'rec\')">恢復期</button></div></div><canvas id="cmp-box-mdd" height="260"></canvas></div>';
-  document.getElementById('comp-results').appendChild(elRow);
-
   window._cmpBoxOpts = boxOpts;
-  setTimeout(() => {
-    if (CHARTS.cmpBoxCagr) CHARTS.cmpBoxCagr.destroy();
-    const initMetric = document.getElementById('cmp-box-left-metric')?.value ?? 'mwrr';
-    const initBoxData = initMetric === 'mwrr' ? mwrrBoxData : cagrBoxData;
-    const initLabel   = initMetric === 'mwrr' ? 'MWRR' : 'CAGR';
-    CHARTS.cmpBoxCagr = new Chart(document.getElementById('cmp-box-cagr'), {
-      type: 'boxplot',
-      data: { labels, datasets: [{ ...cagrDatasets[0], label: initLabel, data: initBoxData }] },
-      options: boxOpts('%', '%', null)
-    });
 
-    if (CHARTS.cmpBoxMdd) CHARTS.cmpBoxMdd.destroy();
-    CHARTS.cmpBoxMdd = new Chart(document.getElementById('cmp-box-mdd'), {
-      type: 'boxplot',
-      data: { labels, datasets: mddDatasets },
-      options: boxOpts('%', '%', null)
+  // Horizontal boxplot metrics (preserves all legacy index.html metrics + Sharpe & Calmar)
+  const HORIZ_METRICS = {
+    mwrr:   { btn: 'MWRR %', sub: 'MWRR (%)',  unit: '%',  dec: 1, tipDec: 2, items: mwrrArrays.map((a, i) => ({ label: labels[i], ...makeBoxData(a, true) })) },
+    cagr:   { btn: 'CAGR %', sub: 'CAGR (%)',  unit: '%',  dec: 1, tipDec: 2, items: cagrArrays.map((a, i) => ({ label: labels[i], ...makeBoxData(a, true) })) },
+    sharpe: { btn: 'Sharpe', sub: 'Sharpe',    unit: '',   dec: 2, tipDec: 2, items: sharpeArrays.map((a, i) => ({ label: labels[i], ...makeBoxData(a, true) })) },
+    mdd:    { btn: 'MDD %',  sub: 'MDD (%)',   unit: '%',  dec: 1, tipDec: 2, items: mddArrays.map((a, i) => ({ label: labels[i], ...makeBoxData(a, true) })) },
+    calmar: { btn: 'Calmar', sub: 'Calmar',    unit: '',   dec: 2, tipDec: 2, items: calmarArrays.map((a, i) => ({ label: labels[i], ...makeBoxData(a, true) })) },
+    rec:    { btn: '恢復期',  sub: '恢復期 (月)', unit: '月', dec: 1, tipDec: 1, items: recArrays.map((a, i) => ({ label: labels[i], ...makeBoxData(a, true) })) },
+  };
+
+  // Dynamic informative title
+  const sameSims  = all.every(x => x.p.numSims === all[0].p.numSims);
+  const sameYears = all.every(x => x.p.years === all[0].p.years);
+  let horizTitle = 'Monte Carlo 盒鬚對比（P5–P95）';
+  if (sameSims && sameYears) {
+    horizTitle = `${all[0].p.numSims.toLocaleString()} 次 Monte Carlo 盒鬚對比（${all[0].p.years}年 · P5–P95）`;
+  } else if (sameSims) {
+    horizTitle = `${all[0].p.numSims.toLocaleString()} 次 Monte Carlo 盒鬚對比（P5–P95）`;
+  }
+
+  window._cmpBoxState = {
+    horizMetrics: HORIZ_METRICS,
+    horizTitle,
+    COLORS_DARK,
+    COLORS_LIGHT,
+    vertInited: false,
+    mddMode: 'mdd',
+  };
+  if (!window._cmpBoxMode) window._cmpBoxMode = 'horiz';
+  if (!window._cmpBoxHorizMetric || !HORIZ_METRICS[window._cmpBoxHorizMetric]) {
+    window._cmpBoxHorizMetric = 'mwrr';
+  }
+
+  const metricBtnsHtml = Object.entries(HORIZ_METRICS).map(([key, m]) =>
+    `<button class="hbx-mbtn${key === window._cmpBoxHorizMetric ? ' act' : ''}" data-metric="${key}" onclick="setCmpHorizMetric('${key}')">${m.btn}</button>`
+  ).join('');
+
+  const modeTogHtml = (activeMode) =>
+    `<div class="hbx-mode-tog" title="切換盒鬚圖顯示方式">` +
+      `<button class="hbx-mode-btn${activeMode==='horiz'?' act':''}" data-mode="horiz" onclick="setCmpBoxMode('horiz')">橫式</button>` +
+      `<button class="hbx-mode-btn${activeMode==='vert'?' act':''}" data-mode="vert" onclick="setCmpBoxMode('vert')">直式（舊版）</button>` +
+    `</div>`;
+
+  const section = document.createElement('div');
+  section.id = 'cmp-box-section';
+  section.style.marginBottom = '10px';
+  section.innerHTML =
+    `<div class="chart-box" id="cmp-box-horiz-card" style="margin-bottom:0">` +
+      `<div class="hbx-header">` +
+        `<div class="hbx-title">${_escHtml(horizTitle)}</div>` +
+        modeTogHtml('horiz') +
+      `</div>` +
+      `<div class="hbx-metrics" id="cmp-hbx-metrics">${metricBtnsHtml}</div>` +
+      `<div class="hbx-sub">` +
+        `<span id="cmp-hbx-sub"></span>` +
+        `<span class="hbx-legend"><span><i class="hbx-legend-med"></i>中位數 P50</span><span><i class="hbx-legend-mean"></i>平均值</span><span>├─┤ P5–P95</span></span>` +
+      `</div>` +
+      `<div id="cmp-hbx-body"></div>` +
+    `</div>` +
+    `<div id="cmp-box-vert-wrap" class="hidden">` +
+      `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">` +
+        `<span class="chart-title" style="margin:0">盒鬚分佈對比（舊版直式）</span>` +
+        modeTogHtml('vert') +
+      `</div>` +
+      `<div class="cmp-box-vert-grid">` +
+        `<div class="chart-box" style="margin-bottom:0"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="chart-title" style="margin:0">報酬分佈對比（P5–P95）</span><select id="cmp-box-left-metric" style="font-size:0.75rem" onchange="redrawCompBoxLeft()"><option value="cagr">CAGR</option><option value="mwrr" selected>MWRR</option></select></div><canvas id="cmp-box-cagr" height="260"></canvas></div>` +
+        `<div class="chart-box" style="margin-bottom:0"><div class="chart-header" style="margin-bottom:8px"><span class="chart-title" id="cmp-mdd-title" style="margin:0">MDD 分佈對比（P5–P95）</span><div style="display:flex;gap:4px"><button id="cmp-mdd-btn-mdd" class="btn-sm btn-active" onclick="setCmpMddView('mdd')">MDD</button><button id="cmp-mdd-btn-rec" class="btn-sm" onclick="setCmpMddView('rec')">恢復期</button></div></div><canvas id="cmp-box-mdd" height="260"></canvas></div>` +
+      `</div>` +
+    `</div>`;
+
+  document.getElementById('comp-results').appendChild(section);
+
+  if (!window._hbxResizeBound) {
+    window._hbxResizeBound = true;
+    let _rt = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(_rt);
+      _rt = setTimeout(() => {
+        if (window._cmpBoxMode === 'horiz' && document.getElementById('cmp-hbx-body')) {
+          renderCompBoxHoriz();
+        }
+      }, 150);
     });
-  }, 80);
+  }
+
+  setCmpBoxMode(window._cmpBoxMode);
+}
+
+function setCmpBoxMode(mode) {
+  window._cmpBoxMode = mode;
+  _hbxHideTooltip();
+  const horizCard = document.getElementById('cmp-box-horiz-card');
+  const vertWrap  = document.getElementById('cmp-box-vert-wrap');
+  if (!horizCard || !vertWrap) return;
+
+  horizCard.classList.toggle('hidden', mode !== 'horiz');
+  vertWrap.classList.toggle('hidden',  mode !== 'vert');
+
+  document.querySelectorAll('#cmp-box-section .hbx-mode-btn').forEach(b => {
+    b.classList.toggle('act', b.dataset.mode === mode);
+  });
+
+  if (mode === 'horiz') {
+    renderCompBoxHoriz();
+  } else {
+    const st = window._cmpBoxState;
+    setTimeout(() => {
+      redrawCompBoxLeft();
+      setCmpMddView(st?.mddMode || 'mdd');
+      if (st) st.vertInited = true;
+    }, 30);
+  }
+}
+
+function setCmpHorizMetric(metric) {
+  window._cmpBoxHorizMetric = metric;
+  _hbxHideTooltip();
+  document.querySelectorAll('#cmp-hbx-metrics .hbx-mbtn').forEach(b => {
+    b.classList.toggle('act', b.dataset.metric === metric);
+  });
+  renderCompBoxHoriz();
+}
+
+function renderCompBoxHoriz() {
+  const st   = window._cmpBoxState;
+  const body = document.getElementById('cmp-hbx-body');
+  if (!st || !body) return;
+
+  const metricKey = window._cmpBoxHorizMetric || 'mwrr';
+  const meta      = st.horizMetrics[metricKey] || st.horizMetrics.mwrr;
+  const items     = meta.items;
+
+  const subEl = document.getElementById('cmp-hbx-sub');
+  if (subEl) {
+    subEl.textContent = `右側數值為中位數 P50 (${meta.sub}) · 游標移至任一列檢視完整 P5–P95 分佈`;
+  }
+
+  // Determine domain from P5..P95 (include mean if close, otherwise clamp diamond cleanly)
+  let rawMin = Infinity, rawMax = -Infinity;
+  for (const it of items) {
+    if (it.min < rawMin) rawMin = it.min;
+    if (it.max > rawMax) rawMax = it.max;
+  }
+  const baseSpan = Math.max(rawMax - rawMin, 1e-6);
+  for (const it of items) {
+    if (it.mean >= rawMin - baseSpan * 0.15 && it.mean <= rawMax + baseSpan * 0.15) {
+      if (it.mean < rawMin) rawMin = it.mean;
+      if (it.mean > rawMax) rawMax = it.mean;
+    }
+  }
+
+  const maxTicks = window.innerWidth <= 520 ? 5 : 7;
+  const { dMin, dMax, step, ticks } = _hbxNiceScale(rawMin, rawMax, maxTicks);
+  const domSpan = Math.max(dMax - dMin, 1e-9);
+  const toPct = v => Math.max(0, Math.min(100, ((v - dMin) / domSpan) * 100));
+
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const palette = isLight ? st.COLORS_LIGHT : st.COLORS_DARK;
+  const fillA   = isLight ? '0.20)' : '0.28)';
+  const strokeA = isLight ? '0.92)' : '0.95)';
+
+  // Build vertical gridlines HTML (shared across all rows for exact alignment)
+  const hasZero = dMin < 0 && dMax > 0;
+  let gridHtml = ticks.map(t =>
+    `<div class="hbx-gridline${t === 0 ? ' zero' : ''}" style="left:${toPct(t).toFixed(3)}%"></div>`
+  ).join('');
+  if (hasZero && !ticks.includes(0)) {
+    gridHtml += `<div class="hbx-gridline zero" style="left:${toPct(0).toFixed(3)}%"></div>`;
+  }
+
+  // Format tick label cleanly without redundant decimals
+  const tickDec = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+  const fmtTick = v => {
+    const s = tickDec === 0 ? Math.round(v).toString() : v.toFixed(tickDec);
+    return s + meta.unit;
+  };
+
+  let html = '<div class="hbx-rows">';
+  items.forEach((it, idx) => {
+    const cBase  = palette[idx % palette.length];
+    const stroke = cBase + strokeA;
+    const fill   = cBase + fillA;
+
+    const pMin  = toPct(it.min);
+    const pQ1   = toPct(it.q1);
+    const pMed  = toPct(it.median);
+    const pQ3   = toPct(it.q3);
+    const pMax  = toPct(it.max);
+    const pMean = toPct(it.mean);
+
+    const p50Str = f2(it.median, meta.dec) + meta.unit;
+
+    html +=
+      `<div class="hbx-row" data-idx="${idx}">` +
+        `<div class="hbx-lbl" title="${_escHtml(it.label)}">${_escHtml(it.label)}</div>` +
+        `<div class="hbx-track">` +
+          gridHtml +
+          `<div class="hbx-whisker" style="left:${pMin.toFixed(3)}%;width:${Math.max(0, pMax - pMin).toFixed(3)}%;background:${stroke}"></div>` +
+          `<div class="hbx-cap" style="left:${pMin.toFixed(3)}%;background:${stroke}"></div>` +
+          `<div class="hbx-cap" style="left:${pMax.toFixed(3)}%;background:${stroke}"></div>` +
+          `<div class="hbx-box" style="left:${pQ1.toFixed(3)}%;width:${Math.max(0.4, pQ3 - pQ1).toFixed(3)}%;background:${fill};border-color:${stroke}"></div>` +
+          `<div class="hbx-median" style="left:${pMed.toFixed(3)}%"></div>` +
+          `<div class="hbx-mean" style="left:${pMean.toFixed(3)}%"></div>` +
+        `</div>` +
+        `<div class="hbx-val">${p50Str}</div>` +
+      `</div>`;
+  });
+  html += '</div>';
+
+  // Bottom X-axis ticks
+  const axisTicksHtml = ticks.map(t =>
+    `<span class="hbx-tick" style="left:${toPct(t).toFixed(3)}%">${fmtTick(t)}</span>`
+  ).join('');
+  html +=
+    `<div class="hbx-axis-row">` +
+      `<div></div>` +
+      `<div class="hbx-axis-track">${axisTicksHtml}</div>` +
+      `<div></div>` +
+    `</div>`;
+
+  body.innerHTML = html;
+
+  // Bind hover + tap tooltip events
+  body.querySelectorAll('.hbx-row').forEach(rowEl => {
+    const idx    = +rowEl.dataset.idx;
+    const item   = items[idx];
+    const stroke = palette[idx % palette.length] + strokeA;
+
+    rowEl.addEventListener('mouseenter', e => {
+      _hbxShowTooltip(rowEl, item, meta, stroke, e.clientX, e.clientY);
+    });
+    rowEl.addEventListener('mousemove', e => {
+      _hbxShowTooltip(rowEl, item, meta, stroke, e.clientX, e.clientY);
+    });
+    rowEl.addEventListener('mouseleave', () => {
+      if (!rowEl.classList.contains('active')) _hbxHideTooltip();
+    });
+    rowEl.addEventListener('click', e => {
+      e.stopPropagation();
+      const wasActive = rowEl.classList.contains('active');
+      body.querySelectorAll('.hbx-row.active').forEach(r => r.classList.remove('active'));
+      if (wasActive) {
+        _hbxHideTooltip();
+      } else {
+        rowEl.classList.add('active');
+        _hbxShowTooltip(rowEl, item, meta, stroke, null, null);
+      }
+    });
+  });
 }
 
 function redrawCompBoxLeft() {
   const d = window._cmpBoxLeftData;
-  if (!d || !document.getElementById('cmp-box-cagr')) return;
-  const metric = document.getElementById('cmp-box-left-metric')?.value ?? 'cagr';
+  if (!d || !document.getElementById('cmp-box-cagr') || typeof Chart === 'undefined') return;
+  const metric = document.getElementById('cmp-box-left-metric')?.value ?? 'mwrr';
   const boxData = metric === 'mwrr' ? d.mwrrBoxData : d.cagrBoxData;
   const label   = metric === 'mwrr' ? 'MWRR' : 'CAGR';
   const datasets = [{
@@ -5369,9 +5796,11 @@ function redrawCompBoxLeft() {
 function setCmpMddView(mode) {
   const d = window._cmpMddData;
   if (!d || !document.getElementById('cmp-box-mdd')) return;
+  if (window._cmpBoxState) window._cmpBoxState.mddMode = mode;
   document.getElementById('cmp-mdd-btn-mdd')?.classList.toggle('btn-active', mode==='mdd');
   document.getElementById('cmp-mdd-btn-rec')?.classList.toggle('btn-active', mode==='rec');
   document.getElementById('cmp-mdd-title').textContent = mode==='mdd' ? 'MDD 分佈對比（P5–P95）' : '恢復期對比（P5–P95，月）';
+  if (typeof Chart === 'undefined') return;
   if (CHARTS.cmpBoxMdd) CHARTS.cmpBoxMdd.destroy();
   CHARTS.cmpBoxMdd = new Chart(document.getElementById('cmp-box-mdd'), {
     type: 'boxplot',
