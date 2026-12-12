@@ -463,6 +463,9 @@ def main():
         print(f"  ※ 自動偵測並校正調整係數錯誤造成的價格斷層")
         prices = fetch_yfinance(ticker, fetch_from, fetch_end, fix_discontinuities=True)
         if prices is None or prices.empty:
+            if is_incremental:
+                print(f"  無新交易日資料（{last_date.date()} 後市場休市或已是最新），跳過更新。")
+                return
             print("  yfinance 抓取失敗，請確認 ticker 代碼或網路連線。")
             sys.exit(1)
 
@@ -481,6 +484,9 @@ def main():
         prices = fetch_yfinance(ticker, fetch_from, fetch_end)
 
     if prices is None or prices.empty:
+        if is_incremental:
+            print(f"No new trading data for {ticker} since {last_date.date()} (market closed or up to date).")
+            return
         print(f"無法取得 {ticker} 資料。請確認：")
         print(f"  1. ticker 代碼是否正確")
         print(f"  2. 網路連線是否正常")
