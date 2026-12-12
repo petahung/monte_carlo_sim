@@ -339,13 +339,14 @@ tr:hover td{background:var(--bg-hover)}
     </div>
     <div class="row"><label>取樣方式</label>
       <select id="samp" style="flex:1;margin-left:6px" onchange="toggleBlockOpts()">
-        <option value="block" selected>區塊 Bootstrap（連續區塊抽取）</option>
+        <option value="block" selected>固定長度區塊（Moving Block, MBB）</option>
+        <option value="stationary">平穩隨機區塊（Stationary Bootstrap）</option>
         <option value="day">逐日 Bootstrap（每日獨立抽取）</option>
         <option value="year">年度 Bootstrap（整年區塊抽取）</option>
       </select>
     </div>
     <div id="block-opts">
-      <div class="row"><label>區塊長度 (L)</label>
+      <div class="row"><label id="block-len-lbl">固定區塊長度 (L)</label>
         <input type="number" id="block-len" value="126" min="2" max="1260" step="1" style="width:68px;margin-left:6px" oninput="syncBlockBtns()">
         <span style="font-size:0.75rem;color:var(--text-muted);white-space:nowrap">交易日</span>
       </div>
@@ -355,6 +356,7 @@ tr:hover td{background:var(--bg-hover)}
         <button type="button" class="btn-sm btn-active" data-blen="126" style="padding:2px 6px;font-size:0.7rem" onclick="setBlockLen(126)">126d</button>
         <button type="button" class="btn-sm" data-blen="252" style="padding:2px 6px;font-size:0.7rem" onclick="setBlockLen(252)">252d</button>
       </div>
+      <div class="note" id="block-opts-note" style="margin-bottom:6px">每次自任意交易日起抽取連續 L 天歷史片段拼接，保留短期波動聚集與序列相關</div>
     </div>
     <div class="row"><label>初始資金</label>
       <input type="number" id="init-v" value="1000000" min="1" style="width:110px;margin-left:6px">
@@ -904,13 +906,23 @@ tr:hover td{background:var(--bg-hover)}
         </div>
         <div class="gls-card">
           <div class="gls-term">逐日 Bootstrap</div>
-          <div class="gls-en">Daily Bootstrap</div>
-          <div class="gls-def">每個交易日獨立隨機抽取，各日之間無相關性。適合長期模擬，但無法捕捉短期動量或均值回歸。</div>
+          <div class="gls-en">Daily i.i.d. Bootstrap</div>
+          <div class="gls-def">每個交易日獨立隨機抽取歷史單日報酬率重組，各日之間無相關性。適合長期基準模擬，但無法捕捉短期波動聚集、動能或均值回歸。</div>
         </div>
         <div class="gls-card">
-          <div class="gls-term">區塊 Bootstrap</div>
-          <div class="gls-en">Block Bootstrap</div>
-          <div class="gls-def">以連續數日（區塊）為單位抽樣，保留短期序列相關性，較能重現真實市場的連續漲跌結構。</div>
+          <div class="gls-term">年度區塊 Bootstrap</div>
+          <div class="gls-en">Annual Block Bootstrap</div>
+          <div class="gls-def">依西元曆年將歷史資料切為不重疊的整年區塊，每年隨機抽取一個歷史年份拼接。完整保留單年內的波動與崩盤結構，但受限於曆年切點。</div>
+        </div>
+        <div class="gls-card">
+          <div class="gls-term">固定長度區塊抽樣（MBB）</div>
+          <div class="gls-en">Moving Block Bootstrap</div>
+          <div class="gls-def">每次自任意交易日起抽取連續固定長度 L 天（如 63、126 或 252 天）的歷史片段拼接（滑動視窗可重疊）。相較年度區塊更彈性，能保留 L 天內的波動聚集與序列相關。</div>
+        </div>
+        <div class="gls-card">
+          <div class="gls-term">平穩隨機區塊抽樣</div>
+          <div class="gls-en">Stationary Bootstrap (Politis &amp; Romano)</div>
+          <div class="gls-def">區塊長度 L 不固定，而是服從幾何分佈（設定平均長度如 63 或 126 天，每日跳轉機率 1/L），並首尾相接循環抽取。消除固定接縫效應，使重抽序列在統計上保持嚴格平穩，為計量金融標準方法。</div>
         </div>
         <div class="gls-card">
           <div class="gls-term">均值回歸</div>
@@ -2712,8 +2724,20 @@ function updateGlideBeta() {
 }
 
 function toggleBlockOpts() {
-  const isBlock = document.getElementById('samp')?.value === 'block';
-  document.getElementById('block-opts')?.classList.toggle('hidden', !isBlock);
+  const v = document.getElementById('samp')?.value;
+  const show = v === 'block' || v === 'stationary';
+  document.getElementById('block-opts')?.classList.toggle('hidden', !show);
+  if (!show) return;
+  const lbl  = document.getElementById('block-len-lbl');
+  const note = document.getElementById('block-opts-note');
+  if (v === 'stationary') {
+    if (lbl)  lbl.textContent  = '平均區塊長度 (L)';
+    if (note) note.textContent = '區塊長度服從幾何分佈（跳轉機率 1/L），並首尾相接循環抽取（Politis & Romano）';
+  } else {
+    if (lbl)  lbl.textContent  = '固定區塊長度 (L)';
+    if (note) note.textContent = '每次自任意交易日起抽取連續 L 天歷史片段拼接，保留短期波動聚集與序列相關';
+  }
+  syncBlockBtns();
 }
 function syncBlockBtns() {
   const val = parseInt(document.getElementById('block-len')?.value, 10);
@@ -2878,8 +2902,11 @@ function buildParamSummary() {
 
   // ── Sampling ──
   const sampVal  = gv('samp');
+  const blkLen   = parseInt(gv('block-len'), 10) || 126;
   const sampText = sampVal === 'block'
-    ? `區塊 Bootstrap（L=${parseInt(gv('block-len'), 10) || 126}d）`
+    ? `固定長度區塊 MBB（L=${blkLen}d）`
+    : sampVal === 'stationary'
+    ? `平穩隨機區塊 Stationary（平均 L=${blkLen}d）`
     : selText('samp').replace(/（.*）/,'');
 
   // ── Build rows ──
@@ -3192,8 +3219,9 @@ function getParams() {
 }
 
 function samplingLabel(p) {
-  if (p.sampling === 'block') return `區塊 Bootstrap (L=${p.blockLen || 126}d)`;
-  if (p.sampling === 'year')  return '年度 Bootstrap';
+  if (p.sampling === 'block')      return `固定區塊 MBB (L=${p.blockLen || 126}d)`;
+  if (p.sampling === 'stationary') return `平穩區塊 Stationary (L=${p.blockLen || 126}d)`;
+  if (p.sampling === 'year')       return '年度 Bootstrap';
   return '逐日 Bootstrap';
 }
 
@@ -3217,7 +3245,8 @@ function rebalLabel(p) {
 
 function paramKey(p) {
   let key = `${allocLabel(p)} ${p.years}年 ${rebalLabel(p)}`;
-  if (p.sampling === 'block' && p.blockLen && p.blockLen !== 126) key += ` L=${p.blockLen}d`;
+  if (p.sampling === 'block' && p.blockLen && p.blockLen !== 126) key += ` MBB(L=${p.blockLen}d)`;
+  else if (p.sampling === 'stationary') key += ` Stationary(L=${p.blockLen || 126}d)`;
   else if (p.sampling === 'day') key += ' 逐日';
   else if (p.sampling === 'year') key += ' 整年';
   if (p.dca.en && p.dca.amt > 0) {
@@ -3309,6 +3338,7 @@ function simulate(p, D) {
   const blkL = Math.max(1, Math.min(N, Math.floor(blockLen || 126)));
   const nBlks = Math.ceil(days / blkL);
   const maxBlkStart = Math.max(1, N - blkL + 1);
+  const statPJump = 1 / Math.max(1, blockLen || 126);
   const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
 
   // Fan-chart resolution: sample every K days, store up to 200 points
@@ -3383,6 +3413,7 @@ function simulate(p, D) {
       for (let y = 0; y <= years; y++)
         blkSeq[y] = Math.floor(Math.random() * blocks.length);
     }
+    let statCur = 0;
 
     let alive = true;
 
@@ -3393,6 +3424,14 @@ function simulate(p, D) {
         ri = Math.floor(Math.random() * N);
       } else if (sampling === 'block') {
         ri = blkSeq[Math.floor(d / blkL)] + (d % blkL);
+      } else if (sampling === 'stationary') {
+        if (d === 0 || Math.random() < statPJump) {
+          statCur = Math.floor(Math.random() * N);
+        } else {
+          statCur++;
+          if (statCur >= N) statCur = 0;
+        }
+        ri = statCur;
       } else {
         const yi = Math.min(Math.floor(d / 252), years-1);
         const blk = blocks[blkSeq[yi]];
@@ -3668,6 +3707,7 @@ self.onmessage = function(e) {
     const blkL = Math.max(1, Math.min(N, Math.floor(blockLen || 126)));
     const nBlks = Math.ceil(days / blkL);
     const maxBlkStart = Math.max(1, N - blkL + 1);
+    const statPJump = 1 / Math.max(1, blockLen || 126);
     const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
 
     const K = Math.max(1, Math.floor(days / 200));
@@ -3734,6 +3774,7 @@ self.onmessage = function(e) {
         for (let y = 0; y <= years; y++)
           blkSeq[y] = Math.floor(Math.random() * blocks.length);
       }
+      let statCur = 0;
 
       let alive = true;
 
@@ -3743,6 +3784,14 @@ self.onmessage = function(e) {
           ri = Math.floor(Math.random() * N);
         } else if (sampling === 'block') {
           ri = blkSeq[Math.floor(d / blkL)] + (d % blkL);
+        } else if (sampling === 'stationary') {
+          if (d === 0 || Math.random() < statPJump) {
+            statCur = Math.floor(Math.random() * N);
+          } else {
+            statCur++;
+            if (statCur >= N) statCur = 0;
+          }
+          ri = statCur;
         } else {
           const yi = Math.min(Math.floor(d / 252), years-1);
           const blk = blocks[blkSeq[yi]];
@@ -4052,6 +4101,7 @@ function simulate(p) {
     const blkL = Math.max(1, Math.min(N, Math.floor(blockLen || 126)));
     const nBlks = Math.ceil(days / blkL);
     const maxBlkStart = Math.max(1, N - blkL + 1);
+    const statPJump = 1 / Math.max(1, blockLen || 126);
     const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
 
     const K = Math.max(1, Math.floor(days / 200));
@@ -4114,6 +4164,7 @@ function simulate(p) {
         for (let y = 0; y <= years; y++)
           blkSeq[y] = Math.floor(Math.random() * blocks.length);
       }
+      let statCur = 0;
 
       let alive = true;
 
@@ -4123,6 +4174,14 @@ function simulate(p) {
           ri = Math.floor(Math.random() * N);
         } else if (sampling === 'block') {
           ri = blkSeq[Math.floor(d / blkL)] + (d % blkL);
+        } else if (sampling === 'stationary') {
+          if (d === 0 || Math.random() < statPJump) {
+            statCur = Math.floor(Math.random() * N);
+          } else {
+            statCur++;
+            if (statCur >= N) statCur = 0;
+          }
+          ri = statCur;
         } else {
           const yi = Math.min(Math.floor(d / 252), years-1);
           const blk = blocks[blkSeq[yi]];
@@ -5604,11 +5663,13 @@ function drawCompBoxPlots(all) {
   // Dynamic informative title
   const sameSims  = all.every(x => x.p.numSims === all[0].p.numSims);
   const sameYears = all.every(x => x.p.years === all[0].p.years);
-  const sameSamp  = all.every(x => x.p.sampling === all[0].p.sampling && (x.p.sampling !== 'block' || x.p.blockLen === all[0].p.blockLen));
+  const usesBlkL  = s => s === 'block' || s === 'stationary';
+  const sameSamp  = all.every(x => x.p.sampling === all[0].p.sampling && (!usesBlkL(x.p.sampling) || x.p.blockLen === all[0].p.blockLen));
   const metaParts = [];
   if (sameYears) metaParts.push(`${all[0].p.years}年`);
   if (sameSamp) {
-    if (all[0].p.sampling === 'block') metaParts.push(`L=${all[0].p.blockLen || 126}d`);
+    if (all[0].p.sampling === 'block') metaParts.push(`MBB L=${all[0].p.blockLen || 126}d`);
+    else if (all[0].p.sampling === 'stationary') metaParts.push(`Stationary L=${all[0].p.blockLen || 126}d`);
     else if (all[0].p.sampling === 'year') metaParts.push('整年區塊');
     else metaParts.push('逐日');
   }
@@ -6918,7 +6979,7 @@ async function askAI(tabId) {
       return;
     }
     // 只取關鍵指標行，避免 prompt 過長
-    const KEY_METRICS = ['配置','年數','策略','存活率','MWRR P10','MWRR 中位','MWRR P90','CAGR P10','CAGR 中位','CAGR P90','Sharpe 中位','MDD 中位','MDD P90','倍數 P10','倍數 中位','倍數 P90'];
+    const KEY_METRICS = ['配置','年數','策略','取樣方式','存活率','MWRR P10','MWRR 中位','MWRR P90','CAGR P10','CAGR 中位','CAGR P90','Sharpe 中位','MDD 中位','MDD P90','倍數 P10','倍數 中位','倍數 P90'];
     const allRows = Array.from(tbl.querySelectorAll('tr'));
     const rows = allRows
       .filter(tr => {
@@ -6981,6 +7042,7 @@ ${rows}
 //   INIT
 // ╚══════════════════════════════════════════════════════════════╝
 ua();
+toggleBlockOpts();
 showRebalOpts();
 </script>
 <script type="text/plain" id="csv-data">
