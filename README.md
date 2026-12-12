@@ -1,10 +1,11 @@
 # NDX Monte Carlo Simulator
 
+**English** | [繁體中文](README.zh-TW.md)
+
 A single-file, client-side Monte Carlo simulator for Nasdaq-100 (NDX) portfolios with support for leveraged ETFs, rebalancing strategies, DCA, withdrawals, and margin loans.
 
-> **風險聲明 · Risk Disclaimer**
-> 本工具僅供學術研究與教育用途，不構成任何投資建議。槓桿投資涉及高度風險，可能導致損失超過本金。
-> For educational and research purposes only. Not investment advice. Past performance does not guarantee future results.
+> **Risk Disclaimer**
+> For educational and research purposes only. Not investment advice. Leveraged investing involves significant risk and may result in losses exceeding your principal. Past performance does not guarantee future results.
 
 ---
 
@@ -111,6 +112,135 @@ where μ and σ² are the annualised mean and variance of NDX daily log-returns.
 
 ---
 
+## Rebalancing Strategies
+
+The simulator provides **7 rebalancing strategies** across 4 asset slots: 1× base index (`v0`), 2× leveraged ETF (`v1`), 3× leveraged ETF (`v2`), and cash (`v3`). Unless noted otherwise, standard rebalancing redistributes **gross asset value** (`gross = v0 + v1 + v2 + v3 = net equity + total loan balance`) according to target weights without modifying outstanding loan balances.
+
+### Overview
+
+| # | Strategy | Trigger | Configurable Parameters | Key Behavior |
+|---|----------|---------|-------------------------|--------------|
+| 1 | **None** | Never | None | Pure buy & hold baseline |
+| 2 | **Fixed Interval** | Every fixed number of trading days | Interval: Monthly (21d) / Quarterly (63d) / Semi-annual (126d) / Annual (252d, default) | Periodically resets gross assets back to initial target weights |
+| 3 | **Beta Threshold** | Live gross-asset Beta deviates beyond threshold (min 5-day cooldown) | Beta drift threshold: `0.05`–`1.00` (default `0.30`) | Rebalances only when exposure drifts significantly, reducing unnecessary turnover |
+| 4 | **Smart Rebalancing** | Year-end (every 252 trading days) | Up-year transfer ratio (`10%–100%`, default `40%`)<br>Down-year top-up ratio (`1%–10%`, default `2%`) | Locks leveraged gains into cash in up years; uses cash to buy leveraged dips in down years |
+| 5 | **Flexible — Defensive** | Year-end (every 252 trading days) | Same as Strategy 4 | Moves leveraged gains to cash in up years; sells 1× index to top up leverage in down years, **preserving the cash buffer** |
+| 6 | **Flexible — Aggressive** | Year-end (every 252 trading days) | Same as Strategy 4 | Rotates leveraged gains into 1× index in up years (maintaining Beta); tops up leverage from cash at **1.5× scale** in down years |
+| 7 | **Glide Path** | Fixed interval | End-of-horizon target allocation (must sum to 100%) & rebalancing interval (same as Strategy 2) | Linearly transitions target weights from initial allocation to final allocation over time (e.g. high leverage gradually de-risked) |
+
+### Strategy Details
+
+1. **None**
+   No rebalancing is performed; each position drifts purely with its own returns. Preserves full compounding of leveraged positions in sustained bull markets, but effective portfolio Beta can drift widely.
+
+2. **Fixed Interval**
+   Every 21 / 63 / 126 / 252 trading days, gross assets (`gross`) are reallocated back to the initial target weights.
+
+3. **Beta Threshold**
+   Computes live gross-asset Beta daily and compares it against the initial target Beta:
+
+   ```
+   curBeta = (1×v0 + 2×v1 + 3×v2) / (v0 + v1 + v2 + v3)
+   tgtBeta = 1×w0 + 2×w1 + 3×w2
+   Trigger: daysSinceLastRebal ≥ 5 AND |curBeta − tgtBeta| > betaThr
+   ```
+
+   When triggered, gross assets are reallocated back to initial target weights and the cooldown counter resets.
+
+4. **Smart Rebalancing**
+   Evaluated once at year-end (every 252 trading days) by comparing year-end leveraged value (`levNow = v1 + v2`) against year-start leveraged value (`levStart = ys1 + ys2`), then resetting the year-start baseline after adjustment:
+   - **Up year (`levNow > levStart`)**: Takes `(levNow − levStart) × gainPct` from `v1` / `v2` (proportional to their year-start shares) and moves it into **cash**.
+   - **Down year (`levNow ≤ levStart`)**: Moves `min(gross × downPct, cash)` from **cash** into `v1` / `v2` according to their initial target ratio.
+
+5. **Flexible — Defensive**
+   Prioritizes **protecting the cash buffer**, evaluated at year-end:
+   - **Up year (`levNow > levStart`)**: Computes positive gains separately (`g1 = max(0, v1 − ys1)`, `g2 = max(0, v2 − ys2)`), deducts `(g1 + g2) × gainPct` proportionally from each winning leveraged slot, and moves it into **cash**.
+   - **Down year (`levNow ≤ levStart`)**: Leaves cash untouched; instead sells `min(gross × downPct, v0)` from the **1× base index** and buys `v1` / `v2` according to their initial target ratio (requires a 1× allocation to fund top-ups).
+
+6. **Flexible — Aggressive**
+   Aims to **keep market exposure (Beta) high**, evaluated at year-end:
+   - **Up year (`levNow > levStart`)**: Computes `(g1 + g2) × gainPct` the same way as the Defensive strategy, but rotates the realized leveraged profit into the **1× base index** instead of cash so it continues compounding in equities.
+   - **Down year (`levNow ≤ levStart`)**: Deploys **cash** at a **1.5× top-up scale** (`min(gross × downPct × 1.5, cash)`) into `v1` / `v2` according to their initial target ratio.
+
+7. **Glide Path**
+   Designed for Lifecycle Investing scenarios. On each fixed rebalancing interval, target weights are linearly interpolated from the initial allocation toward `glideEnd` based on elapsed progress `f = min(d / totalDays, 1)` and normalized:
+
+   ```
+   target_i(t) = alloc_i × (1 − f) + glideEnd_i × f
+   ```
+
+   Gross assets are then reallocated to `target(t)`.
+
+---
+
+## Periodic Withdrawals
+
+Models retirement drawdown or systematic cash-flow needs (Systematic Withdrawal Rate, SWR).
+
+> **Note**: Periodic Withdrawals and Margin Loan withdrawals are mutually exclusive — enabling one automatically disables the other.
+
+### Withdrawal Modes
+
+| Mode | Parameters | Calculation | Characteristics |
+|------|------------|-------------|-----------------|
+| **Fixed Rate (`% p.a.`)** | Annual withdrawal rate (default `4%`) | Deducted daily based on current net equity `tv`:<br>`wAmt = tv × (annualRate / 100) / 252` | Scales dynamically with portfolio net equity; far less likely to deplete assets early, though cash flow fluctuates with market value |
+| **Fixed Amount (`per period`)** | Amount per period & interval (Monthly 21d default / Quarterly 63d / Annual 252d) | Fixed amount `wAmt` withdrawn on each scheduled interval (not inflation-adjusted) | Predictable cash flow, but exposed to higher Sequence of Returns Risk during early bear markets |
+
+### Liquidation & Ruin Rules
+
+- **Proportional liquidation**: Each withdrawal reduces all 4 asset slots proportionally by `v_i × (1 − wAmt / gross)`, preserving current portfolio weights.
+- **Depletion (bankruptcy)**: If `gross ≤ wAmt` on a withdrawal day, assets are insufficient to cover the withdrawal and the simulation path terminates immediately (counted as failed; final net equity = `0`).
+- **Interaction with "Repay Initial Debt First"**: When enabled alongside initial debt, liquidation proceeds pay down the initial debt balance first; only any remaining amount (and subsequent withdrawals after debt is cleared) is counted toward cumulative withdrawals.
+
+---
+
+## Initial Debt
+
+Models leveraged investing funded by external borrowing, such as mortgage cash-out refinancing, personal loans, securities-backed lending, or margin debt.
+
+### Principal & Interest Mechanics
+
+- **Day-0 deployment**: The initial debt amount is added to initial capital on day 0 and invested across the initial asset allocation:
+  ```
+  startAssets = initVal + initDebt
+  startNetEquity = startAssets − initDebt = initVal
+  ```
+- **Floating interest**: Accrues daily at **daily risk-free rate + 2% annual spread**, compounded directly into the loan balance (no external cash interest payment):
+  ```
+  initLoanBal_t = initLoanBal_(t-1) × (1 + rf_daily + 0.02 / 252)
+  ```
+- **Coexistence with Margin Loan**: If Margin Loan withdrawals are also active, `initLoanBal` and `marginLoanBal` accrue interest and are tracked independently with separate liquidation checks.
+- **Final equity & Beta reporting**: Final net equity is `max(0, gross − totalLoan)`. Results separately report **Net-Equity Beta** (`exposure / net equity`) and **Gross-Asset Beta** (`exposure / gross assets`).
+
+### Forced Liquidation Modes (Liquidation Toggle)
+
+| Mode | Intended Use Case | Margin Call / Deleveraging Rule | Bankruptcy Condition |
+|------|-------------------|----------------------------------|----------------------|
+| **Forced Liquidation OFF (default)** | Mortgages, personal loans, or credit lines without mark-to-market margin calls | No forced selling during drawdowns; portfolio stays invested even if net equity temporarily goes negative | Gross asset value reaches zero (`gross ≤ 0`) |
+| **Forced Liquidation ON** | Securities-backed loans or brokerage margin debt subject to LTV maintenance | Configurable **Liquidation Trigger LTV** (`0%–100%`, default `70%`). Whenever `initLoanBal > gross × liqLtv`, assets are sold proportionally to bring debt down to `90%` of the trigger limit (`repay = min(initLoanBal − maxLoan × 0.9, gross)`) | Gross assets ≤ total debt (`gross ≤ initLoanBal + marginLoanBal`, i.e. net equity ≤ 0) |
+
+### Repay Initial Debt First
+
+Available whenever `initDebt > 0` and at least one of **DCA**, **Periodic Withdrawals**, or **Margin Loan** is enabled:
+
+- **With DCA**: Each periodic contribution pays down `initLoanBal` first; any surplus (and subsequent contributions after debt reaches zero) is invested according to target weights. Total contributions still count toward total invested capital.
+- **With Periodic Withdrawals**: Proceeds from periodic asset sales pay down `initLoanBal` first; normal cumulative withdrawals resume once the initial debt is paid off.
+- **With Margin Loan**: Each month (every 21 trading days), instead of borrowing additional margin debt, assets are sold proportionally up to the monthly withdrawal amount to pay down `initLoanBal` (not counted in cumulative withdrawals). Normal margin-loan withdrawals resume once `initLoanBal` reaches zero.
+
+### Daily Simulation Processing Order
+
+Each trading day executes steps in the following sequence:
+
+1. Apply daily asset returns and cash risk-free interest (if cash interest reinvestment is enabled, distribute cash interest across risk assets by target weights)
+2. Accrue daily compounded interest on initial debt and margin loan, then check bankruptcy
+3. Execute the selected rebalancing strategy
+4. Check forced liquidation (margin loan and initial debt evaluated independently against their respective LTV thresholds)
+5. Execute DCA contribution (paying initial debt first if enabled)
+6. Execute Periodic Withdrawal or Margin Loan withdrawal (paying initial debt first if enabled)
+7. Recompute net equity, run final bankruptcy check, and update drawdown / annual return metrics
+
+---
+
 ## Tech Stack
 
 | Library | Version | Purpose |
@@ -128,4 +258,4 @@ All dependencies loaded from CDN; no npm or build tooling required.
 
 © 2026 Peta Hung · All rights reserved.
 
-本工具由 Claude (Anthropic) 協作開發，僅供個人教育與學術研究使用，不得用於商業目的。
+Co-developed with Claude (Anthropic). For personal educational and academic research use only; commercial use is prohibited.
