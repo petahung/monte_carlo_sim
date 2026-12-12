@@ -338,10 +338,23 @@ tr:hover td{background:var(--bg-hover)}
       </select>
     </div>
     <div class="row"><label>取樣方式</label>
-      <select id="samp" style="flex:1;margin-left:6px">
-        <option value="day" selected>逐日 Bootstrap（每日獨立抽取）</option>
+      <select id="samp" style="flex:1;margin-left:6px" onchange="toggleBlockOpts()">
+        <option value="block" selected>區塊 Bootstrap（連續區塊抽取）</option>
+        <option value="day">逐日 Bootstrap（每日獨立抽取）</option>
         <option value="year">年度 Bootstrap（整年區塊抽取）</option>
       </select>
+    </div>
+    <div id="block-opts">
+      <div class="row"><label>區塊長度 (L)</label>
+        <input type="number" id="block-len" value="126" min="2" max="1260" step="1" style="width:68px;margin-left:6px" oninput="syncBlockBtns()">
+        <span style="font-size:0.75rem;color:var(--text-muted);white-space:nowrap">交易日</span>
+      </div>
+      <div class="row" style="gap:4px;justify-content:flex-end;margin-top:-2px" id="block-presets">
+        <button type="button" class="btn-sm" data-blen="21" style="padding:2px 6px;font-size:0.7rem" onclick="setBlockLen(21)">21d</button>
+        <button type="button" class="btn-sm" data-blen="63" style="padding:2px 6px;font-size:0.7rem" onclick="setBlockLen(63)">63d</button>
+        <button type="button" class="btn-sm btn-active" data-blen="126" style="padding:2px 6px;font-size:0.7rem" onclick="setBlockLen(126)">126d</button>
+        <button type="button" class="btn-sm" data-blen="252" style="padding:2px 6px;font-size:0.7rem" onclick="setBlockLen(252)">252d</button>
+      </div>
     </div>
     <div class="row"><label>初始資金</label>
       <input type="number" id="init-v" value="1000000" min="1" style="width:110px;margin-left:6px">
@@ -2698,6 +2711,22 @@ function updateGlideBeta() {
   document.getElementById('glide-beta').textContent = beta.toFixed(2);
 }
 
+function toggleBlockOpts() {
+  const isBlock = document.getElementById('samp')?.value === 'block';
+  document.getElementById('block-opts')?.classList.toggle('hidden', !isBlock);
+}
+function syncBlockBtns() {
+  const val = parseInt(document.getElementById('block-len')?.value, 10);
+  document.querySelectorAll('#block-presets button[data-blen]').forEach(b => {
+    b.classList.toggle('btn-active', +b.dataset.blen === val);
+  });
+}
+function setBlockLen(n) {
+  const el = document.getElementById('block-len');
+  if (el) el.value = n;
+  syncBlockBtns();
+}
+
 function showRebalOpts() {
   const v = document.getElementById('rebal-s').value;
   ['ro2','ro3','ro456','ro7'].forEach(id => document.getElementById(id).classList.add('hidden'));
@@ -2848,7 +2877,10 @@ function buildParamSummary() {
   else if ([4,5,6].includes(rebalSVal)) rebalDetail = `・漲 ${gv('gain-pct')}% / 跌 ${gv('down-pct')}%`;
 
   // ── Sampling ──
-  const sampText = selText('samp').replace(/（.*）/,'');
+  const sampVal  = gv('samp');
+  const sampText = sampVal === 'block'
+    ? `區塊 Bootstrap（L=${parseInt(gv('block-len'), 10) || 126}d）`
+    : selText('samp').replace(/（.*）/,'');
 
   // ── Build rows ──
   const initV = parseFloat(gv('init-v'))||0;
@@ -3121,6 +3153,7 @@ function getParams() {
     years:    parseInt(document.getElementById('sim-y').value),
     numSims:  parseInt(document.getElementById('sim-n').value),
     sampling: document.getElementById('samp').value,
+    blockLen: Math.max(2, Math.min(1260, parseInt(document.getElementById('block-len')?.value, 10) || 126)),
     initVal:  (v => isNaN(v) ? 1e6 : v)(parseFloat(document.getElementById('init-v').value)),
     cashReinvest: document.getElementById('cash-reinvest').checked,
     rebal: {
@@ -3158,6 +3191,12 @@ function getParams() {
   };
 }
 
+function samplingLabel(p) {
+  if (p.sampling === 'block') return `區塊 Bootstrap (L=${p.blockLen || 126}d)`;
+  if (p.sampling === 'year')  return '年度 Bootstrap';
+  return '逐日 Bootstrap';
+}
+
 function allocLabel(p) {
   const names = [ASSET_META.base, ASSET_META.lev2, ASSET_META.lev3, '現金'];
   return p.alloc.map((v,i)=>v>0?`${names[i]} ${Math.round(v*100)}%`:null).filter(Boolean).join(' / ')||'空';
@@ -3178,6 +3217,9 @@ function rebalLabel(p) {
 
 function paramKey(p) {
   let key = `${allocLabel(p)} ${p.years}年 ${rebalLabel(p)}`;
+  if (p.sampling === 'block' && p.blockLen && p.blockLen !== 126) key += ` L=${p.blockLen}d`;
+  else if (p.sampling === 'day') key += ' 逐日';
+  else if (p.sampling === 'year') key += ' 整年';
   if (p.dca.en && p.dca.amt > 0) {
     const freq = {21:'月', 63:'季', 252:'年'}[p.dca.int] || `${p.dca.int}d`;
     key += ` DCA${freq}${p.dca.amt.toLocaleString()}`;
@@ -3260,10 +3302,13 @@ function doAnnualRebal(s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, gainPct, downPct)
 }
 
 function simulate(p, D) {
-  const { alloc, years, numSims, sampling, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = p;
+  const { alloc, years, numSims, sampling, blockLen, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = p;
   const { N, ndxR, rfD, ndx2lR, ndx3lR, blocks } = D;
 
   const days = years * 252;
+  const blkL = Math.max(1, Math.min(N, Math.floor(blockLen || 126)));
+  const nBlks = Math.ceil(days / blkL);
+  const maxBlkStart = Math.max(1, N - blkL + 1);
   const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
 
   // Fan-chart resolution: sample every K days, store up to 200 points
@@ -3327,9 +3372,13 @@ function simulate(p, D) {
     let annRetCount = 0;
     let yearStartTv = initVal;
 
-    // Block-bootstrap: pre-draw year indices
+    // Block-bootstrap: pre-draw block start indices (moving L-day or annual)
     let blkSeq = null;
-    if (sampling === 'year') {
+    if (sampling === 'block') {
+      blkSeq = new Int32Array(nBlks);
+      for (let b = 0; b < nBlks; b++)
+        blkSeq[b] = Math.floor(Math.random() * maxBlkStart);
+    } else if (sampling === 'year') {
       blkSeq = new Int32Array(years + 1);
       for (let y = 0; y <= years; y++)
         blkSeq[y] = Math.floor(Math.random() * blocks.length);
@@ -3342,6 +3391,8 @@ function simulate(p, D) {
       let ri;
       if (sampling === 'day') {
         ri = Math.floor(Math.random() * N);
+      } else if (sampling === 'block') {
+        ri = blkSeq[Math.floor(d / blkL)] + (d % blkL);
       } else {
         const yi = Math.min(Math.floor(d / 252), years-1);
         const blk = blocks[blkSeq[yi]];
@@ -3610,10 +3661,13 @@ self.onmessage = function(e) {
   // Patch simulate to emit progress
   const origSimulate = simulate;
   const result = (function() {
-    const { alloc, years, sampling, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = params;
+    const { alloc, years, sampling, blockLen, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = params;
     const { N, ndxR, rfD, ndx2lR, ndx3lR, blocks } = D;
 
     const days = years * 252;
+    const blkL = Math.max(1, Math.min(N, Math.floor(blockLen || 126)));
+    const nBlks = Math.ceil(days / blkL);
+    const maxBlkStart = Math.max(1, N - blkL + 1);
     const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
 
     const K = Math.max(1, Math.floor(days / 200));
@@ -3671,7 +3725,11 @@ self.onmessage = function(e) {
       let yearStartTv = initVal;
 
       let blkSeq = null;
-      if (sampling === 'year') {
+      if (sampling === 'block') {
+        blkSeq = new Int32Array(nBlks);
+        for (let b = 0; b < nBlks; b++)
+          blkSeq[b] = Math.floor(Math.random() * maxBlkStart);
+      } else if (sampling === 'year') {
         blkSeq = new Int32Array(years + 1);
         for (let y = 0; y <= years; y++)
           blkSeq[y] = Math.floor(Math.random() * blocks.length);
@@ -3683,6 +3741,8 @@ self.onmessage = function(e) {
         let ri;
         if (sampling === 'day') {
           ri = Math.floor(Math.random() * N);
+        } else if (sampling === 'block') {
+          ri = blkSeq[Math.floor(d / blkL)] + (d % blkL);
         } else {
           const yi = Math.min(Math.floor(d / 252), years-1);
           const blk = blocks[blkSeq[yi]];
@@ -3985,10 +4045,13 @@ function doAnnualRebal(s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, gainPct, downPct)
 // Uses the global D dataset directly (no worker).
 function simulate(p) {
   return (function _sim(p, D) {
-    const { alloc, years, numSims, sampling, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = p;
+    const { alloc, years, numSims, sampling, blockLen, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = p;
     const { N, ndxR, rfD, ndx2lR, ndx3lR, blocks } = D;
 
     const days = years * 252;
+    const blkL = Math.max(1, Math.min(N, Math.floor(blockLen || 126)));
+    const nBlks = Math.ceil(days / blkL);
+    const maxBlkStart = Math.max(1, N - blkL + 1);
     const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
 
     const K = Math.max(1, Math.floor(days / 200));
@@ -4042,7 +4105,11 @@ function simulate(p) {
       let yearStartTv = initVal;
 
       let blkSeq = null;
-      if (sampling === 'year') {
+      if (sampling === 'block') {
+        blkSeq = new Int32Array(nBlks);
+        for (let b = 0; b < nBlks; b++)
+          blkSeq[b] = Math.floor(Math.random() * maxBlkStart);
+      } else if (sampling === 'year') {
         blkSeq = new Int32Array(years + 1);
         for (let y = 0; y <= years; y++)
           blkSeq[y] = Math.floor(Math.random() * blocks.length);
@@ -4054,6 +4121,8 @@ function simulate(p) {
         let ri;
         if (sampling === 'day') {
           ri = Math.floor(Math.random() * N);
+        } else if (sampling === 'block') {
+          ri = blkSeq[Math.floor(d / blkL)] + (d % blkL);
         } else {
           const yi = Math.min(Math.floor(d / 252), years-1);
           const blk = blocks[blkSeq[yi]];
@@ -4393,7 +4462,7 @@ function renderResults(res) {
   const init = p.initVal;
 
   document.getElementById('res-title').textContent =
-    `${allocLabel(p)} ｜ ${p.years} 年 ｜ ${p.numSims.toLocaleString()} 次 ｜ ${rebalLabel(p)}`;
+    `${allocLabel(p)} ｜ ${p.years} 年 ｜ ${p.numSims.toLocaleString()} 次 ｜ ${samplingLabel(p)} ｜ ${rebalLabel(p)}`;
 
   // Derived arrays — clamp extreme/NaN values so stats display correctly
   const cagrArr = Float64Array.from(finalV, v => {
@@ -5121,6 +5190,7 @@ function renderCompTable(all) {
     { n:'配置',            fn:(r,p)=>allocLabel(p) },
     { n:'年數',            fn:(r,p)=>p.years+'年' },
     { n:'策略',            fn:(r,p)=>['','不再平衡','固定間隔','Beta閾值','智能調整','彈性防守','彈性進取','滑翔路徑'][p.rebal.s] },
+    { n:'取樣方式',        fn:(r,p)=>samplingLabel(p) },
     { n:'存活率',          fn:r=>fp(r.survRate*100,1), cls:r=>r.survRate>=0.9?'ok':r.survRate>=0.7?'warn':'err' },
     { n:'CAGR P10',        fn:(r,p)=>{ const c=cagrOf(r.finalV,p); return fp(pct(c,10)); } },
     { n:'CAGR 中位',       fn:(r,p)=>{ const c=cagrOf(r.finalV,p); return fp(pct(c,50)); } },
@@ -5534,12 +5604,17 @@ function drawCompBoxPlots(all) {
   // Dynamic informative title
   const sameSims  = all.every(x => x.p.numSims === all[0].p.numSims);
   const sameYears = all.every(x => x.p.years === all[0].p.years);
-  let horizTitle = 'Monte Carlo 盒鬚對比（P5–P95）';
-  if (sameSims && sameYears) {
-    horizTitle = `${all[0].p.numSims.toLocaleString()} 次 Monte Carlo 盒鬚對比（${all[0].p.years}年 · P5–P95）`;
-  } else if (sameSims) {
-    horizTitle = `${all[0].p.numSims.toLocaleString()} 次 Monte Carlo 盒鬚對比（P5–P95）`;
+  const sameSamp  = all.every(x => x.p.sampling === all[0].p.sampling && (x.p.sampling !== 'block' || x.p.blockLen === all[0].p.blockLen));
+  const metaParts = [];
+  if (sameYears) metaParts.push(`${all[0].p.years}年`);
+  if (sameSamp) {
+    if (all[0].p.sampling === 'block') metaParts.push(`L=${all[0].p.blockLen || 126}d`);
+    else if (all[0].p.sampling === 'year') metaParts.push('整年區塊');
+    else metaParts.push('逐日');
   }
+  metaParts.push('P5–P95');
+  const titlePrefix = sameSims ? `${all[0].p.numSims.toLocaleString()} 次 ` : '';
+  const horizTitle  = `${titlePrefix}Monte Carlo 盒鬚對比（${metaParts.join(' · ')}）`;
 
   window._cmpBoxState = {
     horizMetrics: HORIZ_METRICS,
@@ -6826,7 +6901,7 @@ async function askAI(tabId) {
     prompt = `根據以下蒙地卡羅模擬結果，用繁體中文撰寫三個章節，各約150字。
 輸出格式：三個章節，每章節以「### 章節標題」開頭，結尾不加免責聲明。
 
-配置：${allocLabel(p)}｜${years}年｜${p.numSims.toLocaleString()}次｜${rebalLabel(p)}｜初始資金 ${p.initVal.toLocaleString()}
+配置：${allocLabel(p)}｜${years}年｜${p.numSims.toLocaleString()}次｜${samplingLabel(p)}｜${rebalLabel(p)}｜初始資金 ${p.initVal.toLocaleString()}
 存活率：${(survRate*100).toFixed(1)}%｜MWRR 中位 ${pct(mwrrArr,50).toFixed(1)}%（P10 ${pct(mwrrArr,10).toFixed(1)}% / P90 ${pct(mwrrArr,90).toFixed(1)}%）｜CAGR 中位 ${pct(cagrArr,50).toFixed(1)}%（P10 ${pct(cagrArr,10).toFixed(1)}% / P90 ${pct(cagrArr,90).toFixed(1)}%）｜波動率 ${pct(volPct,50).toFixed(1)}%｜Sharpe ${pct(sharpArr,50).toFixed(2)}｜MDD 中位 ${(-pct(mddArr,50)*100).toFixed(1)}%（P90 ${(-pct(mddArr,90)*100).toFixed(1)}%）｜期末倍數中位 ${pct(mulArr,50).toFixed(1)}×
 
 重要：優先以 MWRR（考慮現金流時序的實際報酬率）作為核心評估指標，次要參考 CAGR。
