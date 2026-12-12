@@ -667,14 +667,15 @@ tr:hover td{background:var(--bg-hover)}
         </div>
       </div>
       <div class="chart-box">
-        <div class="chart-header">
-          <span class="chart-title">Beta 時間變化（P10 / P25 / P50 / P75 / P90）</span>
+        <div class="chart-header" style="flex-wrap:wrap;gap:6px">
+          <span class="chart-title">Beta 時間變化（P10–P90 分位帶）</span>
           <select id="beta-view" style="font-size:0.75rem" onchange="redrawBeta()">
             <option value="net">淨值 Beta</option>
             <option value="gross">總資產 Beta</option>
           </select>
         </div>
-        <canvas id="beta-chart" height="120"></canvas>
+        <div class="cls-legend" id="beta-chart-leg"></div>
+        <div class="cls-chart-wrap cls-chart-med"><canvas id="beta-chart"></canvas></div>
       </div>
       <div class="chart-box">
         <div class="chart-title" style="margin-bottom:8px">詳細統計（分位數）</div>
@@ -3366,7 +3367,7 @@ async function buildPrintCanvas(tabId) {
       wrap.appendChild(row);
     }
     // Beta chart
-    const betaBox = chartBox('Beta 時間變化', await hiResImg('beta-chart'));
+    const betaBox = chartBox('Beta 時間變化', await hiResImg('beta-chart'), _cloneLegendForPrint('beta-chart-leg'));
     if (betaBox) wrap.appendChild(betaBox);
 
     // Detail stats table
@@ -4949,7 +4950,11 @@ function drawRec(recArr) {
 }
 
 function drawBetaChart(res) {
+  const isNewRun = res !== betaCache;
   betaCache = res;
+  if (isNewRun || !window._betaHidden) window._betaHidden = new Set();
+  const hiddenSet = window._betaHidden;
+
   const useGross = document.getElementById('beta-view').value === 'gross';
   const fanD  = useGross ? res.betaGrsFanData : res.betaNetFanData;
   const { T, K, p } = res;
@@ -4957,10 +4962,10 @@ function drawBetaChart(res) {
   const tgtBeta = p.alloc[0]*1 + p.alloc[1]*2 + p.alloc[2]*3;
 
   const PS     = [10, 25, 50, 75, 90];
-  const COLORS = ['#6366f1','#22d3ee','#4ade80','#22d3ee','#6366f1'];
-  const WIDTHS = [1, 1.2, 2.5, 1.2, 1];
-  const tpts   = Array.from({length:T}, (_,t) => t*K/252);
-  const labels = tpts.map(t => t.toFixed(1)+'y');
+  const COLORS = ['#818cf8','#38bdf8','#4ade80','#38bdf8','#818cf8'];
+  const WIDTHS = [1.2, 1.4, 2.4, 1.4, 1.2];
+  const DASHES = [[3,2], [], [], [], [3,2]];
+  const tpts   = Array.from({length:T}, (_,t) => t === T - 1 ? p.years : t*K/252);
 
   const series = PS.map(() => new Array(T));
   for (let t = 0; t < T; t++) {
@@ -4982,43 +4987,117 @@ function drawBetaChart(res) {
 
   const datasets = PS.map((p2, i) => ({
     label: `P${p2}`,
-    data: series[i],
+    data: series[i].map((v, t) => ({ x: tpts[t], y: v })),
     borderColor: COLORS[i],
     borderWidth: WIDTHS[i],
+    borderDash: DASHES[i],
     pointRadius: 0,
-    tension: 0.3,
-    fill: false,
+    tension: 0.25,
+    fill: i === 1 ? { target: 3, above: 'rgba(56,189,248,0.12)', below: 'rgba(56,189,248,0.12)' }
+        : i === 0 ? { target: 4, above: 'rgba(129,140,248,0.08)', below: 'rgba(129,140,248,0.08)' }
+        : false,
     spanGaps: false,
+    hidden: hiddenSet.has(i),
   }));
 
-  // Target beta reference line
+  // Strategy-aware reference line: L_max cap for dynamic vol/rate strategies (s >= 8),
+  // glide target line for Glide Path (s === 7), or static target Beta otherwise.
+  let refLabel, refData;
+  if (p.rebal && p.rebal.s >= 8) {
+    const lMax = p.rebal.lMax ?? 1.6;
+    refLabel = `上限 ${lMax.toFixed(2)}×`;
+    refData  = tpts.map(x => ({ x, y: lMax }));
+  } else if (p.rebal && p.rebal.s === 7) {
+    const ge = p.rebal.glideEnd || p.alloc;
+    const endBeta = ge[0]*1 + ge[1]*2 + ge[2]*3;
+    refLabel = `滑翔目標 ${tgtBeta.toFixed(2)}→${endBeta.toFixed(2)}×`;
+    const denom = Math.max(T - 1, 1);
+    refData  = tpts.map((x, t) => ({ x, y: tgtBeta + (endBeta - tgtBeta) * (t / denom) }));
+  } else {
+    refLabel = `目標 ${tgtBeta.toFixed(2)}×`;
+    refData  = tpts.map(x => ({ x, y: tgtBeta }));
+  }
+  const refIdx = datasets.length;
   datasets.push({
-    label: `目標 ${tgtBeta.toFixed(2)}`,
-    data: labels.map(() => tgtBeta),
-    borderColor: 'rgba(251,191,36,0.7)',
-    borderWidth: 1.2,
+    label: refLabel,
+    data: refData,
+    borderColor: 'rgba(251,191,36,0.85)',
+    borderWidth: 1.4,
     borderDash: [5,3],
     pointRadius: 0,
     fill: false,
+    hidden: hiddenSet.has(refIdx),
   });
 
+  const isMob = window.innerWidth <= 520;
   if (CHARTS.beta) CHARTS.beta.destroy();
   CHARTS.beta = new Chart(document.getElementById('beta-chart'), {
     type: 'line',
-    data: { labels, datasets },
+    data: { datasets },
     options: {
-      animation: false, responsive: true,
+      animation: false, responsive: true, maintainAspectRatio: false,
       interaction: { mode:'index', intersect:false },
       scales: {
-        x: { ticks:{ color:_tc, maxTicksLimit:12 }, grid:{ display:false } },
-        y: { ticks:{ color:_tc, callback: v=>v.toFixed(2) }, grid:{ color:_gc } },
+        x: {
+          type: 'linear',
+          min: 0,
+          max: p.years,
+          ticks: {
+            color: _tc,
+            maxRotation: 0,
+            maxTicksLimit: isMob ? 6 : 11,
+            callback: v => Number.isInteger(v) ? v + 'y' : f2(v, 1) + 'y',
+          },
+          grid: { display: false },
+        },
+        y: {
+          suggestedMin: 0,
+          grace: '8%',
+          ticks: { color: _tc, maxTicksLimit: 7, callback: v => v.toFixed(2) + '×' },
+          grid: { color: _gc },
+        },
       },
       plugins: {
-        legend: { labels:{ color:_lc, boxWidth:10, font:{size:11} } },
-        tooltip: { callbacks:{ label: c => `${c.dataset.label}: ${c.raw.toFixed(3)}` } },
+        legend: { display: false },
+        tooltip: {
+          titleFont: { size: 11 }, bodyFont: { size: 11 }, padding: 8, boxWidth: 8, boxHeight: 8,
+          itemSort: (a, b) => (b.parsed?.y ?? -Infinity) - (a.parsed?.y ?? -Infinity),
+          callbacks: {
+            title: items => items[0]?.raw?.x != null ? f2(items[0].raw.x, 1) + 'y' : '',
+            label: c => `${c.dataset.label}: ${f2(c.parsed.y, 2)}×`,
+          },
+        },
       },
     },
   });
+
+  const legItems = [
+    ...PS.map((p2, i) => ({ label: `P${p2}`, color: COLORS[i], dashed: DASHES[i].length > 0 })),
+    { label: refLabel, color: 'rgba(251,191,36,0.9)', dashed: true },
+  ];
+  const syncLegend = () => renderSeriesLegend('beta-chart-leg', legItems, hiddenSet,
+    (idx) => {
+      if (hiddenSet.has(idx)) hiddenSet.delete(idx); else hiddenSet.add(idx);
+      const ch = CHARTS.beta;
+      if (ch && ch.data.datasets[idx]) {
+        const hide = hiddenSet.has(idx);
+        ch.data.datasets[idx].hidden = hide;
+        ch.setDatasetVisibility(idx, !hide);
+        ch.update();
+      }
+      syncLegend();
+    },
+    () => {
+      hiddenSet.clear();
+      const ch = CHARTS.beta;
+      if (ch) {
+        ch.data.datasets.forEach((ds, di) => { ds.hidden = false; ch.setDatasetVisibility(di, true); });
+        ch.update();
+      }
+      syncLegend();
+    }
+  );
+  syncLegend();
 }
 
 // ╔══════════════════════════════════════════════════════════════╗
