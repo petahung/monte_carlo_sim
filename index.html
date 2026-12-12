@@ -366,7 +366,7 @@ tr:hover td{background:var(--bg-hover)}
   <!-- Rebalancing -->
   <div class="panel">
     <div class="panel-title">再平衡策略</div>
-    <select id="rebal-s" class="full-select" onchange="showRebalOpts()">
+    <select id="rebal-s" class="full-select" onchange="showRebalOpts(true)">
       <option value="1">1. 不再平衡</option>
       <option value="2" selected>2. 固定時間間隔</option>
       <option value="3">3. Beta 恆定閾值</option>
@@ -374,6 +374,13 @@ tr:hover td{background:var(--bg-hover)}
       <option value="5">5. 彈性再平衡（防守）</option>
       <option value="6">6. 彈性再平衡（進取）</option>
       <option value="7">7. 滑翔路徑（Glide Path）</option>
+      <optgroup label="── 波動率與利率動態調倉（Top 5）──">
+        <option value="8">8. 利率感知半凱利（Rate-Kelly）</option>
+        <option value="9">9. Moreira-Muir 1/σ² 波動率管理</option>
+        <option value="10">10. Lo Dual 同 Beta（28% / 1.6×）</option>
+        <option value="11">11. Lo Dual 防禦版（20% / 1.2×）</option>
+        <option value="12">12. MA200 × Lo Dual（趨勢濾網）</option>
+      </optgroup>
     </select>
 
     <div id="ro2" class="hidden">
@@ -405,6 +412,51 @@ tr:hover td{background:var(--bg-hover)}
       <div class="row"><label><span data-asset="lev3">NDX3L</span> (3×)</label> <input type="number" class="alloc-num" id="ge2" min="0" max="100" value="0"   oninput="updateGlideBeta()"><span class="note" style="margin:0 0 0 4px">%</span></div>
       <div class="row"><label>現金</label>        <input type="number" class="alloc-num" id="ge3" min="0" max="100" value="0"   oninput="updateGlideBeta()"><span class="note" style="margin:0 0 0 4px">%</span></div>
       <div class="note">合計須為 100%；再平衡間隔同上｜期末目標 Beta <span id="glide-beta">1.00</span></div>
+    </div>
+
+    <div id="ro-dyn" class="hidden">
+      <div id="dyn-row-mu" class="row hidden">
+        <label>長期期望報酬 μ</label>
+        <input type="range" id="dyn-mu" min="6" max="25" step="0.5" value="16" oninput="document.getElementById('dyn-mu-v').textContent=parseFloat(this.value).toFixed(1)+'%'">
+        <span class="num" id="dyn-mu-v">16.0%</span>
+      </div>
+      <div id="dyn-row-k" class="row hidden">
+        <label>凱利係數 k</label>
+        <input type="range" id="dyn-k" min="0.20" max="1.00" step="0.05" value="0.50" oninput="document.getElementById('dyn-k-v').textContent=parseFloat(this.value).toFixed(2)">
+        <span class="num" id="dyn-k-v">0.50</span>
+      </div>
+      <div id="dyn-row-sp" class="row hidden">
+        <label>借貸利差 Spread</label>
+        <input type="range" id="dyn-sp" min="0.00" max="3.00" step="0.25" value="0.75" oninput="document.getElementById('dyn-sp-v').textContent=parseFloat(this.value).toFixed(2)+'%'">
+        <span class="num" id="dyn-sp-v">0.75%</span>
+      </div>
+      <div id="dyn-row-c" class="row hidden">
+        <label>縮放常數 c (1/σ²)</label>
+        <input type="range" id="dyn-c" min="0.020" max="0.120" step="0.005" value="0.055" oninput="document.getElementById('dyn-c-v').textContent=parseFloat(this.value).toFixed(3)">
+        <span class="num" id="dyn-c-v">0.055</span>
+      </div>
+      <div id="dyn-row-vt" class="row hidden">
+        <label>目標波動率 σ_tgt</label>
+        <input type="range" id="dyn-vt" min="10" max="40" step="1" value="28" oninput="document.getElementById('dyn-vt-v').textContent=this.value+'%'">
+        <span class="num" id="dyn-vt-v">28%</span>
+      </div>
+      <div id="dyn-row-bm" class="row hidden">
+        <label>跌破 MA200 乘數</label>
+        <input type="range" id="dyn-bm" min="0.0" max="0.9" step="0.1" value="0.5" oninput="document.getElementById('dyn-bm-v').textContent=parseFloat(this.value).toFixed(1)+'×'">
+        <span class="num" id="dyn-bm-v">0.5×</span>
+      </div>
+      <div class="row">
+        <label>槓桿上限 L_max</label>
+        <input type="range" id="dyn-lmax" min="0.5" max="2.5" step="0.1" value="1.6" oninput="document.getElementById('dyn-lmax-v').textContent=parseFloat(this.value).toFixed(1)+'×'">
+        <span class="num" id="dyn-lmax-v">1.6×</span>
+      </div>
+      <div class="row">
+        <label>交易死區 δ</label>
+        <input type="range" id="dyn-band" min="0" max="30" step="1" value="15" oninput="document.getElementById('dyn-band-v').textContent=this.value+'%'">
+        <span class="num" id="dyn-band-v">15%</span>
+      </div>
+      <div class="note" id="dyn-desc"></div>
+      <div class="note" style="color:var(--accent-title);margin-top:4px">※ 動態策略會依目標 Beta 自動映射至 1× / 2× / 3× / 現金（並計入單邊 5 bps 交易成本）</div>
     </div>
   </div>
 
@@ -522,6 +574,7 @@ tr:hover td{background:var(--bg-hover)}
   <div class="tabs">
     <div class="tab act" onclick="switchTab('res',this)">模擬結果</div>
     <div class="tab" onclick="switchTab('cmp',this)">比較分析</div>
+    <div class="tab" onclick="switchTab('cls',this)">經典比較</div>
     <div class="tab" onclick="switchTab('dat',this)">歷史資料</div>
     <div class="tab" onclick="switchTab('gls',this)">名詞解釋</div>
   </div>
@@ -640,6 +693,41 @@ tr:hover td{background:var(--bg-hover)}
     </div>
     <div id="comp-results"></div>
     </div><!-- /cmp-filled -->
+  </div>
+
+  <!-- ── CLASSIC COMPARISON (經典比較) ── -->
+  <div class="tab-body" id="tab-cls">
+    <div id="cls-empty" style="text-align:center;padding:60px 20px;color:var(--text-faint)">
+      <div style="font-size:3rem;margin-bottom:12px">🏆</div>
+      <div>請先載入歷史資料後即可自動執行經典策略對比</div>
+    </div>
+    <div id="cls-filled" class="hidden">
+      <div class="ai-box" id="ai-box-cls"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <div>
+          <span style="font-size:0.88rem;font-weight:700;color:#7dd3fc">經典策略橫向對比（Top 5 動態調倉 vs 傳統對照組）</span>
+          <div id="cls-meta-sub" style="font-size:0.74rem;color:var(--text-dim);margin-top:2px"></div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <div class="export-wrap" id="exp-cls-wrap">
+            <button class="btn-sm" onclick="toggleExportMenu('exp-cls-wrap')">⬇ 匯出報告 ▾</button>
+            <div class="export-menu">
+              <button onclick="exportReport('cls','png')">儲存為 PNG</button>
+              <button onclick="exportReport('cls','pdf')">儲存為 PDF</button>
+            </div>
+          </div>
+          <button class="btn-ai" id="ai-btn-cls" onclick="askAI('cls')">✦ AI 解說</button>
+          <button class="btn-sm" onclick="sendClassicToComp()" title="將已勾選策略帶入「比較分析」分頁微調">↗ 帶入比較分析</button>
+          <button class="btn-sm" onclick="resetClassicPresets()" title="重設為全部經典策略">↺ 全部勾選</button>
+        </div>
+      </div>
+      <div class="ctags-wrap" id="cls-tags" style="margin-bottom:8px"></div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+        <button class="btn btn-primary" id="cls-run-btn" onclick="doClassicRun()">▶ 執行經典比較</button>
+        <span style="font-size:0.74rem;color:var(--text-dim)">套用左側「模擬年數／模擬次數／取樣方式／初始資金」與當前載入標的；點擊上方策略標籤可自由開關對比項目</span>
+      </div>
+      <div id="cls-results"></div>
+    </div>
   </div>
 
   <!-- ── DATA ── -->
@@ -766,6 +854,7 @@ tr:hover td{background:var(--bg-hover)}
     <a href="#gls-s-ret">📈 報酬率</a>
     <a href="#gls-s-risk">⚠️ 風險指標</a>
     <a href="#gls-s-lev">⚙️ 槓桿配置</a>
+    <a href="#gls-s-dyn">🛡️ 動態調倉策略</a>
     <a href="#gls-s-kelly">🎯 Kelly 準則</a>
     <a href="#gls-s-cf">💵 現金流</a>
     <a href="#gls-s-macro">🌐 總體指標</a>
@@ -1493,6 +1582,70 @@ tr:hover td{background:var(--bg-hover)}
           <div class="gls-def" style="margin-top:6px">MPT 將分散投資從直覺提升為數學：<strong>非系統性風險</strong>（個別資產風險）可透過組合分散消除；<strong>系統性風險</strong>（市場整體風險，即 Beta）無法分散，是投資人要求風險溢酬的來源。</div>
           <div class="gls-formula">組合波動率 σₚ = √(w₁²σ₁² + w₂²σ₂² + 2w₁w₂σ₁σ₂ρ₁₂)</div>
           <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>與本工具的關聯：</strong>本工具模擬單一資產（NDX）加槓桿，屬於 MPT 框架中的<em>集中配置</em>。MPT 的角度提醒：高集中度換取高報酬的同時，非系統性風險完全無法分散，必須依靠 Kelly 準則控制槓桿倍數來管理下行風險。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="gls-section" id="gls-s-dyn">
+      <div class="gls-section-title">動態波動率與利率調倉策略（Top 5）</div>
+      <div class="gls-grid">
+        <div class="gls-card">
+          <div class="gls-term">雙窗口防禦波動率 ＆ 交易死區</div>
+          <div class="gls-en">Dual-Window HV &amp; No-Trade Band (δ)</div>
+          <div class="gls-def">以上五大動態策略的共同防禦核心。以<strong>短窗（21 日）與長窗（125 日）年化歷史波動率取最大值</strong>作為風險分母，達到「快降慢升」效果：股災爆發時 21 日波動瞬間飆高立刻降倉；急彈但中期仍高波動時由 125 日波動壓住倉位，避免在假反彈中過早加槓桿。</div>
+          <div class="gls-formula">σ_dual,t-1 = max(HV_21d,t-1 , HV_125d,t-1)
+觸發條件：|w_target − w_actual| ≥ δ（預設 δ = 15%）</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>實盤價值：</strong>嚴格使用 <code>t−1</code> 收盤數據（零前視偏誤）；搭配 <code>δ = 15%</code> 交易死區可將年交易次數從數百次驟降至 5～11 次，幾乎無損 Sharpe 與 CAGR。</div>
+        </div>
+
+        <div class="gls-card">
+          <div class="gls-term">1. 利率感知不對稱半凱利（Rate-Kelly）</div>
+          <div class="gls-en">Rate-Aware Asymmetric Half-Kelly (^IRX)</div>
+          <div class="gls-def">在變異數倒數（1/σ²）凱利控管之上，直接納入每日即時無風險利率 <code>r_f</code>（美國 13 週國庫券殖利率 <code>^IRX</code>）與借貸利差 <code>spread</code>，將融資與持有現金分開定價：低利率時代敢於放大槓桿賺取超額報酬，高利率時代（如 2022–2026）自動收斂無效借貸。</div>
+          <div class="gls-formula">w_cash = k · (μ − r_f) / σ_dual²
+w_lev  = k · (μ − (r_f + spread)) / σ_dual²
+w_t = min(L_max, w_cash ≤ 1 ? w_cash : (w_lev &gt; 1 ? w_lev : 1.0))</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>預設參數：</strong>μ = 16%、k = 0.50（半凱利）、spread = 0.75%、L_max = 1.6×、δ = 15%。當 <code>w_cash &gt; 1</code> 但 <code>w_lev ≤ 1</code> 時自動鎖定 1.0×（原型滿倉不借錢），避免為微薄利差承擔槓桿損耗。</div>
+        </div>
+
+        <div class="gls-card">
+          <div class="gls-term">2. Moreira-Muir 1/σ² 波動率管理</div>
+          <div class="gls-en">Volatility-Managed Portfolio (Moreira &amp; Muir, 2017)</div>
+          <div class="gls-def">發表於頂尖期刊《Journal of Finance》(2017) 的經典策略。倉位與<strong>變異數倒數（1/σ²）</strong>成正比而非標準差倒數（1/σ）：當波動率加倍時，倉位直接砍為四分之一，面對 2000／2008／2020 股災能極速退守現金，換取最淺的最大回撤與最強的蒙地卡羅 P5 保底。</div>
+          <div class="gls-formula">w_t = min(L_max, c / σ_dual,t-1²)（預設 c = 0.055, L_max = 1.6×）</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>取捨：</strong>不隨聯邦利率調整，高息期間會略微過度借貸；常數 <code>c</code> 等價於假設固定超額報酬 <code>k·(μ−r)</code>，可透過調整 <code>c</code> 直接控制長期平均 Beta。</div>
+        </div>
+
+        <div class="gls-card">
+          <div class="gls-term">3. Andrew Lo 雙窗口同 Beta 版（28% / 1.6×）</div>
+          <div class="gls-en">Volatility Targeting — Matched-Beta Growth (Lo, 2016)</div>
+          <div class="gls-def">源自 MIT 教授 Andrew Lo 的波動率目標控管框架：以目標年化波動率除以雙窗口波動率決定曝險。將目標拉高至 28%、上限放寬至 1.6× 後，長期平均有效 Beta 約維持在 1.2×，在同等風險預算下取得<strong>最高歷史與蒙地卡羅中位數 CAGR</strong>。</div>
+          <div class="gls-formula">w_t = min(1.6, 28% / max(HV_21d, HV_125d))</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>優勢：</strong>公式極簡且不需假設資產長期期望報酬 <code>μ</code>，參數過擬合風險極低；因採 1/σ 線性縮放，MDD 略深於 1/σ² 家族但仍比靜態 1.2× 組合少跌近 40%。</div>
+        </div>
+
+        <div class="gls-card">
+          <div class="gls-term">4. Andrew Lo 雙窗口防禦版（20% / 1.2×）</div>
+          <div class="gls-en">Volatility Targeting — Low-Vol Defensive (Lo, 2016)</div>
+          <div class="gls-def">收緊目標波動至 20% 並將槓桿上限壓在 1.2× 的穩健版本。平均曝險僅約 0.87×，卻能透過避開高波動崩盤段，以不到三分之二的波動率與每年約 5 次極低調倉頻率，取得接近 100% 原型指數的長期複利與<strong>全場最高 Sharpe Ratio</strong>。</div>
+          <div class="gls-formula">w_t = min(1.2, 20% / max(HV_21d, HV_125d))</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>適合對象：</strong>重視資產淨值平穩度、不願承受腰斬以上回撤、且希望一年只操作寥寥數次的穩健型投資人。</div>
+        </div>
+
+        <div class="gls-card">
+          <div class="gls-term">5. MA200 × Lo Dual（趨勢濾網疊加）</div>
+          <div class="gls-en">Trend Overlay × Dual-Window Volatility Targeting</div>
+          <div class="gls-def">在 Lo Dual 基礎上疊加一道 200 日簡單移動平均線（MA200）趨勢保險絲：當昨日收盤價跌破年線時，將目標曝險額外乘上熊市乘數（預設 0.5×）。專門用來防範「溫水煮青蛙式慢熊」（價格緩跌破年線但短期波動尚未急飆）。</div>
+          <div class="gls-formula">w_base = min(L_max, σ_tgt / σ_dual,t-1)
+w_t = (Close_t-1 ≥ MA200_t-1) ? w_base : w_base × 0.5</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>取捨：</strong>面對漫長空頭保護極佳，但在均線上下反覆盤整或 V 型急彈行情容易發生「雙巴（Whipsaw）」磨耗，略為拉低長期 Sharpe。</div>
+        </div>
+
+        <div class="gls-card">
+          <div class="gls-term">對照組：Beta 偏移閾值 vs 433 聰明再平衡</div>
+          <div class="gls-en">Static Drift Threshold vs Asymmetric Ratchet (433)</div>
+          <div class="gls-def"><strong>Beta 偏移閾值（Drift）：</strong>只看資產權重偏移，無視市場波動，平時極低頻但遇股災會一路硬扛加碼，MDD 極深。<br><strong>433 聰明再平衡：</strong>上漲年將槓桿獲利鎖入現金、下跌年僅小幅補倉 2%，雖可保留現金緩衝，但屬「路徑依賴」不對稱棘輪，大跌後有效 Beta 會長期萎縮、錯過復甦行情。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>本工具對照：</strong>切換至上方「<strong>經典比較</strong>」分頁，即可一鍵同場檢視 Top 5 動態調倉與傳統對照組的歷史曲線與蒙地卡羅盒鬚分佈。</div>
         </div>
       </div>
     </div>
@@ -2414,9 +2567,11 @@ function applyTheme(t){
     if(typeof kellyAnimDraw === 'function' && typeof _kellyAnimIdx !== 'undefined')
       requestAnimationFrame(() => kellyAnimDraw(_kellyAnimIdx));
   }
-  // Re-render horizontal comparison boxplot if active
+  // Re-render horizontal comparison boxplots if active
   if(typeof renderCompBoxHoriz === 'function' && window._cmpBoxState)
     renderCompBoxHoriz();
+  if(typeof renderClassicBoxHoriz === 'function' && window._clsBoxState)
+    renderClassicBoxHoriz();
 }
 function toggleTheme(){
   const cur = document.documentElement.dataset.theme || 'dark';
@@ -2564,6 +2719,7 @@ function parseData(text, name) {
   const ci = h => hdr.indexOf(h);
 
   const iDate = ci('Date'), iNDX = ci('NDX_DailyReturn'), iRF = ci('RF_Daily_Pct'),
+        iRFAnn = ci('RF_Annual_Pct'),
         i2L   = ci('NDX2L_Adj_DailyReturn'),
         i3L   = ci('NDX3L_Adj_DailyReturn');
   // Accept NDX_Close (NDX data) or any *_Close column (generic ticker data)
@@ -2581,6 +2737,7 @@ function parseData(text, name) {
   const dates  = new Array(N);
   const ndxR   = new Float64Array(N);
   const rfD    = new Float64Array(N);
+  const rfAnn  = new Float64Array(N);
   const ndx2lR = new Float64Array(N);
   const ndx3lR = new Float64Array(N);
   const ndxCl  = new Float64Array(N);
@@ -2590,12 +2747,68 @@ function parseData(text, name) {
     dates[i]  = c[iDate];
     ndxR[i]   = parseFloat(c[iNDX]) / 100;
     rfD[i]    = parseFloat(c[iRF])  / 100;
+    const ra  = iRFAnn >= 0 ? parseFloat(c[iRFAnn]) / 100 : NaN;
+    rfAnn[i]  = isFinite(ra) ? ra : rfD[i] * 252;
     ndx2lR[i] = parseFloat(c[i2L])  / 100;
     ndx3lR[i] = parseFloat(c[i3L])  / 100;
     ndxCl[i]  = iClose >= 0 ? parseFloat(c[iClose]) : 0;
   }
 
-  D_FULL = { N, dates, ndxR, rfD, ndx2lR, ndx3lR, ndxCl };
+  // Strictly lagged (t-1 close) indicators — zero look-ahead bias, carried across block bootstrap
+  const hv21Lag       = new Float64Array(N);
+  const hv125Lag      = new Float64Array(N);
+  const ma200AboveLag = new Uint8Array(N);
+  const rfAnnLag      = new Float64Array(N);
+  const synthCl       = new Float64Array(N);
+  let _sc = 100;
+  for (let i = 0; i < N; i++) {
+    _sc *= (1 + (isFinite(ndxR[i]) ? ndxR[i] : 0));
+    synthCl[i] = (ndxCl[i] > 0 && isFinite(ndxCl[i])) ? ndxCl[i] : _sc;
+    rfAnnLag[i] = i > 0 ? rfAnn[i - 1] : rfAnn[0];
+  }
+  const SQRT252 = Math.sqrt(252);
+  let sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0, sumCl200 = 0;
+  for (let i = 0; i < N; i++) {
+    // At day i, rolling sums hold days [i-W .. i-1] strictly!
+    if (i >= 21) {
+      const m = sum21 / 21;
+      const v = Math.max(0, (sumSq21 - 21 * m * m) / 20);
+      hv21Lag[i] = Math.sqrt(v) * SQRT252;
+    } else if (i >= 2) {
+      const m = sum21 / i;
+      const v = Math.max(0, (sumSq21 - i * m * m) / (i - 1));
+      hv21Lag[i] = Math.sqrt(v) * SQRT252;
+    } else {
+      hv21Lag[i] = 0.20;
+    }
+    if (i >= 125) {
+      const m = sum125 / 125;
+      const v = Math.max(0, (sumSq125 - 125 * m * m) / 124);
+      hv125Lag[i] = Math.sqrt(v) * SQRT252;
+    } else if (i >= 2) {
+      const m = sum125 / i;
+      const v = Math.max(0, (sumSq125 - i * m * m) / (i - 1));
+      hv125Lag[i] = Math.sqrt(v) * SQRT252;
+    } else {
+      hv125Lag[i] = 0.20;
+    }
+    if (i >= 200) {
+      ma200AboveLag[i] = synthCl[i - 1] >= (sumCl200 / 200) ? 1 : 0;
+    } else {
+      ma200AboveLag[i] = 1;
+    }
+
+    // Update rolling sums with day i for day i+1
+    const r = isFinite(ndxR[i]) ? ndxR[i] : 0;
+    sum21 += r; sumSq21 += r * r;
+    if (i >= 21) { const o = ndxR[i - 21]; sum21 -= o; sumSq21 -= o * o; }
+    sum125 += r; sumSq125 += r * r;
+    if (i >= 125) { const o = ndxR[i - 125]; sum125 -= o; sumSq125 -= o * o; }
+    sumCl200 += synthCl[i];
+    if (i >= 200) sumCl200 -= synthCl[i - 200];
+  }
+
+  D_FULL = { N, dates, ndxR, rfD, rfAnn, rfAnnLag, ndx2lR, ndx3lR, ndxCl, hv21Lag, hv125Lag, ma200AboveLag };
 
   // Populate date filter UI
   const dp = document.getElementById('date-panel');
@@ -2615,19 +2828,25 @@ function parseData(text, name) {
   document.getElementById('ds-range').textContent = `${dates[0]} ~ ${dates[N-1]}`;
   document.getElementById('run-btn').disabled = false;
   renderDataTab();
+  if (typeof invalidateClassicTab === 'function') invalidateClassicTab();
 }
 
 function buildFilteredD(start, end) {
-  const { dates, ndxR, rfD, ndx2lR, ndx3lR, ndxCl } = D_FULL;
+  const { dates, ndxR, rfD, rfAnn, rfAnnLag, ndx2lR, ndx3lR, ndxCl, hv21Lag, hv125Lag, ma200AboveLag } = D_FULL;
   const N   = end - start;
   const sub = {
     N,
-    dates:  dates.slice(start, end),
-    ndxR:   ndxR.slice(start, end),
-    rfD:    rfD.slice(start, end),
-    ndx2lR: ndx2lR.slice(start, end),
-    ndx3lR: ndx3lR.slice(start, end),
-    ndxCl:  ndxCl.slice(start, end),
+    dates:         dates.slice(start, end),
+    ndxR:          ndxR.slice(start, end),
+    rfD:           rfD.slice(start, end),
+    rfAnn:         rfAnn.slice(start, end),
+    rfAnnLag:      rfAnnLag.slice(start, end),
+    ndx2lR:        ndx2lR.slice(start, end),
+    ndx3lR:        ndx3lR.slice(start, end),
+    ndxCl:         ndxCl.slice(start, end),
+    hv21Lag:       hv21Lag.slice(start, end),
+    hv125Lag:      hv125Lag.slice(start, end),
+    ma200AboveLag: ma200AboveLag.slice(start, end),
   };
 
   // Build annual blocks on the filtered slice
@@ -2660,6 +2879,7 @@ function applyDateFilter() {
   buildFilteredD(s, e);
   document.getElementById('ds-range').textContent = `${D.dates[0]} ~ ${D.dates[D.N-1]}`;
   renderDataTab();
+  if (typeof invalidateClassicTab === 'function') invalidateClassicTab();
 }
 
 function resetDateFilter() {
@@ -2670,6 +2890,7 @@ function resetDateFilter() {
   buildFilteredD(0, N);
   document.getElementById('ds-range').textContent = `${dates[0]} ~ ${dates[N-1]}`;
   renderDataTab();
+  if (typeof invalidateClassicTab === 'function') invalidateClassicTab();
 }
 
 // ── Auto-load (invoked after csv-data tag is parsed) ───────────
@@ -2751,9 +2972,9 @@ function setBlockLen(n) {
   syncBlockBtns();
 }
 
-function showRebalOpts() {
+function showRebalOpts(fromUser) {
   const v = document.getElementById('rebal-s').value;
-  ['ro2','ro3','ro456','ro7'].forEach(id => document.getElementById(id).classList.add('hidden'));
+  ['ro2','ro3','ro456','ro7','ro-dyn'].forEach(id => document.getElementById(id)?.classList.add('hidden'));
   if (v==='2') document.getElementById('ro2').classList.remove('hidden');
   else if (v==='3') document.getElementById('ro3').classList.remove('hidden');
   else if (v==='4'||v==='5'||v==='6') {
@@ -2767,6 +2988,55 @@ function showRebalOpts() {
   } else if (v==='7') {
     document.getElementById('ro2').classList.remove('hidden');
     document.getElementById('ro7').classList.remove('hidden');
+  } else if (['8','9','10','11','12'].includes(v)) {
+    document.getElementById('ro-dyn').classList.remove('hidden');
+    const show = (id, on) => document.getElementById(id)?.classList.toggle('hidden', !on);
+    show('dyn-row-mu', v==='8');
+    show('dyn-row-k',  v==='8');
+    show('dyn-row-sp', v==='8');
+    show('dyn-row-c',  v==='9');
+    show('dyn-row-vt', v==='10'||v==='11'||v==='12');
+    show('dyn-row-bm', v==='12');
+
+    if (fromUser) {
+      const setSlider = (id, val, txtId, fmt) => {
+        const el = document.getElementById(id);
+        if (el) { el.value = val; const t = document.getElementById(txtId); if (t) t.textContent = fmt(val); }
+      };
+      if (v==='8') {
+        setSlider('dyn-mu',   16,    'dyn-mu-v',   x => parseFloat(x).toFixed(1)+'%');
+        setSlider('dyn-k',    0.50,  'dyn-k-v',    x => parseFloat(x).toFixed(2));
+        setSlider('dyn-sp',   0.75,  'dyn-sp-v',   x => parseFloat(x).toFixed(2)+'%');
+        setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+      } else if (v==='9') {
+        setSlider('dyn-c',    0.055, 'dyn-c-v',    x => parseFloat(x).toFixed(3));
+        setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+      } else if (v==='10') {
+        setSlider('dyn-vt',   28,    'dyn-vt-v',   x => x+'%');
+        setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+      } else if (v==='11') {
+        setSlider('dyn-vt',   20,    'dyn-vt-v',   x => x+'%');
+        setSlider('dyn-lmax', 1.2,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+      } else if (v==='12') {
+        setSlider('dyn-vt',   28,    'dyn-vt-v',   x => x+'%');
+        setSlider('dyn-bm',   0.5,   'dyn-bm-v',   x => parseFloat(x).toFixed(1)+'×');
+        setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+      }
+    }
+
+    const dynDesc = {
+      '8':  '公式：w = min(L_max, k·(μ − r_f / r_borrow) / max(HV21, HV125)²)，隨日頻無風險利率自動調整槓桿與現金緩衝',
+      '9':  '公式：w = min(L_max, c / max(HV21, HV125)²)，Moreira-Muir (2017) 變異數倒數控管，遇高波動果斷降倉',
+      '10': '公式：w = min(L_max, σ_tgt / max(HV21, HV125))，雙窗口不對稱防禦，同 1.2 Beta 下追求最高複利成長',
+      '11': '公式：w = min(L_max, σ_tgt / max(HV21, HV125))，低波動防禦版，追求最高 Sharpe 與最低換手頻率',
+      '12': '公式：先算 Lo Dual 目標 Beta，若前一日收盤低於 MA200 則再乘上熊市乘數，專克慢熊行情'
+    };
+    document.getElementById('dyn-desc').textContent = dynDesc[v] || '';
   }
 }
 
@@ -2843,6 +3113,7 @@ function switchTab(id, el) {
   document.getElementById('tab-'+id).classList.add('act');
   // 切換到歷史資料 tab 時重繪 Kelly 動畫（canvas 此時才有正確尺寸）
   if (id === 'dat' && _kellyFrames) requestAnimationFrame(() => kellyAnimDraw(_kellyAnimIdx));
+  if (id === 'cls' && typeof onClassicTabActivated === 'function') onClassicTabActivated();
 }
 
 // ── Export report ──
@@ -2899,6 +3170,10 @@ function buildParamSummary() {
   if (rebalSVal === 2) rebalDetail = '・' + selText('rebal-int');
   else if (rebalSVal === 3) rebalDetail = `・閾值 ${gv('beta-thr')}`;
   else if ([4,5,6].includes(rebalSVal)) rebalDetail = `・漲 ${gv('gain-pct')}% / 跌 ${gv('down-pct')}%`;
+  else if (rebalSVal === 8) rebalDetail = `・μ=${gv('dyn-mu')}% k=${gv('dyn-k')} L≤${gv('dyn-lmax')}× δ=${gv('dyn-band')}%`;
+  else if (rebalSVal === 9) rebalDetail = `・c=${gv('dyn-c')} L≤${gv('dyn-lmax')}× δ=${gv('dyn-band')}%`;
+  else if (rebalSVal === 10 || rebalSVal === 11) rebalDetail = `・σ=${gv('dyn-vt')}% L≤${gv('dyn-lmax')}× δ=${gv('dyn-band')}%`;
+  else if (rebalSVal === 12) rebalDetail = `・σ=${gv('dyn-vt')}% ×${gv('dyn-bm')} L≤${gv('dyn-lmax')}× δ=${gv('dyn-band')}%`;
 
   // ── Sampling ──
   const sampVal  = gv('samp');
@@ -3017,14 +3292,14 @@ async function buildPrintCanvas(tabId) {
   wrap.style.cssText = `position:fixed;left:-9999px;top:0;width:${PAGE_W}px;background:${BG};color:#cbd5e1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:11px;padding:16px;box-sizing:border-box`;
 
   // Header
-  const tabNames = { res:'模擬結果', cmp:'比較分析', dat:'歷史資料' };
+  const tabNames = { res:'模擬結果', cmp:'比較分析', cls:'經典比較', dat:'歷史資料' };
   const hdr = document.createElement('div');
   hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid #1f2937;margin-bottom:8px';
   hdr.innerHTML = `<span style="font-size:13px;font-weight:700;color:#60a5fa">${ASSET_META.base} Monte Carlo — ${tabNames[tabId]||tabId}</span><span style="font-size:9px;color:#4b5563">${new Date().toLocaleDateString('zh-TW')}</span>`;
   wrap.appendChild(hdr);
 
-  // Param summary (not shown for comparison or historical data tab)
-  if (tabId !== 'cmp' && tabId !== 'dat') wrap.appendChild(buildParamSummary());
+  // Param summary (not shown for comparison, classic comparison, or historical data tab)
+  if (tabId !== 'cmp' && tabId !== 'cls' && tabId !== 'dat') wrap.appendChild(buildParamSummary());
 
   if (tabId === 'res') {
     // Stats grid clone
@@ -3068,18 +3343,19 @@ async function buildPrintCanvas(tabId) {
       wrap.appendChild(tblWrap);
     }
 
-  } else if (tabId === 'cmp') {
-    // Fan chart — full width, high-res
-    const fanC = document.getElementById('cmp-fan');
+  } else if (tabId === 'cmp' || tabId === 'cls') {
+    const pfx = tabId === 'cls' ? 'cls' : 'cmp';
+    const resContainer = tabId === 'cls' ? '#cls-results' : '#comp-results';
+    const boxMode = tabId === 'cls' ? window._clsBoxMode : window._cmpBoxMode;
+    const fanC = document.getElementById(pfx + '-fan');
     if (fanC) {
       const img = document.createElement('img');
       img.src = await hiResChartDataURL(fanC, 3);
       img.style.cssText = 'width:100%;display:block;margin-bottom:6px;border-radius:6px;border:1px solid #1f2937';
       wrap.appendChild(img);
     }
-    // Box plots — horizontal card (default) or legacy side-by-side canvases
-    const horizCard = document.getElementById('cmp-box-horiz-card');
-    if (window._cmpBoxMode !== 'vert' && horizCard && !horizCard.classList.contains('hidden')) {
+    const horizCard = document.getElementById(pfx + '-box-horiz-card');
+    if (boxMode !== 'vert' && horizCard && !horizCard.classList.contains('hidden')) {
       const clone = horizCard.cloneNode(true);
       clone.removeAttribute('id');
       clone.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
@@ -3087,8 +3363,8 @@ async function buildPrintCanvas(tabId) {
       clone.style.cssText = 'background:#151e2d;border:1px solid #1f2937;border-radius:6px;padding:10px;margin-bottom:6px;color:#cbd5e1;--bg-card:#151e2d;--border:#1f2937;--border-mid:#374151;--text:#cbd5e1;--text-bright:#e2e8f0;--text-dim:#94a3b8;--text-muted:#64748b;--accent:#3b82f6;--hbx-grid:rgba(255,255,255,0.07);--hbx-zero:rgba(255,255,255,0.22);--hbx-median:#f8fafc;--hbx-lbl-w:170px;--hbx-val-w:58px';
       wrap.appendChild(clone);
     } else {
-      const boxCagr = document.getElementById('cmp-box-cagr');
-      const boxMdd  = document.getElementById('cmp-box-mdd');
+      const boxCagr = document.getElementById(pfx + '-box-cagr');
+      const boxMdd  = document.getElementById(pfx + '-box-mdd');
       if (boxCagr || boxMdd) {
         const row = document.createElement('div');
         row.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px';
@@ -3101,8 +3377,19 @@ async function buildPrintCanvas(tabId) {
         wrap.appendChild(row);
       }
     }
-    // Comparison table
-    const tbl = document.querySelector('#comp-results table');
+    if (tabId === 'cls') {
+      const hEq = document.getElementById('cls-hist-eq');
+      if (hEq) {
+        const b = chartBox('完整歷史回測淨值曲線（對數軸）', await hiResImg('cls-hist-eq'));
+        if (b) wrap.appendChild(b);
+      }
+      const hBeta = document.getElementById('cls-hist-beta');
+      if (hBeta) {
+        const b = chartBox('完整歷史動態有效 Beta 走勢', await hiResImg('cls-hist-beta'));
+        if (b) wrap.appendChild(b);
+      }
+    }
+    const tbl = document.querySelector(resContainer + ' table');
     if (tbl) {
       const clone = tbl.cloneNode(true);
       clone.style.cssText = 'width:100%;border-collapse:collapse;font-size:8px;margin-top:6px';
@@ -3149,7 +3436,7 @@ async function exportReport(tabId, fmt) {
   try {
     const canvas = await buildPrintCanvas(tabId);
     const imgData = canvas.toDataURL('image/png');
-    const tabNames = { res:'模擬結果', cmp:'比較分析', dat:'歷史資料' };
+    const tabNames = { res:'模擬結果', cmp:'比較分析', cls:'經典比較', dat:'歷史資料' };
     const safeAsset = (ASSET_META.base || 'NDX').replace(/[^A-Za-z0-9._-]/g, '') || 'asset';
     const filename = `${safeAsset}_${tabNames[tabId]||tabId}_${new Date().toISOString().slice(0,10)}`;
     if (fmt === 'png') {
@@ -3183,14 +3470,25 @@ function getParams() {
     blockLen: Math.max(2, Math.min(1260, parseInt(document.getElementById('block-len')?.value, 10) || 126)),
     initVal:  (v => isNaN(v) ? 1e6 : v)(parseFloat(document.getElementById('init-v').value)),
     cashReinvest: document.getElementById('cash-reinvest').checked,
-    rebal: {
-      s:       parseInt(document.getElementById('rebal-s').value),
-      interval:parseInt(document.getElementById('rebal-int').value),
-      betaThr: parseFloat(document.getElementById('beta-thr').value),
-      gainPct: parseInt(document.getElementById('gain-pct').value)/100,
-      downPct: parseInt(document.getElementById('down-pct').value)/100,
-      glideEnd: [0,1,2,3].map(i => (parseInt(document.getElementById('ge'+i).value)||0)/100),
-    },
+    rebal: (() => {
+      const _nf = (id, def) => { const v = parseFloat(document.getElementById(id)?.value); return isFinite(v) ? v : def; };
+      return {
+        s:            parseInt(document.getElementById('rebal-s').value),
+        interval:     parseInt(document.getElementById('rebal-int').value),
+        betaThr:      parseFloat(document.getElementById('beta-thr').value),
+        gainPct:      parseInt(document.getElementById('gain-pct').value)/100,
+        downPct:      parseInt(document.getElementById('down-pct').value)/100,
+        glideEnd:     [0,1,2,3].map(i => (parseInt(document.getElementById('ge'+i).value)||0)/100),
+        mu:           _nf('dyn-mu',   16)    / 100,
+        kellyK:       _nf('dyn-k',    0.50),
+        borrowSpread: _nf('dyn-sp',   0.75)  / 100,
+        mmC:          _nf('dyn-c',    0.055),
+        volTarget:    _nf('dyn-vt',   28)    / 100,
+        bearMult:     _nf('dyn-bm',   0.50),
+        lMax:         _nf('dyn-lmax', 1.60),
+        deadband:     _nf('dyn-band', 15)    / 100,
+      };
+    })(),
     dca: {
       en:  document.getElementById('dca-en').checked,
       amt: parseFloat(document.getElementById('dca-amt').value)||0,
@@ -3226,13 +3524,17 @@ function samplingLabel(p) {
 }
 
 function allocLabel(p) {
+  if (p.rebal && p.rebal.s >= 8) {
+    return `動態 Beta (≤${(p.rebal.lMax ?? 1.6).toFixed(1)}×)`;
+  }
   const names = [ASSET_META.base, ASSET_META.lev2, ASSET_META.lev3, '現金'];
   return p.alloc.map((v,i)=>v>0?`${names[i]} ${Math.round(v*100)}%`:null).filter(Boolean).join(' / ')||'空';
 }
 
 function rebalLabel(p) {
-  const { s, interval, betaThr, gainPct, downPct } = p.rebal;
+  const { s, interval, betaThr, gainPct, downPct, mu, kellyK, mmC, volTarget, bearMult, lMax, deadband } = p.rebal;
   const intLabel = {21:'月', 63:'季', 126:'半年', 252:'年'}[interval] || interval+'d';
+  const dStr = `δ${Math.round((deadband ?? 0.15)*100)}%`;
   return s===1 ? '不再平衡'
     : s===2 ? `固定${intLabel}`
     : s===3 ? `Beta≥${betaThr.toFixed(2)}`
@@ -3240,6 +3542,11 @@ function rebalLabel(p) {
     : s===5 ? `防守↑${Math.round(gainPct*100)}%↓${Math.round(downPct*100)}%`
     : s===6 ? `進取↑${Math.round(gainPct*100)}%↓${Math.round(downPct*100)}%`
     : s===7 ? `滑翔${intLabel}`
+    : s===8 ? `Rate-Kelly(μ${Math.round((mu??0.16)*100)}%/${(lMax??1.6).toFixed(1)}×/${dStr})`
+    : s===9 ? `Moreira-Muir(c${(mmC??0.055).toFixed(3)}/${(lMax??1.6).toFixed(1)}×/${dStr})`
+    : s===10 ? `Lo Dual(${Math.round((volTarget??0.28)*100)}%/${(lMax??1.6).toFixed(1)}×/${dStr})`
+    : s===11 ? `Lo防禦(${Math.round((volTarget??0.20)*100)}%/${(lMax??1.2).toFixed(1)}×/${dStr})`
+    : s===12 ? `MA200×Lo(${Math.round((volTarget??0.28)*100)}%/×${(bearMult??0.5).toFixed(1)}/${dStr})`
     : `S${s}`;
 }
 
@@ -3277,8 +3584,7 @@ function paramKey(p) {
 //   SIMULATION ENGINE  (also duplicated inside the Blob worker)
 // ╚══════════════════════════════════════════════════════════════╝
 
-// ── Blob Web Worker ─────────────────────────────────────────────
-const _WORKER_CODE = `
+// ── Shared Simulation Helpers (single source of truth for Main Thread + Blob Worker) ──
 function doFixedRebal(alloc, tv, loan) {
   loan = loan || 0;
   const gross = tv + loan;
@@ -3330,9 +3636,73 @@ function doAnnualRebal(s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, gainPct, downPct)
   return [v0,v1,v2,v3];
 }
 
-function simulate(p, D) {
+// Map target effective Beta w ∈ [0, 3] to [1x, 2x, 3x, cash] weights
+function betaToAlloc(w) {
+  w = Math.max(0, Math.min(3.0, isFinite(w) ? w : 1.0));
+  if (w <= 1.0) return [w, 0, 0, 1.0 - w];
+  if (w <= 2.0) return [2.0 - w, w - 1.0, 0, 0];
+  return [0, 3.0 - w, w - 2.0, 0];
+}
+
+// Compute causal target Beta for dynamic strategies 8..12 using strictly t-1 lagged signals
+function computeDynamicTargetBeta(rebal, hv21, hv125, ma200Above, rfAnn) {
+  const sigmaDual = Math.max(hv21 || 0.20, hv125 || 0.20, 0.04);
+  const lMax = rebal.lMax != null ? rebal.lMax : 1.60;
+  const s = rebal.s;
+  let w = 1.0;
+
+  if (s === 8) {
+    // 利率感知不對稱半凱利 (RATE_KELLY_ASYM)
+    const mu = rebal.mu != null ? rebal.mu : 0.16;
+    const k  = rebal.kellyK != null ? rebal.kellyK : 0.50;
+    const sp = rebal.borrowSpread != null ? rebal.borrowSpread : 0.0075;
+    const v  = sigmaDual * sigmaDual;
+    const rf = isFinite(rfAnn) ? rfAnn : 0.04;
+    const wCash = Math.max(0, k * (mu - rf) / v);
+    const wLev  = Math.max(0, k * (mu - (rf + sp)) / v);
+    w = wCash <= 1.0 ? wCash : (wLev > 1.0 ? wLev : 1.0);
+  } else if (s === 9) {
+    // Moreira-Muir 1/σ² 波動率管理
+    const c = rebal.mmC != null ? rebal.mmC : 0.055;
+    w = c / (sigmaDual * sigmaDual);
+  } else if (s === 10 || s === 11) {
+    // Andrew Lo 雙窗口波動率目標控管 (10: 同Beta 28%/1.6x, 11: 防禦 20%/1.2x)
+    const sigT = rebal.volTarget != null ? rebal.volTarget : (s === 11 ? 0.20 : 0.28);
+    w = sigT / sigmaDual;
+  } else if (s === 12) {
+    // MA200 × Lo Dual（跌破200日線額外降槓桿）
+    const sigT = rebal.volTarget != null ? rebal.volTarget : 0.28;
+    const bm   = rebal.bearMult != null ? rebal.bearMult : 0.50;
+    const base = Math.max(0, Math.min(lMax, sigT / sigmaDual));
+    return ma200Above ? base : base * bm;
+  }
+  return Math.max(0, Math.min(lMax, w));
+}
+
+// Apply dynamic target-Beta rebalance with No-Trade Band (δ) and 5 bps one-way tx cost
+function applyDynamicRebal(rebal, v0, v1, v2, v3, hv21, hv125, ma200Above, rfAnn, isFirstDay) {
+  const gross = v0 + v1 + v2 + v3;
+  if (gross <= 1e-9) return [v0, v1, v2, v3, false, 0];
+  const wTgt = computeDynamicTargetBeta(rebal, hv21, hv125, ma200Above, rfAnn);
+  const curBeta = (v0*1 + v1*2 + v2*3) / gross;
+  const band = rebal.deadband != null ? rebal.deadband : 0.15;
+
+  if (isFirstDay || Math.abs(wTgt - curBeta) >= band) {
+    const tgt = betaToAlloc(wTgt);
+    const turnover = 0.5 * (
+      Math.abs(gross*tgt[0] - v0) + Math.abs(gross*tgt[1] - v1) +
+      Math.abs(gross*tgt[2] - v2) + Math.abs(gross*tgt[3] - v3)
+    );
+    const txCost = isFirstDay ? 0 : turnover * 0.0005; // 5 bps one-way
+    const g2 = Math.max(0, gross - txCost);
+    return [g2*tgt[0], g2*tgt[1], g2*tgt[2], g2*tgt[3], !isFirstDay, wTgt];
+  }
+  return [v0, v1, v2, v3, false, wTgt];
+}
+
+function simulateCore(p, D, onProgress) {
   const { alloc, years, numSims, sampling, blockLen, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = p;
-  const { N, ndxR, rfD, ndx2lR, ndx3lR, blocks } = D;
+  const { N, ndxR, rfD, rfAnnLag, ndx2lR, ndx3lR, hv21Lag, hv125Lag, ma200AboveLag, blocks } = D;
 
   const days = years * 252;
   const blkL = Math.max(1, Math.min(N, Math.floor(blockLen || 126)));
@@ -3340,37 +3710,34 @@ function simulate(p, D) {
   const maxBlkStart = Math.max(1, N - blkL + 1);
   const statPJump = 1 / Math.max(1, blockLen || 126);
   const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
+  const isDyn = rebal.s >= 8;
 
-  // Fan-chart resolution: sample every K days, store up to 200 points
   const K = Math.max(1, Math.floor(days / 200));
   const T = Math.floor(days / K) + 1;
 
-  const TRACKS = Math.min(numSims, 200); // paths to store for fan chart
-  const fanData       = new Float64Array(TRACKS * T); // [path][time]
-  const wdFanData     = new Float64Array(TRACKS * T); // cumulative withdrawals [path][time]
-  const loanFanData   = new Float64Array(TRACKS * T); // outstanding loan balance [path][time]
-  const betaNetFanData= new Float64Array(TRACKS * T); // net-equity beta [path][time]
-  const betaGrsFanData= new Float64Array(TRACKS * T); // gross-asset beta [path][time]
+  const TRACKS = Math.min(numSims, 200);
+  const fanData       = new Float64Array(TRACKS * T);
+  const wdFanData     = new Float64Array(TRACKS * T);
+  const loanFanData   = new Float64Array(TRACKS * T);
+  const betaNetFanData= new Float64Array(TRACKS * T);
+  const betaGrsFanData= new Float64Array(TRACKS * T);
 
   const finalV    = new Float64Array(numSims);
   const mddArr    = new Float64Array(numSims);
-  const recArr    = new Float32Array(numSims);   // max recovery (months)
-  const betaArr      = new Float64Array(numSims);   // time-avg beta vs net equity
-  const betaGrossArr = new Float64Array(numSims);   // time-avg beta vs gross assets
-  const volArr    = new Float64Array(numSims);   // annualized volatility of annual returns
-  const sharpArr  = new Float64Array(numSims);   // Sharpe ratio
-  const meanRetArr= new Float64Array(numSims);   // arithmetic mean annual return
+  const recArr    = new Float32Array(numSims);
+  const betaArr      = new Float64Array(numSims);
+  const betaGrossArr = new Float64Array(numSims);
+  const volArr    = new Float64Array(numSims);
+  const sharpArr  = new Float64Array(numSims);
+  const meanRetArr= new Float64Array(numSims);
+  const tradesArr = new Float32Array(numSims);
   const surv      = new Uint8Array(numSims);
   const totalWdArr  = new Float64Array(numSims);
   const totalLoanArr= new Float64Array(numSims);
 
-  // Mean annual RF over the active data range (used for Sharpe denominator)
-  const rfMeanAnn = D.rfD.reduce((a,v)=>a+v,0) / D.N * 252;
+  const rfMeanAnn = rfD.reduce((a,v)=>a+v,0) / N * 252;
+  const PROGRESS_INTERVAL = Math.max(1, Math.floor(numSims / 20));
 
-  // Bankruptcy helper: each lender checks only its own debt portion.
-  // mg.en lender only cares about marginLoanBal vs gross assets.
-  // initDebt.liqEn lender checks total loan vs gross assets.
-  // No liq active → only die on full gross-asset wipeout.
   function isBankrupt(g, iLB, mLB) {
     return (mg.en         && g <= mLB) ||
            (initDebt.liqEn && g <= iLB + mLB) ||
@@ -3378,11 +3745,12 @@ function simulate(p, D) {
   }
 
   for (let s = 0; s < numSims; s++) {
-    // ── portfolio state ──
-    let initLoanBal   = initDebt.amount || 0;  // initial debt (mortgage, personal loan, etc.)
-    let marginLoanBal = 0;                      // margin withdrawal borrowings
+    if (onProgress && s > 0 && s % PROGRESS_INTERVAL === 0) onProgress(s / numSims);
+
+    let initLoanBal   = initDebt.amount || 0;
+    let marginLoanBal = 0;
     const startAssets = initVal + initLoanBal;
-    let [v0, v1, v2, v3] = alloc.map(a => a * startAssets); // ndx, ndx2l, ndx3l, cash
+    let [v0, v1, v2, v3] = alloc.map(a => a * startAssets);
     let totalInvested = initVal;
     let cumWd = 0;
 
@@ -3390,19 +3758,16 @@ function simulate(p, D) {
     let maxDD = 0, maxRec = 0;
     let inDD = false, ddStart = 0;
     let betaSum = 0, betaCount = 0, betaGrossSum = 0;
+    let tradeCount = 0;
+    let lastDynBeta = tgtBeta;
 
-    // For strategies 4/5/6: track year-start values
     let ys0=v0, ys1=v1, ys2=v2, ys3=v3;
-
-    // For strategy 3: days since last rebal
     let daysSince = 0;
 
-    // Annual return tracking (for vol / Sharpe)
     const annRets = new Float64Array(years + 1);
     let annRetCount = 0;
     let yearStartTv = initVal;
 
-    // Block-bootstrap: pre-draw block start indices (moving L-day or annual)
     let blkSeq = null;
     if (sampling === 'block') {
       blkSeq = new Int32Array(nBlks);
@@ -3418,7 +3783,6 @@ function simulate(p, D) {
     let alive = true;
 
     for (let d = 0; d < days; d++) {
-      // ── sample ──
       let ri;
       if (sampling === 'day') {
         ri = Math.floor(Math.random() * N);
@@ -3439,22 +3803,34 @@ function simulate(p, D) {
         ri = blk.s + (dayInBlk % (blk.e - blk.s));
       }
 
+      // Dynamic strategies (8..12) execute BEFORE day's returns using strictly t-1 lagged signals
+      if (isDyn) {
+        const dr = applyDynamicRebal(
+          rebal, v0, v1, v2, v3,
+          hv21Lag ? hv21Lag[ri] : 0.20,
+          hv125Lag ? hv125Lag[ri] : 0.20,
+          ma200AboveLag ? ma200AboveLag[ri] : 1,
+          rfAnnLag ? rfAnnLag[ri] : rfD[ri] * 252,
+          d === 0
+        );
+        v0 = dr[0]; v1 = dr[1]; v2 = dr[2]; v3 = dr[3];
+        if (dr[4]) tradeCount++;
+        lastDynBeta = dr[5];
+      }
+
       const rN = ndxR[ri];
       const r2 = ndx2lR[ri];
       const r3 = ndx3lR[ri];
       const rf = rfD[ri];
 
-      // ── apply returns ──
       v0 *= (1+rN); if (v0 < 0) v0 = 0;
       v1 *= (1+r2); if (v1 < 0) v1 = 0;
       v2 *= (1+r3); if (v2 < 0) v2 = 0;
 
-      // cash: earns RF
       const cashInterest = v3 * rf;
       v3 += cashInterest;
 
-      // cash reinvest: distribute interest to risk assets at target proportion
-      if (cashReinvest && cashInterest > 0) {
+      if (!isDyn && cashReinvest && cashInterest > 0) {
         const riskTgt = alloc[0]+alloc[1]+alloc[2];
         if (riskTgt > 0) {
           const add = cashInterest;
@@ -3465,55 +3841,44 @@ function simulate(p, D) {
         }
       }
 
-      // margin interest — accrues independently on each loan balance
       if (initLoanBal   > 0) initLoanBal   *= (1 + rf + mg.spread/252);
       if (marginLoanBal > 0) marginLoanBal *= (1 + rf + mg.spread/252);
 
       daysSince++;
 
-      // ── total ──
       let tv = v0 + v1 + v2 + v3 - initLoanBal - marginLoanBal;
       if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; break; }
 
-      // ── beta tracking — skip when net equity ≤ 0 (undefined leverage) ──
       const bGross = (v0*1 + v1*2 + v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
       betaGrossSum += bGross; betaCount++;
       if (tv > 0) betaSum += (v0*1 + v1*2 + v2*3) / tv;
 
-      // ── rebalancing ──
       const isYearEnd = (d+1) % 252 === 0;
-
       const totalLoan = initLoanBal + marginLoanBal;
-      if (rebal.s === 2 && daysSince >= rebal.interval) {
-        // Fixed interval
-        [v0,v1,v2,v3] = doFixedRebal(alloc, tv, totalLoan);
-        daysSince = 0;
 
+      if (rebal.s === 2 && daysSince >= rebal.interval) {
+        [v0,v1,v2,v3] = doFixedRebal(alloc, tv, totalLoan);
+        daysSince = 0; tradeCount++;
       } else if (rebal.s === 3) {
-        // Beta threshold
         const curBeta = (v0*1 + v1*2 + v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
         if (daysSince >= 5 && Math.abs(curBeta - tgtBeta) > rebal.betaThr) {
           [v0,v1,v2,v3] = doFixedRebal(alloc, tv, totalLoan);
-          daysSince = 0;
+          daysSince = 0; tradeCount++;
         }
-
       } else if (rebal.s === 7 && daysSince >= rebal.interval) {
-        // Glide path: linearly interpolate alloc → glideEnd over full horizon
         const frac = Math.min(d / days, 1.0);
         const raw  = alloc.map((a, i) => a * (1 - frac) + rebal.glideEnd[i] * frac);
         const tsum = raw.reduce((a, b) => a + b, 0) || 1;
         const tgt  = raw.map(v => v / tsum);
         [v0,v1,v2,v3] = doFixedRebal(tgt, tv, totalLoan);
-        daysSince = 0;
-
+        daysSince = 0; tradeCount++;
       } else if (isYearEnd && (rebal.s === 4 || rebal.s === 5 || rebal.s === 6)) {
-        // Annual strategies 4/5/6
         const res = doAnnualRebal(rebal.s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, rebal.gainPct, rebal.downPct);
         v0=res[0]; v1=res[1]; v2=res[2]; v3=res[3];
         ys0=v0; ys1=v1; ys2=v2; ys3=v3;
+        tradeCount++;
       }
 
-      // ── margin call — each loan checked independently against its own LTV ──
       if (mg.en && marginLoanBal > 0) {
         const totalAssets = v0+v1+v2+v3;
         const maxLoan = totalAssets * mg.liqLtv;
@@ -3525,7 +3890,6 @@ function simulate(p, D) {
             v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
             marginLoanBal -= repay;
           }
-          // If LTV still above trigger after repayment, forced liquidation
           if (marginLoanBal > (v0+v1+v2+v3) * mg.liqLtv) { alive = false; break; }
         }
       }
@@ -3543,7 +3907,6 @@ function simulate(p, D) {
         }
       }
 
-      // ── DCA ──
       if (dca.en && dca.amt > 0 && (d+1) % dca.int === 0) {
         let invest = dca.amt;
         if (initDebt.repayDebt && initLoanBal > 0) {
@@ -3552,15 +3915,15 @@ function simulate(p, D) {
           invest -= repaid;
         }
         if (invest > 0) {
-          v0 += invest * alloc[0];
-          v1 += invest * alloc[1];
-          v2 += invest * alloc[2];
-          v3 += invest * alloc[3];
+          const dcaW = isDyn ? betaToAlloc(lastDynBeta) : alloc;
+          v0 += invest * dcaW[0];
+          v1 += invest * dcaW[1];
+          v2 += invest * dcaW[2];
+          v3 += invest * dcaW[3];
         }
         totalInvested += dca.amt;
       }
 
-      // ── withdrawal ──
       if (wd.en && !mg.en) {
         let wAmt = 0;
         if (wd.type === 'pct') {
@@ -3584,10 +3947,8 @@ function simulate(p, D) {
         }
       }
 
-      // ── margin withdrawal ──
       if (mg.en && mg.wdAmt > 0 && (d+1) % 21 === 0) {
         if (initDebt.repayDebt && initLoanBal > 0) {
-          // sell assets to repay initial debt instead of borrowing for withdrawal
           const repay = Math.min(mg.wdAmt, initLoanBal);
           const gross = v0+v1+v2+v3;
           if (gross > repay) {
@@ -3604,11 +3965,9 @@ function simulate(p, D) {
         }
       }
 
-      // ── recalc total ──
       tv = v0+v1+v2+v3 - initLoanBal - marginLoanBal;
       if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; break; }
 
-      // ── track metrics ──
       if (tv > peak) {
         if (inDD) {
           const rec = (d - ddStart) / 21;
@@ -3622,7 +3981,6 @@ function simulate(p, D) {
         if (!inDD) { inDD = true; ddStart = d; }
       }
 
-      // ── fan track ──
       if (s < TRACKS && d % K === 0) {
         const ti = Math.floor(d/K);
         fanData[s * T + ti]       = tv;
@@ -3632,7 +3990,6 @@ function simulate(p, D) {
         betaGrsFanData[s * T + ti]= (v0*1+v1*2+v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
       }
 
-      // ── annual return snapshot (after all processing) ──
       if ((d+1) % 252 === 0 && yearStartTv > 0) {
         annRets[annRetCount++] = tv / yearStartTv - 1;
         yearStartTv = tv;
@@ -3641,7 +3998,6 @@ function simulate(p, D) {
 
     const finalTv = alive ? Math.max(0, v0+v1+v2+v3-initLoanBal-marginLoanBal) : 0;
 
-    // Compute vol / Sharpe from annual return series
     const nY = annRetCount;
     let sumR = 0;
     for (let i = 0; i < nY; i++) sumR += annRets[i];
@@ -3659,6 +4015,7 @@ function simulate(p, D) {
     volArr[s]     = vol;
     sharpArr[s]   = sharpe;
     meanRetArr[s] = meanR;
+    tradesArr[s]  = years > 0 ? tradeCount / years : 0;
     surv[s]       = alive ? 1 : 0;
 
     if (s < TRACKS) {
@@ -3674,735 +4031,55 @@ function simulate(p, D) {
     totalLoanArr[s] = initLoanBal + marginLoanBal;
   }
 
-  return { finalV, mddArr, recArr, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, surv,
-           fanData, wdFanData, loanFanData, betaNetFanData, betaGrsFanData, totalWdArr, totalLoanArr, T, K, days, years, p,
+  return { finalV, mddArr, recArr, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, tradesArr, surv,
+           fanData, wdFanData, loanFanData, betaNetFanData, betaGrsFanData, totalWdArr, totalLoanArr,
+           T, K, days, years, p,
            survRate: surv.reduce((a,b)=>a+b,0)/numSims };
 }
 
-// ── worker onmessage handler ──────────────────────────────────────
-self.onmessage = function(e) {
-  const { type, params, dataset } = e.data;
-  if (type !== 'run') return;
+// ── Blob Web Worker built directly from the shared helpers (zero code duplication) ──
+const _WORKER_CODE = [
+  doFixedRebal.toString(),
+  doAnnualRebal.toString(),
+  betaToAlloc.toString(),
+  computeDynamicTargetBeta.toString(),
+  applyDynamicRebal.toString(),
+  simulateCore.toString(),
+  `self.onmessage = function(e) {
+    const { type, params, dataset } = e.data;
+    if (type !== 'run') return;
+    const D = {
+      N:             dataset.N,
+      ndxR:          new Float64Array(dataset.ndxR),
+      rfD:           new Float64Array(dataset.rfD),
+      rfAnnLag:      new Float64Array(dataset.rfAnnLag),
+      ndx2lR:        new Float64Array(dataset.ndx2lR),
+      ndx3lR:        new Float64Array(dataset.ndx3lR),
+      hv21Lag:       new Float64Array(dataset.hv21Lag),
+      hv125Lag:      new Float64Array(dataset.hv125Lag),
+      ma200AboveLag: new Uint8Array(dataset.ma200AboveLag),
+      blocks:        dataset.blocks,
+    };
+    const result = simulateCore(params, D, pct => self.postMessage({ type: 'progress', pct }));
+    const transfers = [
+      result.finalV.buffer, result.mddArr.buffer, result.recArr.buffer,
+      result.betaArr.buffer, result.betaGrossArr.buffer, result.volArr.buffer,
+      result.sharpArr.buffer, result.meanRetArr.buffer, result.tradesArr.buffer, result.surv.buffer,
+      result.fanData.buffer, result.wdFanData.buffer, result.loanFanData.buffer,
+      result.betaNetFanData.buffer, result.betaGrsFanData.buffer,
+      result.totalWdArr.buffer, result.totalLoanArr.buffer,
+    ];
+    self.postMessage({ type: 'done', result }, transfers);
+  };`
+].join('\n');
 
-  // Reconstruct typed arrays transferred from main thread
-  const D = {
-    N:      dataset.N,
-    ndxR:   new Float64Array(dataset.ndxR),
-    rfD:    new Float64Array(dataset.rfD),
-    ndx2lR: new Float64Array(dataset.ndx2lR),
-    ndx3lR: new Float64Array(dataset.ndx3lR),
-    blocks: dataset.blocks,
-  };
-
-  const numSims = params.numSims;
-  const PROGRESS_INTERVAL = Math.max(1, Math.floor(numSims / 20));
-
-  // Patch simulate to emit progress
-  const origSimulate = simulate;
-  const result = (function() {
-    const { alloc, years, sampling, blockLen, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = params;
-    const { N, ndxR, rfD, ndx2lR, ndx3lR, blocks } = D;
-
-    const days = years * 252;
-    const blkL = Math.max(1, Math.min(N, Math.floor(blockLen || 126)));
-    const nBlks = Math.ceil(days / blkL);
-    const maxBlkStart = Math.max(1, N - blkL + 1);
-    const statPJump = 1 / Math.max(1, blockLen || 126);
-    const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
-
-    const K = Math.max(1, Math.floor(days / 200));
-    const T = Math.floor(days / K) + 1;
-
-    const TRACKS = Math.min(numSims, 200);
-    const fanData       = new Float64Array(TRACKS * T);
-    const wdFanData     = new Float64Array(TRACKS * T);
-    const loanFanData   = new Float64Array(TRACKS * T);
-    const betaNetFanData= new Float64Array(TRACKS * T);
-    const betaGrsFanData= new Float64Array(TRACKS * T);
-
-    const finalV    = new Float64Array(numSims);
-    const mddArr    = new Float64Array(numSims);
-    const recArr    = new Float32Array(numSims);
-    const betaArr      = new Float64Array(numSims);
-    const betaGrossArr = new Float64Array(numSims);
-    const volArr    = new Float64Array(numSims);
-    const sharpArr  = new Float64Array(numSims);
-    const meanRetArr= new Float64Array(numSims);
-    const surv      = new Uint8Array(numSims);
-    const totalWdArr  = new Float64Array(numSims);
-    const totalLoanArr= new Float64Array(numSims);
-
-    const rfMeanAnn = rfD.reduce((a,v)=>a+v,0) / N * 252;
-
-    function isBankrupt(g, iLB, mLB) {
-      return (mg.en         && g <= mLB) ||
-             (initDebt.liqEn && g <= iLB + mLB) ||
-             (!mg.en && !initDebt.liqEn && g <= 0);
-    }
-
-    for (let s = 0; s < numSims; s++) {
-      if (s > 0 && s % PROGRESS_INTERVAL === 0) {
-        self.postMessage({ type: 'progress', pct: s / numSims });
-      }
-
-      let initLoanBal   = initDebt.amount || 0;
-      let marginLoanBal = 0;
-      const startAssets = initVal + initLoanBal;
-      let [v0, v1, v2, v3] = alloc.map(a => a * startAssets);
-      let totalInvested = initVal;
-      let cumWd = 0;
-
-      let peak = initVal;
-      let maxDD = 0, maxRec = 0;
-      let inDD = false, ddStart = 0;
-      let betaSum = 0, betaCount = 0, betaGrossSum = 0;
-
-      let ys0=v0, ys1=v1, ys2=v2, ys3=v3;
-      let daysSince = 0;
-
-      const annRets = new Float64Array(years + 1);
-      let annRetCount = 0;
-      let yearStartTv = initVal;
-
-      let blkSeq = null;
-      if (sampling === 'block') {
-        blkSeq = new Int32Array(nBlks);
-        for (let b = 0; b < nBlks; b++)
-          blkSeq[b] = Math.floor(Math.random() * maxBlkStart);
-      } else if (sampling === 'year') {
-        blkSeq = new Int32Array(years + 1);
-        for (let y = 0; y <= years; y++)
-          blkSeq[y] = Math.floor(Math.random() * blocks.length);
-      }
-      let statCur = 0;
-
-      let alive = true;
-
-      for (let d = 0; d < days; d++) {
-        let ri;
-        if (sampling === 'day') {
-          ri = Math.floor(Math.random() * N);
-        } else if (sampling === 'block') {
-          ri = blkSeq[Math.floor(d / blkL)] + (d % blkL);
-        } else if (sampling === 'stationary') {
-          if (d === 0 || Math.random() < statPJump) {
-            statCur = Math.floor(Math.random() * N);
-          } else {
-            statCur++;
-            if (statCur >= N) statCur = 0;
-          }
-          ri = statCur;
-        } else {
-          const yi = Math.min(Math.floor(d / 252), years-1);
-          const blk = blocks[blkSeq[yi]];
-          const dayInBlk = d % 252;
-          ri = blk.s + (dayInBlk % (blk.e - blk.s));
-        }
-
-        const rN = ndxR[ri];
-        const r2 = ndx2lR[ri];
-        const r3 = ndx3lR[ri];
-        const rf = rfD[ri];
-
-        v0 *= (1+rN); if (v0 < 0) v0 = 0;
-        v1 *= (1+r2); if (v1 < 0) v1 = 0;
-        v2 *= (1+r3); if (v2 < 0) v2 = 0;
-
-        const cashInterest = v3 * rf;
-        v3 += cashInterest;
-
-        if (cashReinvest && cashInterest > 0) {
-          const riskTgt = alloc[0]+alloc[1]+alloc[2];
-          if (riskTgt > 0) {
-            const add = cashInterest;
-            v0 += add * (alloc[0]/riskTgt);
-            v1 += add * (alloc[1]/riskTgt);
-            v2 += add * (alloc[2]/riskTgt);
-            v3 -= add;
-          }
-        }
-
-        if (initLoanBal   > 0) initLoanBal   *= (1 + rf + mg.spread/252);
-        if (marginLoanBal > 0) marginLoanBal *= (1 + rf + mg.spread/252);
-
-        daysSince++;
-
-        let tv = v0 + v1 + v2 + v3 - initLoanBal - marginLoanBal;
-        if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; break; }
-
-        const bGross = (v0*1 + v1*2 + v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
-        betaGrossSum += bGross; betaCount++;
-        if (tv > 0) betaSum += (v0*1 + v1*2 + v2*3) / tv;
-
-        const isYearEnd = (d+1) % 252 === 0;
-
-        const totalLoan = initLoanBal + marginLoanBal;
-        if (rebal.s === 2 && daysSince >= rebal.interval) {
-          [v0,v1,v2,v3] = doFixedRebal(alloc, tv, totalLoan);
-          daysSince = 0;
-
-        } else if (rebal.s === 3) {
-          const curBeta = (v0*1 + v1*2 + v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
-          if (daysSince >= 5 && Math.abs(curBeta - tgtBeta) > rebal.betaThr) {
-            [v0,v1,v2,v3] = doFixedRebal(alloc, tv, totalLoan);
-            daysSince = 0;
-          }
-
-        } else if (rebal.s === 7 && daysSince >= rebal.interval) {
-          const frac = Math.min(d / days, 1.0);
-          const raw  = alloc.map((a, i) => a * (1 - frac) + rebal.glideEnd[i] * frac);
-          const tsum = raw.reduce((a, b) => a + b, 0) || 1;
-          const tgt  = raw.map(v => v / tsum);
-          [v0,v1,v2,v3] = doFixedRebal(tgt, tv, totalLoan);
-          daysSince = 0;
-
-        } else if (isYearEnd && (rebal.s === 4 || rebal.s === 5 || rebal.s === 6)) {
-          const res = doAnnualRebal(rebal.s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, rebal.gainPct, rebal.downPct);
-          v0=res[0]; v1=res[1]; v2=res[2]; v3=res[3];
-          ys0=v0; ys1=v1; ys2=v2; ys3=v3;
-        }
-
-        if (mg.en && marginLoanBal > 0) {
-          const totalAssets = v0+v1+v2+v3;
-          const maxLoan = totalAssets * mg.liqLtv;
-          if (marginLoanBal > maxLoan) {
-            const repay = Math.min(marginLoanBal - maxLoan * 0.9, totalAssets);
-            if (repay > 0) {
-              const f = repay / Math.max(totalAssets, 1e-9);
-              v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
-              v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
-              marginLoanBal -= repay;
-            }
-            if (marginLoanBal > (v0+v1+v2+v3) * mg.liqLtv) { alive = false; break; }
-          }
-        }
-        if (initDebt.liqEn && initLoanBal > 0) {
-          const totalAssets = v0+v1+v2+v3;
-          const maxLoan = totalAssets * initDebt.liqLtv;
-          if (initLoanBal > maxLoan) {
-            const repay = Math.min(initLoanBal - maxLoan * 0.9, totalAssets);
-            if (repay > 0) {
-              const f = repay / Math.max(totalAssets, 1e-9);
-              v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
-              v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
-              initLoanBal -= repay;
-            }
-          }
-        }
-
-        if (dca.en && dca.amt > 0 && (d+1) % dca.int === 0) {
-          let invest = dca.amt;
-          if (initDebt.repayDebt && initLoanBal > 0) {
-            const repaid = Math.min(invest, initLoanBal);
-            initLoanBal -= repaid;
-            invest -= repaid;
-          }
-          if (invest > 0) {
-            v0 += invest * alloc[0];
-            v1 += invest * alloc[1];
-            v2 += invest * alloc[2];
-            v3 += invest * alloc[3];
-          }
-          totalInvested += dca.amt;
-        }
-
-        if (wd.en && !mg.en) {
-          let wAmt = 0;
-          if (wd.type === 'pct') {
-            wAmt = tv * (wd.val/100) / 252;
-          } else {
-            if ((d+1) % wd.int === 0) wAmt = wd.val;
-          }
-          if (wAmt > 0) {
-            const gross = v0+v1+v2+v3;
-            if (gross > wAmt) {
-              const f = wAmt / gross;
-              v0*=(1-f); v1*=(1-f); v2*=(1-f); v3*=(1-f);
-              if (initDebt.repayDebt && initLoanBal > 0) {
-                const repaid = Math.min(wAmt, initLoanBal);
-                initLoanBal -= repaid;
-                cumWd += wAmt - repaid;
-              } else {
-                cumWd += wAmt;
-              }
-            } else { alive = false; break; }
-          }
-        }
-
-        if (mg.en && mg.wdAmt > 0 && (d+1) % 21 === 0) {
-          if (initDebt.repayDebt && initLoanBal > 0) {
-            const repay = Math.min(mg.wdAmt, initLoanBal);
-            const gross = v0+v1+v2+v3;
-            if (gross > repay) {
-              const f = repay / Math.max(gross, 1e-9);
-              v0*=(1-f); v1*=(1-f); v2*=(1-f); v3*=(1-f);
-              initLoanBal -= repay;
-            }
-          } else {
-            const maxLoan = v0*mg.ltv[0] + v1*mg.ltv[1] + v2*mg.ltv[2] + v3*mg.ltv[3];
-            const canBorrow = Math.max(0, maxLoan - marginLoanBal);
-            const borrow = Math.min(mg.wdAmt, canBorrow);
-            marginLoanBal += borrow;
-            cumWd += borrow;
-          }
-        }
-
-        tv = v0+v1+v2+v3 - initLoanBal - marginLoanBal;
-        if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; break; }
-
-        if (tv > peak) {
-          if (inDD) {
-            const rec = (d - ddStart) / 21;
-            if (rec > maxRec) maxRec = rec;
-            inDD = false;
-          }
-          peak = tv;
-        } else {
-          const dd = (peak - tv) / peak;
-          if (dd > maxDD) maxDD = dd;
-          if (!inDD) { inDD = true; ddStart = d; }
-        }
-
-        if (s < TRACKS && d % K === 0) {
-          const ti = Math.floor(d/K);
-          fanData[s * T + ti]       = tv;
-          wdFanData[s * T + ti]     = cumWd;
-          loanFanData[s * T + ti]   = initLoanBal + marginLoanBal;
-          betaNetFanData[s * T + ti]= tv > 0 ? (v0*1+v1*2+v2*3) / tv : NaN;
-          betaGrsFanData[s * T + ti]= (v0*1+v1*2+v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
-        }
-
-        if ((d+1) % 252 === 0 && yearStartTv > 0) {
-          annRets[annRetCount++] = tv / yearStartTv - 1;
-          yearStartTv = tv;
-        }
-      }
-
-      const finalTv = alive ? Math.max(0, v0+v1+v2+v3-initLoanBal-marginLoanBal) : 0;
-
-      const nY = annRetCount;
-      let sumR = 0;
-      for (let i = 0; i < nY; i++) sumR += annRets[i];
-      const meanR = nY > 0 ? sumR / nY : 0;
-      let varR = 0;
-      for (let i = 0; i < nY; i++) { const d2 = annRets[i]-meanR; varR += d2*d2; }
-      const vol    = nY > 1 ? Math.sqrt(varR / (nY-1)) : 0;
-      const sharpe = vol > 0 ? (meanR - rfMeanAnn) / vol : 0;
-
-      finalV[s]     = finalTv;
-      mddArr[s]     = maxDD;
-      recArr[s]     = maxRec;
-      betaArr[s]      = betaCount > 0 ? betaSum/betaCount : 0;
-      betaGrossArr[s] = betaCount > 0 ? betaGrossSum/betaCount : 0;
-      volArr[s]     = vol;
-      sharpArr[s]   = sharpe;
-      meanRetArr[s] = meanR;
-      surv[s]       = alive ? 1 : 0;
-
-      if (s < TRACKS) {
-        const ftvN = Math.max(finalTv, 0);
-        const gross = v0+v1+v2+v3;
-        fanData[s*T + T-1]        = ftvN;
-        wdFanData[s*T + T-1]      = cumWd;
-        loanFanData[s*T + T-1]    = initLoanBal + marginLoanBal;
-        betaNetFanData[s*T + T-1] = ftvN > 0 ? (v0*1+v1*2+v2*3) / ftvN : NaN;
-        betaGrsFanData[s*T + T-1] = (v0*1+v1*2+v2*3) / Math.max(gross, 1e-9);
-      }
-      totalWdArr[s]   = cumWd;
-      totalLoanArr[s] = initLoanBal + marginLoanBal;
-    }
-
-    return { finalV, mddArr, recArr, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, surv,
-             fanData, wdFanData, loanFanData, betaNetFanData, betaGrsFanData, totalWdArr, totalLoanArr,
-             T, K, days, years: params.years, p: params,
-             survRate: surv.reduce((a,b)=>a+b,0)/numSims };
-  })();
-
-  // Transfer typed arrays back to avoid copying
-  const transfers = [
-    result.finalV.buffer, result.mddArr.buffer, result.recArr.buffer,
-    result.betaArr.buffer, result.betaGrossArr.buffer, result.volArr.buffer,
-    result.sharpArr.buffer, result.meanRetArr.buffer, result.surv.buffer,
-    result.fanData.buffer, result.wdFanData.buffer, result.loanFanData.buffer,
-    result.betaNetFanData.buffer, result.betaGrsFanData.buffer,
-    result.totalWdArr.buffer, result.totalLoanArr.buffer,
-  ];
-  self.postMessage({ type: 'done', result }, transfers);
-};
-`;
-
-// ── Create Blob worker URL once ──────────────────────────────────
 const _WORKER_BLOB = new Blob([_WORKER_CODE], { type: 'application/javascript' });
 const _WORKER_URL  = URL.createObjectURL(_WORKER_BLOB);
 let   _activeWorker = null;
 
-// ── Main-thread copies of computation helpers (used by doCompRun) ─
-// These mirror the worker code exactly but run synchronously on the
-// main thread with access to the global D dataset.
-function doFixedRebal(alloc, tv, loan) {
-  loan = loan || 0;
-  const gross = tv + loan;
-  return [gross*alloc[0], gross*alloc[1], gross*alloc[2], gross*alloc[3]];
-}
-
-function doAnnualRebal(s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, gainPct, downPct) {
-  const levNow   = v1+v2;
-  const levStart = ys1+ys2;
-  const upYear   = levNow > levStart;
-  const tv       = v0+v1+v2+v3;
-
-  if (s === 4) {
-    if (upYear) {
-      const gain = levNow - levStart;
-      const move = gain * gainPct;
-      const r3 = levStart > 0 ? ys1/levStart : 0.5;
-      v1 -= move * r3; v2 -= move * (1-r3); v3 += move;
-    } else {
-      const move = Math.min(tv * downPct, v3);
-      const r3 = alloc[1]+alloc[2] > 0 ? alloc[1]/(alloc[1]+alloc[2]) : 0.5;
-      v3 -= move; v1 += move*r3; v2 += move*(1-r3);
-    }
-  } else if (s === 5) {
-    if (upYear) {
-      const g1 = Math.max(0, v1-ys1), g2 = Math.max(0, v2-ys2);
-      const move = (g1+g2) * gainPct;
-      const share1 = g1+g2 > 0 ? g1/(g1+g2) : 0.5;
-      v1 -= move*share1; v2 -= move*(1-share1); v3 += move;
-    } else {
-      const move = Math.min(tv * downPct, v0);
-      const r3 = alloc[1]+alloc[2] > 0 ? alloc[1]/(alloc[1]+alloc[2]) : 0.5;
-      v0 -= move; v1 += move*r3; v2 += move*(1-r3);
-    }
-  } else if (s === 6) {
-    if (upYear) {
-      const g1 = Math.max(0, v1-ys1), g2 = Math.max(0, v2-ys2);
-      const move = (g1+g2) * gainPct;
-      const share1 = g1+g2 > 0 ? g1/(g1+g2) : 0.5;
-      v1 -= move*share1; v2 -= move*(1-share1); v0 += move;
-    } else {
-      const move = Math.min(tv * downPct * 1.5, v3);
-      const r3 = alloc[1]+alloc[2] > 0 ? alloc[1]/(alloc[1]+alloc[2]) : 0.5;
-      v3 -= move; v1 += move*r3; v2 += move*(1-r3);
-    }
-  }
-
-  v0=Math.max(0,v0); v1=Math.max(0,v1); v2=Math.max(0,v2); v3=Math.max(0,v3);
-  return [v0,v1,v2,v3];
-}
-
-// Synchronous simulate used by the comparison panel (doCompRun).
-// Uses the global D dataset directly (no worker).
+// Synchronous simulate used by comparison panels (doCompRun & doClassicRun).
 function simulate(p) {
-  return (function _sim(p, D) {
-    const { alloc, years, numSims, sampling, blockLen, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = p;
-    const { N, ndxR, rfD, ndx2lR, ndx3lR, blocks } = D;
-
-    const days = years * 252;
-    const blkL = Math.max(1, Math.min(N, Math.floor(blockLen || 126)));
-    const nBlks = Math.ceil(days / blkL);
-    const maxBlkStart = Math.max(1, N - blkL + 1);
-    const statPJump = 1 / Math.max(1, blockLen || 126);
-    const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
-
-    const K = Math.max(1, Math.floor(days / 200));
-    const T = Math.floor(days / K) + 1;
-
-    const TRACKS = Math.min(numSims, 200);
-    const fanData       = new Float64Array(TRACKS * T);
-    const wdFanData     = new Float64Array(TRACKS * T);
-    const loanFanData   = new Float64Array(TRACKS * T);
-    const betaNetFanData= new Float64Array(TRACKS * T);
-    const betaGrsFanData= new Float64Array(TRACKS * T);
-
-    const finalV    = new Float64Array(numSims);
-    const mddArr    = new Float64Array(numSims);
-    const recArr    = new Float32Array(numSims);
-    const betaArr      = new Float64Array(numSims);
-    const betaGrossArr = new Float64Array(numSims);
-    const volArr    = new Float64Array(numSims);
-    const sharpArr  = new Float64Array(numSims);
-    const meanRetArr= new Float64Array(numSims);
-    const surv      = new Uint8Array(numSims);
-    const totalWdArr  = new Float64Array(numSims);
-    const totalLoanArr= new Float64Array(numSims);
-
-    const rfMeanAnn = rfD.reduce((a,v)=>a+v,0) / N * 252;
-
-    function isBankrupt(g, iLB, mLB) {
-      return (mg.en         && g <= mLB) ||
-             (initDebt.liqEn && g <= iLB + mLB) ||
-             (!mg.en && !initDebt.liqEn && g <= 0);
-    }
-
-    for (let s = 0; s < numSims; s++) {
-      let initLoanBal   = initDebt.amount || 0;
-      let marginLoanBal = 0;
-      const startAssets = initVal + initLoanBal;
-      let [v0, v1, v2, v3] = alloc.map(a => a * startAssets);
-      let totalInvested = initVal;
-      let cumWd = 0;
-
-      let peak = initVal;
-      let maxDD = 0, maxRec = 0;
-      let inDD = false, ddStart = 0;
-      let betaSum = 0, betaCount = 0, betaGrossSum = 0;
-
-      let ys0=v0, ys1=v1, ys2=v2, ys3=v3;
-      let daysSince = 0;
-
-      const annRets = new Float64Array(years + 1);
-      let annRetCount = 0;
-      let yearStartTv = initVal;
-
-      let blkSeq = null;
-      if (sampling === 'block') {
-        blkSeq = new Int32Array(nBlks);
-        for (let b = 0; b < nBlks; b++)
-          blkSeq[b] = Math.floor(Math.random() * maxBlkStart);
-      } else if (sampling === 'year') {
-        blkSeq = new Int32Array(years + 1);
-        for (let y = 0; y <= years; y++)
-          blkSeq[y] = Math.floor(Math.random() * blocks.length);
-      }
-      let statCur = 0;
-
-      let alive = true;
-
-      for (let d = 0; d < days; d++) {
-        let ri;
-        if (sampling === 'day') {
-          ri = Math.floor(Math.random() * N);
-        } else if (sampling === 'block') {
-          ri = blkSeq[Math.floor(d / blkL)] + (d % blkL);
-        } else if (sampling === 'stationary') {
-          if (d === 0 || Math.random() < statPJump) {
-            statCur = Math.floor(Math.random() * N);
-          } else {
-            statCur++;
-            if (statCur >= N) statCur = 0;
-          }
-          ri = statCur;
-        } else {
-          const yi = Math.min(Math.floor(d / 252), years-1);
-          const blk = blocks[blkSeq[yi]];
-          const dayInBlk = d % 252;
-          ri = blk.s + (dayInBlk % (blk.e - blk.s));
-        }
-
-        const rN = ndxR[ri];
-        const r2 = ndx2lR[ri];
-        const r3 = ndx3lR[ri];
-        const rf = rfD[ri];
-
-        v0 *= (1+rN); if (v0 < 0) v0 = 0;
-        v1 *= (1+r2); if (v1 < 0) v1 = 0;
-        v2 *= (1+r3); if (v2 < 0) v2 = 0;
-
-        const cashInterest = v3 * rf;
-        v3 += cashInterest;
-
-        if (cashReinvest && cashInterest > 0) {
-          const riskTgt = alloc[0]+alloc[1]+alloc[2];
-          if (riskTgt > 0) {
-            const add = cashInterest;
-            v0 += add * (alloc[0]/riskTgt);
-            v1 += add * (alloc[1]/riskTgt);
-            v2 += add * (alloc[2]/riskTgt);
-            v3 -= add;
-          }
-        }
-
-        if (initLoanBal   > 0) initLoanBal   *= (1 + rf + mg.spread/252);
-        if (marginLoanBal > 0) marginLoanBal *= (1 + rf + mg.spread/252);
-
-        daysSince++;
-
-        let tv = v0 + v1 + v2 + v3 - initLoanBal - marginLoanBal;
-        if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; break; }
-
-        const bGross = (v0*1 + v1*2 + v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
-        betaGrossSum += bGross; betaCount++;
-        if (tv > 0) betaSum += (v0*1 + v1*2 + v2*3) / tv;
-
-        const isYearEnd = (d+1) % 252 === 0;
-
-        const totalLoan = initLoanBal + marginLoanBal;
-        if (rebal.s === 2 && daysSince >= rebal.interval) {
-          [v0,v1,v2,v3] = doFixedRebal(alloc, tv, totalLoan);
-          daysSince = 0;
-        } else if (rebal.s === 3) {
-          const curBeta = (v0*1 + v1*2 + v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
-          if (daysSince >= 5 && Math.abs(curBeta - tgtBeta) > rebal.betaThr) {
-            [v0,v1,v2,v3] = doFixedRebal(alloc, tv, totalLoan);
-            daysSince = 0;
-          }
-        } else if (rebal.s === 7 && daysSince >= rebal.interval) {
-          const frac = Math.min(d / days, 1.0);
-          const raw  = alloc.map((a, i) => a * (1 - frac) + rebal.glideEnd[i] * frac);
-          const tsum = raw.reduce((a, b) => a + b, 0) || 1;
-          const tgt  = raw.map(v => v / tsum);
-          [v0,v1,v2,v3] = doFixedRebal(tgt, tv, totalLoan);
-          daysSince = 0;
-        } else if (isYearEnd && (rebal.s === 4 || rebal.s === 5 || rebal.s === 6)) {
-          const res = doAnnualRebal(rebal.s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, rebal.gainPct, rebal.downPct);
-          v0=res[0]; v1=res[1]; v2=res[2]; v3=res[3];
-          ys0=v0; ys1=v1; ys2=v2; ys3=v3;
-        }
-
-        if (mg.en && marginLoanBal > 0) {
-          const totalAssets = v0+v1+v2+v3;
-          const maxLoan = totalAssets * mg.liqLtv;
-          if (marginLoanBal > maxLoan) {
-            const repay = Math.min(marginLoanBal - maxLoan * 0.9, totalAssets);
-            if (repay > 0) {
-              const f = repay / Math.max(totalAssets, 1e-9);
-              v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
-              v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
-              marginLoanBal -= repay;
-            }
-            if (marginLoanBal > (v0+v1+v2+v3) * mg.liqLtv) { alive = false; break; }
-          }
-        }
-        if (initDebt.liqEn && initLoanBal > 0) {
-          const totalAssets = v0+v1+v2+v3;
-          const maxLoan = totalAssets * initDebt.liqLtv;
-          if (initLoanBal > maxLoan) {
-            const repay = Math.min(initLoanBal - maxLoan * 0.9, totalAssets);
-            if (repay > 0) {
-              const f = repay / Math.max(totalAssets, 1e-9);
-              v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
-              v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
-              initLoanBal -= repay;
-            }
-          }
-        }
-
-        if (dca.en && dca.amt > 0 && (d+1) % dca.int === 0) {
-          let invest = dca.amt;
-          if (initDebt.repayDebt && initLoanBal > 0) {
-            const repaid = Math.min(invest, initLoanBal);
-            initLoanBal -= repaid;
-            invest -= repaid;
-          }
-          if (invest > 0) {
-            v0 += invest * alloc[0];
-            v1 += invest * alloc[1];
-            v2 += invest * alloc[2];
-            v3 += invest * alloc[3];
-          }
-          totalInvested += dca.amt;
-        }
-
-        if (wd.en && !mg.en) {
-          let wAmt = 0;
-          if (wd.type === 'pct') {
-            wAmt = tv * (wd.val/100) / 252;
-          } else {
-            if ((d+1) % wd.int === 0) wAmt = wd.val;
-          }
-          if (wAmt > 0) {
-            const gross = v0+v1+v2+v3;
-            if (gross > wAmt) {
-              const f = wAmt / gross;
-              v0*=(1-f); v1*=(1-f); v2*=(1-f); v3*=(1-f);
-              if (initDebt.repayDebt && initLoanBal > 0) {
-                const repaid = Math.min(wAmt, initLoanBal);
-                initLoanBal -= repaid;
-                cumWd += wAmt - repaid;
-              } else {
-                cumWd += wAmt;
-              }
-            } else { alive = false; break; }
-          }
-        }
-
-        if (mg.en && mg.wdAmt > 0 && (d+1) % 21 === 0) {
-          if (initDebt.repayDebt && initLoanBal > 0) {
-            const repay = Math.min(mg.wdAmt, initLoanBal);
-            const gross = v0+v1+v2+v3;
-            if (gross > repay) {
-              const f = repay / Math.max(gross, 1e-9);
-              v0*=(1-f); v1*=(1-f); v2*=(1-f); v3*=(1-f);
-              initLoanBal -= repay;
-            }
-          } else {
-            const maxLoan = v0*mg.ltv[0] + v1*mg.ltv[1] + v2*mg.ltv[2] + v3*mg.ltv[3];
-            const canBorrow = Math.max(0, maxLoan - marginLoanBal);
-            const borrow = Math.min(mg.wdAmt, canBorrow);
-            marginLoanBal += borrow;
-            cumWd += borrow;
-          }
-        }
-
-        tv = v0+v1+v2+v3 - initLoanBal - marginLoanBal;
-        if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; break; }
-
-        if (tv > peak) {
-          if (inDD) {
-            const rec = (d - ddStart) / 21;
-            if (rec > maxRec) maxRec = rec;
-            inDD = false;
-          }
-          peak = tv;
-        } else {
-          const dd = (peak - tv) / peak;
-          if (dd > maxDD) maxDD = dd;
-          if (!inDD) { inDD = true; ddStart = d; }
-        }
-
-        if (s < TRACKS && d % K === 0) {
-          const ti = Math.floor(d/K);
-          fanData[s * T + ti]       = tv;
-          wdFanData[s * T + ti]     = cumWd;
-          loanFanData[s * T + ti]   = initLoanBal + marginLoanBal;
-          betaNetFanData[s * T + ti]= tv > 0 ? (v0*1+v1*2+v2*3) / tv : NaN;
-          betaGrsFanData[s * T + ti]= (v0*1+v1*2+v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
-        }
-
-        if ((d+1) % 252 === 0 && yearStartTv > 0) {
-          annRets[annRetCount++] = tv / yearStartTv - 1;
-          yearStartTv = tv;
-        }
-      }
-
-      const finalTv = alive ? Math.max(0, v0+v1+v2+v3-initLoanBal-marginLoanBal) : 0;
-
-      const nY = annRetCount;
-      let sumR = 0;
-      for (let i = 0; i < nY; i++) sumR += annRets[i];
-      const meanR = nY > 0 ? sumR / nY : 0;
-      let varR = 0;
-      for (let i = 0; i < nY; i++) { const d2 = annRets[i]-meanR; varR += d2*d2; }
-      const vol    = nY > 1 ? Math.sqrt(varR / (nY-1)) : 0;
-      const sharpe = vol > 0 ? (meanR - rfMeanAnn) / vol : 0;
-
-      finalV[s]     = finalTv;
-      mddArr[s]     = maxDD;
-      recArr[s]     = maxRec;
-      betaArr[s]      = betaCount > 0 ? betaSum/betaCount : 0;
-      betaGrossArr[s] = betaCount > 0 ? betaGrossSum/betaCount : 0;
-      volArr[s]     = vol;
-      sharpArr[s]   = sharpe;
-      meanRetArr[s] = meanR;
-      surv[s]       = alive ? 1 : 0;
-
-      if (s < TRACKS) {
-        const ftvN = Math.max(finalTv, 0);
-        const gross = v0+v1+v2+v3;
-        fanData[s*T + T-1]        = ftvN;
-        wdFanData[s*T + T-1]      = cumWd;
-        loanFanData[s*T + T-1]    = initLoanBal + marginLoanBal;
-        betaNetFanData[s*T + T-1] = ftvN > 0 ? (v0*1+v1*2+v2*3) / ftvN : NaN;
-        betaGrsFanData[s*T + T-1] = (v0*1+v1*2+v2*3) / Math.max(gross, 1e-9);
-      }
-      totalWdArr[s]   = cumWd;
-      totalLoanArr[s] = initLoanBal + marginLoanBal;
-    }
-
-    return { finalV, mddArr, recArr, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, surv,
-             fanData, wdFanData, loanFanData, betaNetFanData, betaGrsFanData, totalWdArr, totalLoanArr, T, K, days, years, p,
-             survRate: surv.reduce((a,b)=>a+b,0)/numSims };
-  })(p, D);
+  return simulateCore(p, D, null);
 }
 
 // ╔══════════════════════════════════════════════════════════════╗
@@ -4427,7 +4104,7 @@ async function doRun() {
   closeSidebar();
   const p = getParams();
   const sum = p.alloc.reduce((a,b)=>a+b,0);
-  if (Math.abs(sum-1) > 0.01) { alert('配置合計必須為 100%'); return; }
+  if (p.rebal.s < 8 && Math.abs(sum-1) > 0.01) { alert('配置合計必須為 100%'); return; }
 
   const btn = document.getElementById('run-btn');
   btn.disabled = true; btn.textContent = '計算中…';
@@ -4436,17 +4113,19 @@ async function doRun() {
   document.getElementById('res-empty').classList.add('hidden');
   document.getElementById('res-content').classList.remove('hidden');
 
-  // Terminate any previous worker
   if (_activeWorker) { _activeWorker.terminate(); _activeWorker = null; }
 
   const worker = new Worker(_WORKER_URL);
   _activeWorker = worker;
 
-  // Serialise D's typed arrays as transferable ArrayBuffers
-  const ndxRCopy   = D.ndxR.slice();
-  const rfDCopy    = D.rfD.slice();
-  const ndx2lRCopy = D.ndx2lR.slice();
-  const ndx3lRCopy = D.ndx3lR.slice();
+  const ndxRCopy          = D.ndxR.slice();
+  const rfDCopy           = D.rfD.slice();
+  const rfAnnLagCopy      = D.rfAnnLag.slice();
+  const ndx2lRCopy        = D.ndx2lR.slice();
+  const ndx3lRCopy        = D.ndx3lR.slice();
+  const hv21LagCopy       = D.hv21Lag.slice();
+  const hv125LagCopy      = D.hv125Lag.slice();
+  const ma200AboveLagCopy = D.ma200AboveLag.slice();
 
   worker.onmessage = function(e) {
     const { type } = e.data;
@@ -4456,7 +4135,6 @@ async function doRun() {
       _activeWorker = null;
 
       const res = e.data.result;
-      // Reconstruct typed arrays from transferred buffers
       res.finalV         = new Float64Array(res.finalV.buffer ?? res.finalV);
       res.mddArr         = new Float64Array(res.mddArr.buffer ?? res.mddArr);
       res.recArr         = new Float32Array(res.recArr.buffer ?? res.recArr);
@@ -4465,6 +4143,7 @@ async function doRun() {
       res.volArr         = new Float64Array(res.volArr.buffer ?? res.volArr);
       res.sharpArr       = new Float64Array(res.sharpArr.buffer ?? res.sharpArr);
       res.meanRetArr     = new Float64Array(res.meanRetArr.buffer ?? res.meanRetArr);
+      res.tradesArr      = new Float32Array(res.tradesArr.buffer ?? res.tradesArr);
       res.surv           = new Uint8Array(res.surv.buffer ?? res.surv);
       res.fanData        = new Float64Array(res.fanData.buffer ?? res.fanData);
       res.wdFanData      = new Float64Array(res.wdFanData.buffer ?? res.wdFanData);
@@ -4478,11 +4157,15 @@ async function doRun() {
       worker.terminate();
 
       document.getElementById('prog-fill').style.width = '100%';
-      renderResults(res);
-      btn.disabled = false; btn.textContent = '▶ 執行模擬';
-      document.getElementById('prog-wrap').classList.add('hidden');
+      try {
+        renderResults(res);
+      } catch (renderErr) {
+        console.error('renderResults error:', renderErr);
+      } finally {
+        btn.disabled = false; btn.textContent = '▶ 執行模擬';
+        document.getElementById('prog-wrap').classList.add('hidden');
+      }
 
-      // Switch to results tab
       const resTab = document.querySelector('.tab[onclick*="switchTab(\'res\'"]');
       if (resTab) switchTab('res', resTab);
     }
@@ -4502,15 +4185,23 @@ async function doRun() {
       type: 'run',
       params: p,
       dataset: {
-        N: D.N,
-        ndxR:   ndxRCopy.buffer,
-        rfD:    rfDCopy.buffer,
-        ndx2lR: ndx2lRCopy.buffer,
-        ndx3lR: ndx3lRCopy.buffer,
-        blocks: D.blocks,
+        N:             D.N,
+        ndxR:          ndxRCopy.buffer,
+        rfD:           rfDCopy.buffer,
+        rfAnnLag:      rfAnnLagCopy.buffer,
+        ndx2lR:        ndx2lRCopy.buffer,
+        ndx3lR:        ndx3lRCopy.buffer,
+        hv21Lag:       hv21LagCopy.buffer,
+        hv125Lag:      hv125LagCopy.buffer,
+        ma200AboveLag: ma200AboveLagCopy.buffer,
+        blocks:        D.blocks,
       },
     },
-    [ndxRCopy.buffer, rfDCopy.buffer, ndx2lRCopy.buffer, ndx3lRCopy.buffer]
+    [
+      ndxRCopy.buffer, rfDCopy.buffer, rfAnnLagCopy.buffer,
+      ndx2lRCopy.buffer, ndx3lRCopy.buffer,
+      hv21LagCopy.buffer, hv125LagCopy.buffer, ma200AboveLagCopy.buffer,
+    ]
   );
 }
 
@@ -4587,11 +4278,12 @@ function redrawFan() { if (fanCache) drawFan(fanCache); }
 function computeHistPaths(p, useGrossAsset, T, K) {
   if (!D) return [];
   const { alloc, years, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = p;
-  const { N, ndxR, rfD, ndx2lR, ndx3lR, dates } = D;
+  const { N, ndxR, rfD, rfAnnLag, ndx2lR, ndx3lR, hv21Lag, hv125Lag, ma200AboveLag, dates } = D;
   const days = years * 252;
   if (N < days) return [];
 
-  const tgtBeta  = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
+  const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
+  const isDyn = rebal.s >= 8;
   const bust = (g,iL,mL) => (mg.en&&g<=mL)||(initDebt.liqEn&&g<=iL+mL)||(!mg.en&&!initDebt.liqEn&&g<=0);
   const STEP = 252; // one path per calendar year of start date
   const result = [];
@@ -4601,22 +4293,32 @@ function computeHistPaths(p, useGrossAsset, T, K) {
     let marginLoanBal = 0;
     let [v0,v1,v2,v3] = alloc.map(a => a * (initVal + initLoanBal));
     let ys0=v0, ys1=v1, ys2=v2, ys3=v3;
-    let daysSince = 0, alive = true;
+    let daysSince = 0, alive = true, lastDynBeta = tgtBeta;
 
     const values = new Float32Array(T);
-    // record t=0
     const tot0 = useGrossAsset ? v0+v1+v2+v3 : v0+v1+v2+v3 - initLoanBal;
     values[0] = tot0;
 
     for (let d = 0; d < days; d++) {
       const ri = si + d;
+      if (isDyn) {
+        const dr = applyDynamicRebal(
+          rebal, v0, v1, v2, v3,
+          hv21Lag ? hv21Lag[ri] : 0.20,
+          hv125Lag ? hv125Lag[ri] : 0.20,
+          ma200AboveLag ? ma200AboveLag[ri] : 1,
+          rfAnnLag ? rfAnnLag[ri] : rfD[ri]*252,
+          d === 0
+        );
+        v0 = dr[0]; v1 = dr[1]; v2 = dr[2]; v3 = dr[3]; lastDynBeta = dr[5];
+      }
       const rN=ndxR[ri], r2=ndx2lR[ri], r3=ndx3lR[ri], rf=rfD[ri];
 
       v0*=(1+rN); if(v0<0)v0=0;
       v1*=(1+r2); if(v1<0)v1=0;
       v2*=(1+r3); if(v2<0)v2=0;
       const ci = v3*rf; v3+=ci;
-      if (cashReinvest && ci>0) {
+      if (!isDyn && cashReinvest && ci>0) {
         const rt=alloc[0]+alloc[1]+alloc[2];
         if(rt>0){v0+=ci*(alloc[0]/rt);v1+=ci*(alloc[1]/rt);v2+=ci*(alloc[2]/rt);v3-=ci;}
       }
@@ -4654,7 +4356,10 @@ function computeHistPaths(p, useGrossAsset, T, K) {
         if(initLoanBal>ml){const rep=Math.min(initLoanBal-ml*0.9,ta);if(rep>0){const f=rep/Math.max(ta,1e-9);v0=Math.max(0,v0*(1-f));v1=Math.max(0,v1*(1-f));v2=Math.max(0,v2*(1-f));v3=Math.max(0,v3*(1-f));initLoanBal-=rep;}}
       }
 
-      if (dca.en&&dca.amt>0&&(d+1)%dca.int===0){v0+=dca.amt*alloc[0];v1+=dca.amt*alloc[1];v2+=dca.amt*alloc[2];v3+=dca.amt*alloc[3];}
+      if (dca.en&&dca.amt>0&&(d+1)%dca.int===0){
+        const dw=isDyn?betaToAlloc(lastDynBeta):alloc;
+        v0+=dca.amt*dw[0];v1+=dca.amt*dw[1];v2+=dca.amt*dw[2];v3+=dca.amt*dw[3];
+      }
 
       if (wd.en&&!mg.en) {
         let wAmt=wd.type==='pct'?tv*(wd.val/100)/252:((d+1)%wd.int===0?wd.val:0);
@@ -4685,6 +4390,110 @@ function computeHistPaths(p, useGrossAsset, T, K) {
     result.push({ label: yr, startDate, endDate, values });
   }
   return result;
+}
+
+// Full chronological historical backtest on active D (post-125d warmup for fair vol comparison)
+function runFullHistoricalBacktest(p) {
+  if (!D || D.N < 10) return null;
+  const { alloc, initVal, cashReinvest, rebal } = p;
+  const { N, dates, ndxR, rfD, rfAnnLag, ndx2lR, ndx3lR, hv21Lag, hv125Lag, ma200AboveLag } = D;
+  const startIdx = N > 250 ? 125 : 0;
+  const len = N - startIdx;
+  const yrs = len / 252;
+  const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
+  const isDyn = rebal.s >= 8;
+
+  let [v0, v1, v2, v3] = alloc.map(a => a * initVal);
+  let ys0 = v0, ys1 = v1, ys2 = v2, ys3 = v3;
+  let daysSince = 0, tradeCount = 0;
+  let prevTv = initVal, peak = initVal, maxDD = 0;
+  let sumR = 0, sumR2 = 0, sumEx = 0, sumEx2 = 0, betaSum = 0;
+
+  const stride = Math.max(1, Math.floor(len / 320));
+  const ptDates = [];
+  const ptEq = [];
+  const ptBeta = [];
+
+  for (let i = 0; i < len; i++) {
+    const ri = startIdx + i;
+    if (isDyn) {
+      const dr = applyDynamicRebal(
+        rebal, v0, v1, v2, v3,
+        hv21Lag ? hv21Lag[ri] : 0.20,
+        hv125Lag ? hv125Lag[ri] : 0.20,
+        ma200AboveLag ? ma200AboveLag[ri] : 1,
+        rfAnnLag ? rfAnnLag[ri] : rfD[ri]*252,
+        i === 0
+      );
+      v0 = dr[0]; v1 = dr[1]; v2 = dr[2]; v3 = dr[3];
+      if (dr[4]) tradeCount++;
+    }
+    const rN = ndxR[ri], r2 = ndx2lR[ri], r3 = ndx3lR[ri], rf = rfD[ri];
+    v0 *= (1 + rN); if (v0 < 0) v0 = 0;
+    v1 *= (1 + r2); if (v1 < 0) v1 = 0;
+    v2 *= (1 + r3); if (v2 < 0) v2 = 0;
+    const ci = v3 * rf; v3 += ci;
+    if (!isDyn && cashReinvest && ci > 0) {
+      const rt = alloc[0] + alloc[1] + alloc[2];
+      if (rt > 0) { v0 += ci*(alloc[0]/rt); v1 += ci*(alloc[1]/rt); v2 += ci*(alloc[2]/rt); v3 -= ci; }
+    }
+    daysSince++;
+    let tv = v0 + v1 + v2 + v3;
+    if (tv <= 1e-9) { tv = 1e-9; break; }
+
+    const b = (v0*1 + v1*2 + v2*3) / tv;
+    betaSum += b;
+
+    const isYE = (i + 1) % 252 === 0;
+    if (rebal.s === 2 && daysSince >= rebal.interval) {
+      [v0,v1,v2,v3] = doFixedRebal(alloc, tv, 0); daysSince = 0; tradeCount++;
+    } else if (rebal.s === 3) {
+      if (daysSince >= 5 && Math.abs(b - tgtBeta) > rebal.betaThr) {
+        [v0,v1,v2,v3] = doFixedRebal(alloc, tv, 0); daysSince = 0; tradeCount++;
+      }
+    } else if (rebal.s === 7 && daysSince >= rebal.interval) {
+      const frac = Math.min(i / len, 1);
+      const raw = alloc.map((a, idx) => a*(1-frac) + rebal.glideEnd[idx]*frac);
+      const ts = raw.reduce((a, b2) => a + b2, 0) || 1;
+      [v0,v1,v2,v3] = doFixedRebal(raw.map(v => v/ts), tv, 0); daysSince = 0; tradeCount++;
+    } else if (isYE && (rebal.s === 4 || rebal.s === 5 || rebal.s === 6)) {
+      const res = doAnnualRebal(rebal.s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, rebal.gainPct, rebal.downPct);
+      v0=res[0]; v1=res[1]; v2=res[2]; v3=res[3]; ys0=v0; ys1=v1; ys2=v2; ys3=v3; tradeCount++;
+    }
+
+    tv = Math.max(1e-9, v0 + v1 + v2 + v3);
+    const rP = tv / prevTv - 1;
+    const ex = rP - rf;
+    sumR += rP; sumR2 += rP * rP;
+    sumEx += ex; sumEx2 += ex * ex;
+    prevTv = tv;
+
+    if (tv > peak) peak = tv;
+    else { const dd = (peak - tv) / peak; if (dd > maxDD) maxDD = dd; }
+
+    if (i % stride === 0 || i === len - 1) {
+      ptDates.push(dates[ri]);
+      ptEq.push(tv / initVal); // normalized growth of $1
+      ptBeta.push((v0*1 + v1*2 + v2*3) / tv);
+    }
+  }
+
+  const endMul = prevTv / initVal;
+  const cagr = yrs > 0 ? (Math.pow(Math.max(endMul, 1e-9), 1 / yrs) - 1) * 100 : 0;
+  const meanR = sumR / len;
+  const varR = Math.max(0, (sumR2 - len * meanR * meanR) / Math.max(len - 1, 1));
+  const annVol = Math.sqrt(varR * 252) * 100;
+  const meanEx = sumEx / len;
+  const varEx = Math.max(0, (sumEx2 - len * meanEx * meanEx) / Math.max(len - 1, 1));
+  const sharpe = varEx > 1e-18 ? (meanEx / Math.sqrt(varEx)) * Math.sqrt(252) : 0;
+  const calmar = maxDD > 1e-9 ? (cagr / 100) / maxDD : 0;
+
+  return {
+    startDate: dates[startIdx], endDate: dates[N - 1], years: yrs,
+    endMul, cagr, annVol, sharpe, calmar, mdd: -maxDD * 100,
+    avgBeta: betaSum / len, tradesPerYr: yrs > 0 ? tradeCount / yrs : 0,
+    ptDates, ptEq, ptBeta,
+  };
 }
 
 function drawFan(res) {
@@ -5179,14 +4988,14 @@ let comps = [];
 function addComp() {
   const p = getParams();
   const sum = p.alloc.reduce((a,b)=>a+b,0);
-  if (Math.abs(sum-1)>0.01) { alert('配置合計必須為 100%'); return; }
+  if (p.rebal.s < 8 && Math.abs(sum-1)>0.01) { alert('配置合計必須為 100%'); return; }
   const id = Date.now();
   p._id = id;
   p._label = paramKey(p);
   comps.push(p);
   renderCompTags();
   // Flash the 比較分析 tab to signal success
-  const cmpTab = [...document.querySelectorAll('.tab')].find(t => t.textContent.includes('比較分析'));
+  const cmpTab = [...document.querySelectorAll('.tab')].find(t => t.textContent.trim() === '比較分析');
   if (cmpTab) {
     cmpTab.classList.remove('tab-added');
     void cmpTab.offsetWidth; // restart animation if already running
@@ -5237,6 +5046,11 @@ async function doCompRun() {
   btn.disabled=false; btn.textContent='▶ 執行所有比較';
 }
 
+const STRATEGY_NAMES = [
+  '', '不再平衡', '固定間隔', 'Beta閾值', '智能調整', '彈性防守', '彈性進取', '滑翔路徑',
+  '利率感知半凱利', 'Moreira-Muir 1/σ²', 'Lo Dual 同Beta', 'Lo Dual 防禦版', 'MA200×Lo Dual'
+];
+
 function renderCompTable(all) {
   // Cache MWRR per result object so computeMWRR runs once per scenario
   const _mwrrCache = new Map();
@@ -5248,7 +5062,7 @@ function renderCompTable(all) {
   const METRICS = [
     { n:'配置',            fn:(r,p)=>allocLabel(p) },
     { n:'年數',            fn:(r,p)=>p.years+'年' },
-    { n:'策略',            fn:(r,p)=>['','不再平衡','固定間隔','Beta閾值','智能調整','彈性防守','彈性進取','滑翔路徑'][p.rebal.s] },
+    { n:'策略',            fn:(r,p)=>STRATEGY_NAMES[p.rebal.s] || `S${p.rebal.s}` },
     { n:'取樣方式',        fn:(r,p)=>samplingLabel(p) },
     { n:'存活率',          fn:r=>fp(r.survRate*100,1), cls:r=>r.survRate>=0.9?'ok':r.survRate>=0.7?'warn':'err' },
     { n:'CAGR P10',        fn:(r,p)=>{ const c=cagrOf(r.finalV,p); return fp(pct(c,10)); } },
@@ -5270,6 +5084,7 @@ function renderCompTable(all) {
     { n:'恢復期 P50',      fn:r=>f2(pct(r.recArr,50),1)+'月' },
     { n:'Beta 中位（淨值）',   fn:r=>f2(pct(r.betaArr,50),2) },
     { n:'Beta 中位（總資產）', fn:r=>f2(pct(r.betaGrossArr,50),2) },
+    { n:'年均調倉次數 P50',    fn:r=>r.tradesArr ? f2(pct(r.tradesArr,50),1)+'次/年' : '—' },
     { n:'總投入金額',      fn:(r,p)=>{ const days=p.years*252; const n=p.dca.en&&p.dca.amt>0?Math.floor(days/p.dca.int):0; const t=p.initVal+n*p.dca.amt; return t>=1e6?f2(t/1e6,2)+'M':t>=1e3?f2(t/1e3,1)+'K':Math.round(t).toLocaleString(); } },
     { n:'總取款 P50',      fn:r=>{ if (!r.totalWdArr)   return '—'; const v=pct(r.totalWdArr,50);   return v>=1e6?f2(v/1e6,2)+'M':v>=1e3?f2(v/1e3,1)+'K':v>0?Math.round(v).toLocaleString():'—'; } },
     { n:'期末債務 P50',    fn:r=>{ if (!r.totalLoanArr) return '—'; const v=pct(r.totalLoanArr,50); return v>=1e6?f2(v/1e6,2)+'M':v>=1e3?f2(v/1e3,1)+'K':v>0?Math.round(v).toLocaleString():'—'; } },
@@ -5942,6 +5757,744 @@ function setCmpMddView(mode) {
     type: 'boxplot',
     data: { labels: d.labels, datasets: mode==='mdd' ? d.mddDatasets : d.recDatasets },
     options: window._cmpBoxOpts(mode==='mdd' ? '%' : '月', mode==='mdd' ? '%' : '月', null)
+  });
+}
+
+// ╔══════════════════════════════════════════════════════════════╗
+//   CLASSIC COMPARISON (經典比較 — 沿用比較分析框架)
+// ╚══════════════════════════════════════════════════════════════╝
+const CLASSIC_PRESETS = [
+  {
+    key: 'rate_kelly', enabled: true, badge: '★ Top 1',
+    short: 'Rate-Kelly 半凱利 (^IRX)',
+    colorDark: 'rgba(34,197,94,', colorLight: 'rgba(22,163,74,', rgb: '34,197,94',
+    alloc: [1,0,0,0],
+    rebal: { s:8, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
+  },
+  {
+    key: 'mm_inv_var', enabled: true, badge: 'Top 2',
+    short: 'Moreira-Muir 1/σ² (L1.6×)',
+    colorDark: 'rgba(56,189,248,', colorLight: 'rgba(2,132,199,', rgb: '56,189,248',
+    alloc: [1,0,0,0],
+    rebal: { s:9, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
+  },
+  {
+    key: 'lo_28_16', enabled: true, badge: 'Top 3',
+    short: 'Lo Dual 同Beta (28%/1.6×)',
+    colorDark: 'rgba(245,158,11,', colorLight: 'rgba(217,119,6,', rgb: '245,158,11',
+    alloc: [1,0,0,0],
+    rebal: { s:10, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
+  },
+  {
+    key: 'lo_20_12', enabled: true, badge: 'Top 4',
+    short: 'Lo Dual 防禦 (20%/1.2×)',
+    colorDark: 'rgba(167,139,250,', colorLight: 'rgba(124,58,237,', rgb: '167,139,250',
+    alloc: [1,0,0,0],
+    rebal: { s:11, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.20, bearMult:0.50, lMax:1.20, deadband:0.15 },
+  },
+  {
+    key: 'ma200_lo', enabled: true, badge: 'Top 5',
+    short: 'MA200 × Lo Dual (熊市×0.5)',
+    colorDark: 'rgba(244,114,182,', colorLight: 'rgba(219,39,119,', rgb: '244,114,182',
+    alloc: [1,0,0,0],
+    rebal: { s:12, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
+  },
+  {
+    key: 'bh_100', enabled: true, badge: '基準',
+    short: '100% 原型 (Buy & Hold)',
+    colorDark: 'rgba(148,163,184,', colorLight: 'rgba(71,85,105,', rgb: '148,163,184',
+    alloc: [1,0,0,0],
+    rebal: { s:1, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0] },
+  },
+  {
+    key: 'b12_drift', enabled: true, badge: '對照',
+    short: 'B1.2 Beta Drift (±0.05)',
+    colorDark: 'rgba(251,113,133,', colorLight: 'rgba(225,29,72,', rgb: '251,113,133',
+    alloc: [0.8,0.2,0,0],
+    rebal: { s:3, interval:252, betaThr:0.05, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0] },
+  },
+  {
+    key: 'smart_433', enabled: true, badge: '對照',
+    short: '433 聰明再平衡 (↑30%/↓2%)',
+    colorDark: 'rgba(45,212,191,', colorLight: 'rgba(13,148,136,', rgb: '45,212,191',
+    alloc: [0.4,0.3,0,0.3],
+    rebal: { s:4, interval:252, betaThr:0.3, gainPct:0.30, downPct:0.02, glideEnd:[1,0,0,0] },
+  },
+];
+
+let _clsRanForDataSig = null;
+
+function _classicDataSig() {
+  if (!D) return null;
+  return `${ASSET_META.base}|${D.dates[0]}|${D.dates[D.N-1]}|${D.N}`;
+}
+
+function invalidateClassicTab() {
+  _clsRanForDataSig = null;
+  renderClassicTags();
+  const tabEl = document.getElementById('tab-cls');
+  if (tabEl && tabEl.classList.contains('act') && D) {
+    doClassicRun();
+  }
+}
+
+function onClassicTabActivated() {
+  renderClassicTags();
+  if (!D) return;
+  const sig = _classicDataSig();
+  if (_clsRanForDataSig !== sig) {
+    doClassicRun();
+  }
+}
+
+function renderClassicTags() {
+  const hasD = !!D;
+  document.getElementById('cls-empty')?.classList.toggle('hidden', hasD);
+  document.getElementById('cls-filled')?.classList.toggle('hidden', !hasD);
+  const sub = document.getElementById('cls-meta-sub');
+  if (sub && D) {
+    const baseP = getParams();
+    sub.textContent = `標的：${ASSET_META.name} (${D.dates[0]} ~ ${D.dates[D.N-1]}) ｜ ${baseP.years} 年 ｜ ${baseP.numSims.toLocaleString()} 次 ｜ ${samplingLabel(baseP)}`;
+  }
+  const wrap = document.getElementById('cls-tags');
+  if (!wrap) return;
+  wrap.innerHTML = CLASSIC_PRESETS.map(pr => {
+    const on = pr.enabled;
+    const style = on
+      ? `border-color:rgba(${pr.rgb},0.8);background:rgba(${pr.rgb},0.14);cursor:pointer`
+      : `opacity:0.42;text-decoration:line-through;cursor:pointer`;
+    return `<span class="ctag" style="${style}" onclick="toggleClassicPreset('${pr.key}')" title="點擊切換加入／移除對比">` +
+      `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:rgb(${pr.rgb});margin-right:5px"></span>` +
+      `<span style="font-size:0.68rem;opacity:0.8;margin-right:4px">[${pr.badge}]</span>${_escHtml(pr.short)}` +
+      `</span>`;
+  }).join('');
+}
+
+function toggleClassicPreset(key) {
+  const pr = CLASSIC_PRESETS.find(x => x.key === key);
+  if (!pr) return;
+  const activeCnt = CLASSIC_PRESETS.filter(x => x.enabled).length;
+  if (pr.enabled && activeCnt <= 2) { alert('請至少保留 2 個策略進行比較'); return; }
+  pr.enabled = !pr.enabled;
+  renderClassicTags();
+}
+
+function resetClassicPresets() {
+  CLASSIC_PRESETS.forEach(pr => { pr.enabled = true; });
+  renderClassicTags();
+}
+
+function _buildClassicParam(preset, baseP) {
+  const p = {
+    alloc:        preset.alloc.slice(),
+    years:        baseP.years,
+    numSims:      baseP.numSims,
+    sampling:     baseP.sampling,
+    blockLen:     baseP.blockLen,
+    initVal:      baseP.initVal,
+    cashReinvest: false,
+    rebal:        { ...preset.rebal },
+    dca:          { en: false, amt: 0, int: 21 },
+    wd:           { en: false, type: 'pct', val: 0, int: 21 },
+    mg:           { en: false, wdAmt: 0, ltv: [0,0,0,0], liqLtv: 0.7, spread: 0.02 },
+    initDebt:     { amount: 0, liqEn: false, liqLtv: 0.7, repayDebt: false },
+    _label:       preset.short,
+    _preset:      preset,
+  };
+  return p;
+}
+
+function sendClassicToComp() {
+  if (!D) return;
+  const baseP = getParams();
+  const active = CLASSIC_PRESETS.filter(x => x.enabled);
+  const now = Date.now();
+  active.forEach((pr, idx) => {
+    const p = _buildClassicParam(pr, baseP);
+    p._id = now + idx;
+    comps.push(p);
+  });
+  renderCompTags();
+  const cmpTab = [...document.querySelectorAll('.tab')].find(t => t.textContent.trim() === '比較分析');
+  if (cmpTab) switchTab('cmp', cmpTab);
+}
+
+async function doClassicRun() {
+  if (!D) return;
+  const active = CLASSIC_PRESETS.filter(x => x.enabled);
+  if (active.length === 0) return;
+
+  const btn = document.getElementById('cls-run-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '計算中…'; }
+  renderClassicTags();
+
+  const baseP = getParams();
+  const all = [];
+  for (let i = 0; i < active.length; i++) {
+    const pr = active[i];
+    if (btn) btn.textContent = `計算中 (${i+1}/${active.length})…`;
+    await tick();
+    const p = _buildClassicParam(pr, baseP);
+    const res = simulate(p);
+    const hist = runFullHistoricalBacktest(p);
+    all.push({ p, preset: pr, res, hist });
+  }
+
+  _clsRanForDataSig = _classicDataSig();
+  renderClassicTable(all);
+  drawClassicFan(all);
+  drawClassicBoxPlots(all);
+  drawClassicHistCharts(all);
+
+  if (btn) { btn.disabled = false; btn.textContent = '▶ 執行經典比較'; }
+}
+
+function renderClassicTable(all) {
+  const _mwrrCache = new Map();
+  const mwrrOf2 = (r, p) => {
+    if (!_mwrrCache.has(r)) _mwrrCache.set(r, computeMWRR(r.finalV, p));
+    return _mwrrCache.get(r);
+  };
+
+  const METRICS = [
+    { n:'定位',                fn:x=>x.preset.badge },
+    { n:'歷史 CAGR',           fn:x=>x.hist ? fp(x.hist.cagr, 2) : '—' },
+    { n:'歷史 Sharpe',         fn:x=>x.hist ? f2(x.hist.sharpe, 3) : '—' },
+    { n:'歷史 Calmar',         fn:x=>x.hist ? f2(x.hist.calmar, 3) : '—' },
+    { n:'歷史 MDD',            fn:x=>x.hist ? fp(x.hist.mdd, 1) : '—' },
+    { n:'歷史平均 Beta',        fn:x=>x.hist ? f2(x.hist.avgBeta, 2) : '—' },
+    { n:'歷史年調倉次數',       fn:x=>x.hist ? f2(x.hist.tradesPerYr, 1)+'次/年' : '—' },
+    { n:'MC 存活率',           fn:x=>fp(x.res.survRate*100,1), cls:x=>x.res.survRate>=0.9?'ok':x.res.survRate>=0.7?'warn':'err' },
+    { n:'MC CAGR P5（保底）',  fn:x=>fp(pct(cagrOf(x.res.finalV, x.p), 5)) },
+    { n:'MC CAGR 中位 (P50)',  fn:x=>fp(pct(cagrOf(x.res.finalV, x.p), 50)) },
+    { n:'MC CAGR P95',         fn:x=>fp(pct(cagrOf(x.res.finalV, x.p), 95)) },
+    { n:'MC MWRR 中位',        fn:x=>fp(pct(mwrrOf2(x.res, x.p), 50)) },
+    { n:'MC 年化波動 中位',    fn:x=>fp(pct(Float64Array.from(x.res.volArr, v=>v*100), 50)) },
+    { n:'MC Sharpe 中位',      fn:x=>f2(pct(x.res.sharpArr, 50), 2) },
+    { n:'MC 倍數 中位',        fn:x=>f2(pct(Float64Array.from(x.res.finalV, v=>v/x.p.initVal), 50), 1)+'×' },
+    { n:'MC MDD 中位',         fn:x=>fp(-pct(x.res.mddArr, 50)*100) },
+    { n:'MC MDD P90（嚴峻）',  fn:x=>fp(-pct(x.res.mddArr, 90)*100) },
+    { n:'MC 恢復期 P50',       fn:x=>f2(pct(x.res.recArr, 50), 1)+'月' },
+    { n:'MC Beta 中位',        fn:x=>f2(pct(x.res.betaGrossArr, 50), 2) },
+  ];
+
+  let html = `<div class="tbl-wrap" style="margin-bottom:12px"><table>
+    <thead><tr><th style="white-space:nowrap">指標</th>${all.map(x=>`<th style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:rgb(${x.preset.rgb});margin-right:4px"></span>${_escHtml(x.preset.short)}</th>`).join('')}</tr></thead><tbody>`;
+  for (const m of METRICS) {
+    html += `<tr><td style="white-space:nowrap">${m.n}</td>`;
+    for (const x of all) {
+      const v = m.fn(x);
+      const cls = m.cls ? m.cls(x) : '';
+      html += `<td class="${cls}" style="white-space:nowrap">${v}</td>`;
+    }
+    html += '</tr>';
+  }
+  html += '</tbody></table></div>';
+  document.getElementById('cls-results').innerHTML = html;
+}
+
+function drawClassicFan(all) {
+  const PCT_DEFS = [
+    { p:10, dash:[4,2], w:1.8, a:0.85 },
+    { p:25, dash:[3,2], w:1.4, a:0.65 },
+    { p:50, dash:[],    w:2.2, a:1.0  },
+    { p:75, dash:[3,2], w:1.2, a:0.45 },
+    { p:90, dash:[6,4], w:1.0, a:0.25 },
+  ];
+
+  const tracks = all.map(({ res, p, preset }) => {
+    const { fanData, T, K } = res;
+    const S = Math.min(p.numSims, 200);
+    const paths = {};
+    for (const { p: pv } of PCT_DEFS) {
+      const arr = new Array(T);
+      for (let t = 0; t < T; t++) {
+        const col = new Float64Array(S);
+        for (let s = 0; s < S; s++) col[s] = fanData[s*T + t];
+        arr[t] = pct(col, pv);
+      }
+      paths[pv] = arr;
+    }
+    return { label: preset.short, rgba: preset.rgb, paths, K, T };
+  });
+
+  const checkboxes = PCT_DEFS.map(({ p }) =>
+    `<label style="display:flex;align-items:center;gap:3px;cursor:pointer;white-space:nowrap">
+       <input type="checkbox" value="${p}" ${p===50?'checked':''} onchange="redrawClassicFan()"> P${p}
+     </label>`
+  ).join('');
+
+  const el = document.createElement('div');
+  el.className = 'chart-box';
+  el.id = 'cls-fan-box';
+  el.innerHTML =
+    `<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap">
+       <div class="chart-title" style="margin:0">蒙地卡羅路徑對比（累積資產）</div>
+       <select id="cls-fan-scale" style="font-size:0.75rem" onchange="redrawClassicFan()">
+         <option value="logarithmic" selected>對數軸</option>
+         <option value="linear">線性軸</option>
+       </select>
+       <div style="display:flex;gap:10px;align-items:center;font-size:0.78rem;color:#9ca3af">${checkboxes}</div>
+     </div>
+     <canvas id="cls-fan" height="148"></canvas>`;
+  document.getElementById('cls-results').appendChild(el);
+
+  window._clsFanTracks  = tracks;
+  window._clsFanPctDefs = PCT_DEFS;
+  setTimeout(redrawClassicFan, 50);
+}
+
+function redrawClassicFan() {
+  const tracks = window._clsFanTracks;
+  const defs   = window._clsFanPctDefs;
+  if (!tracks || !document.getElementById('cls-fan') || typeof Chart === 'undefined') return;
+
+  const checked = new Set(
+    Array.from(document.querySelectorAll('#cls-fan-box input[type=checkbox]:checked'), e => +e.value)
+  );
+  const activeDefs = defs.filter(d => checked.has(d.p));
+  const multiPct   = activeDefs.length > 1;
+  const yType      = document.getElementById('cls-fan-scale')?.value || 'logarithmic';
+
+  const datasets = [];
+  for (const { label, rgba, paths, K } of tracks) {
+    for (const { p, dash, w, a } of activeDefs) {
+      datasets.push({
+        label: multiPct ? `${label} P${p}` : label,
+        data:  paths[p].map((v, t) => ({ x: t * K / 252, y: yType === 'logarithmic' ? Math.max(v, 1) : v })),
+        borderColor: `rgba(${rgba},${a})`,
+        borderWidth: w,
+        borderDash: dash,
+        pointRadius: 0, tension: 0.25,
+      });
+    }
+  }
+
+  const fmtY = v => v >= 1e6 ? f2(v/1e6, 2)+'M' : v >= 1e3 ? f2(v/1e3, 1)+'K' : Math.round(v).toString();
+  if (CHARTS.clsFan) CHARTS.clsFan.destroy();
+  CHARTS.clsFan = new Chart(document.getElementById('cls-fan'), {
+    type: 'line', data: { datasets },
+    options: {
+      animation: false, responsive: true,
+      interaction: { mode: 'index', intersect: false },
+      scales: {
+        x: { type:'linear', ticks:{ color:_tc, callback: v => v+'y' }, grid:{ color:_gc } },
+        y: { type: yType, ticks:{ color:_tc, callback: fmtY }, grid:{ color:_gc } }
+      },
+      plugins: {
+        legend: { labels: { color:_lc, boxWidth:10, font:{ size:11 } } },
+        tooltip: {
+          position: 'followFirst',
+          callbacks: {
+            title: items => items[0]?.raw?.x != null ? f2(items[0].raw.x, 1) + 'y' : '',
+            label: c => {
+              const v = typeof c.raw === 'object' ? c.raw.y : c.raw;
+              if (v == null || !isFinite(v)) return null;
+              return `${c.dataset.label}: $${Math.round(v).toLocaleString()}`;
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+function drawClassicBoxPlots(all) {
+  const COLORS_DARK  = all.map(x => x.preset.colorDark);
+  const COLORS_LIGHT = all.map(x => x.preset.colorLight);
+  const labels       = all.map(x => x.preset.short);
+
+  function makeBoxData(arr, withMean) {
+    const clean = [];
+    let sum = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const v = arr[i];
+      if (isFinite(v)) { clean.push(v); sum += v; }
+    }
+    if (clean.length === 0) clean.push(0);
+    const f = Float64Array.from(clean);
+    const out = { min: pct(f,5), q1: pct(f,25), median: pct(f,50), q3: pct(f,75), max: pct(f,95) };
+    if (withMean) out.mean = sum / clean.length;
+    return out;
+  }
+
+  const cagrArrays   = all.map(({ res, p }) => cagrOf(res.finalV, p));
+  const mwrrArrays   = all.map(({ res, p }) => computeMWRR(res.finalV, p));
+  const mddArrays    = all.map(({ res }) => Float64Array.from(res.mddArr, v => -v * 100));
+  const recArrays    = all.map(({ res }) => Float64Array.from(res.recArr, v => v));
+  const sharpeArrays = all.map(({ res }) => res.sharpArr);
+  const calmarArrays = all.map(({ res }, idx) => {
+    const cArr = cagrArrays[idx];
+    return Float64Array.from(cArr, (c, s) => {
+      const dd = Math.abs(res.mddArr[s]) * 100;
+      return dd > 0.01 ? c / dd : NaN;
+    });
+  });
+
+  const cagrBoxData = cagrArrays.map(a => makeBoxData(a, false));
+  const mwrrBoxData = mwrrArrays.map(a => makeBoxData(a, false));
+  const mddBoxData  = mddArrays.map(a => makeBoxData(a, false));
+  const recBoxData  = recArrays.map(a => makeBoxData(a, false));
+  window._clsBoxLeftData = { cagrBoxData, mwrrBoxData, labels, COLORS: COLORS_DARK };
+
+  const mddDatasets = [{
+    label: 'MDD', data: mddBoxData,
+    backgroundColor: COLORS_DARK.map(c => c + '0.35)'),
+    borderColor:     COLORS_DARK.map(c => c + '0.9)'),
+    borderWidth: 1.5, itemRadius: 0, outlierRadius: 0, medianColor: '#f8fafc',
+  }];
+  const recDatasets = [{
+    label: '恢復期（月）', data: recBoxData,
+    backgroundColor: COLORS_DARK.map(c => c + '0.35)'),
+    borderColor:     COLORS_DARK.map(c => c + '0.9)'),
+    borderWidth: 1.5, itemRadius: 0, outlierRadius: 0, medianColor: '#f8fafc',
+  }];
+  window._clsMddData = { mddDatasets, recDatasets, labels };
+
+  const clsBoxOpts = (unit) => ({
+    animation: false, responsive: true,
+    scales: {
+      x: { ticks: { color: _lc, font: { size: 10 }, maxRotation: 30 }, grid: { color: _gc } },
+      y: { ticks: { color: _tc, callback: v => f2(v, 1) + unit }, grid: { color: _gc } }
+    },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        callbacks: {
+          title: ctx => labels[ctx[0].dataIndex],
+          label: ctx => {
+            const d = ctx.raw;
+            return [
+              `P95: ${f2(d.max,2)}${unit}`,
+              `P75: ${f2(d.q3,2)}${unit}`,
+              `P50: ${f2(d.median,2)}${unit}`,
+              `P25: ${f2(d.q1,2)}${unit}`,
+              `P5 : ${f2(d.min,2)}${unit}`,
+            ];
+          }
+        }
+      }
+    }
+  });
+  window._clsBoxOpts = clsBoxOpts;
+
+  const HORIZ_METRICS = {
+    cagr:   { btn: 'CAGR %', sub: 'CAGR (%)',  unit: '%',  dec: 1, tipDec: 2, items: cagrArrays.map((a,i)=>({ label: labels[i], ...makeBoxData(a, true) })) },
+    sharpe: { btn: 'Sharpe', sub: 'Sharpe',    unit: '',   dec: 2, tipDec: 2, items: sharpeArrays.map((a,i)=>({ label: labels[i], ...makeBoxData(a, true) })) },
+    mdd:    { btn: 'MDD %',  sub: 'MDD (%)',   unit: '%',  dec: 1, tipDec: 2, items: mddArrays.map((a,i)=>({ label: labels[i], ...makeBoxData(a, true) })) },
+    calmar: { btn: 'Calmar', sub: 'Calmar',    unit: '',   dec: 2, tipDec: 2, items: calmarArrays.map((a,i)=>({ label: labels[i], ...makeBoxData(a, true) })) },
+    mwrr:   { btn: 'MWRR %', sub: 'MWRR (%)',  unit: '%',  dec: 1, tipDec: 2, items: mwrrArrays.map((a,i)=>({ label: labels[i], ...makeBoxData(a, true) })) },
+    rec:    { btn: '恢復期',  sub: '恢復期 (月)', unit: '月', dec: 1, tipDec: 1, items: recArrays.map((a,i)=>({ label: labels[i], ...makeBoxData(a, true) })) },
+  };
+
+  const p0 = all[0].p;
+  const sampTxt = p0.sampling === 'stationary' ? `平穩區塊 L=${p0.blockLen||126}d` : p0.sampling === 'block' ? `固定區塊 L=${p0.blockLen||126}d` : (p0.sampling === 'year' ? '整年區塊' : '逐日');
+  const horizTitle = `${p0.numSims.toLocaleString()} 次 Monte Carlo 經典策略盒鬚對比（${p0.years}年 · ${sampTxt} · P5–P95）`;
+
+  window._clsBoxState = { horizMetrics: HORIZ_METRICS, horizTitle, COLORS_DARK, COLORS_LIGHT, mddMode: 'mdd' };
+  if (!window._clsBoxMode) window._clsBoxMode = 'horiz';
+  if (!window._clsBoxHorizMetric || !HORIZ_METRICS[window._clsBoxHorizMetric]) window._clsBoxHorizMetric = 'cagr';
+
+  const metricBtnsHtml = Object.entries(HORIZ_METRICS).map(([key, m]) =>
+    `<button class="hbx-mbtn${key === window._clsBoxHorizMetric ? ' act' : ''}" data-metric="${key}" onclick="setClassicHorizMetric('${key}')">${m.btn}</button>`
+  ).join('');
+
+  const modeTogHtml = activeMode =>
+    `<div class="hbx-mode-tog" title="切換盒鬚圖顯示方式">` +
+      `<button class="hbx-mode-btn${activeMode==='horiz'?' act':''}" data-mode="horiz" onclick="setClassicBoxMode('horiz')">橫式</button>` +
+      `<button class="hbx-mode-btn${activeMode==='vert'?' act':''}" data-mode="vert" onclick="setClassicBoxMode('vert')">直式</button>` +
+    `</div>`;
+
+  const section = document.createElement('div');
+  section.id = 'cls-box-section';
+  section.style.marginBottom = '10px';
+  section.innerHTML =
+    `<div class="chart-box" id="cls-box-horiz-card" style="margin-bottom:0">` +
+      `<div class="hbx-header">` +
+        `<div class="hbx-title">${_escHtml(horizTitle)}</div>` +
+        modeTogHtml('horiz') +
+      `</div>` +
+      `<div class="hbx-metrics" id="cls-hbx-metrics">${metricBtnsHtml}</div>` +
+      `<div class="hbx-sub">` +
+        `<span id="cls-hbx-sub"></span>` +
+        `<span class="hbx-legend"><span><i class="hbx-legend-med"></i>中位數 P50</span><span><i class="hbx-legend-mean"></i>平均值</span><span>├─┤ P5–P95</span></span>` +
+      `</div>` +
+      `<div id="cls-hbx-body"></div>` +
+    `</div>` +
+    `<div id="cls-box-vert-wrap" class="hidden">` +
+      `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">` +
+        `<span class="chart-title" style="margin:0">盒鬚分佈對比（直式）</span>` +
+        modeTogHtml('vert') +
+      `</div>` +
+      `<div class="cmp-box-vert-grid">` +
+        `<div class="chart-box" style="margin-bottom:0"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="chart-title" style="margin:0">報酬分佈對比（P5–P95）</span><select id="cls-box-left-metric" style="font-size:0.75rem" onchange="redrawClassicBoxLeft()"><option value="cagr" selected>CAGR</option><option value="mwrr">MWRR</option></select></div><canvas id="cls-box-cagr" height="260"></canvas></div>` +
+        `<div class="chart-box" style="margin-bottom:0"><div class="chart-header" style="margin-bottom:8px"><span class="chart-title" id="cls-mdd-title" style="margin:0">MDD 分佈對比（P5–P95）</span><div style="display:flex;gap:4px"><button id="cls-mdd-btn-mdd" class="btn-sm btn-active" onclick="setClassicMddView('mdd')">MDD</button><button id="cls-mdd-btn-rec" class="btn-sm" onclick="setClassicMddView('rec')">恢復期</button></div></div><canvas id="cls-box-mdd" height="260"></canvas></div>` +
+      `</div>` +
+    `</div>`;
+  document.getElementById('cls-results').appendChild(section);
+
+  if (!window._clsResizeBound) {
+    window._clsResizeBound = true;
+    let _rt = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(_rt);
+      _rt = setTimeout(() => {
+        if (window._clsBoxMode === 'horiz' && document.getElementById('cls-hbx-body')) renderClassicBoxHoriz();
+      }, 150);
+    });
+  }
+  setClassicBoxMode(window._clsBoxMode);
+}
+
+function setClassicBoxMode(mode) {
+  window._clsBoxMode = mode;
+  _hbxHideTooltip();
+  const horizCard = document.getElementById('cls-box-horiz-card');
+  const vertWrap  = document.getElementById('cls-box-vert-wrap');
+  if (!horizCard || !vertWrap) return;
+  horizCard.classList.toggle('hidden', mode !== 'horiz');
+  vertWrap.classList.toggle('hidden',  mode !== 'vert');
+  document.querySelectorAll('#cls-box-section .hbx-mode-btn').forEach(b => b.classList.toggle('act', b.dataset.mode === mode));
+  if (mode === 'horiz') {
+    renderClassicBoxHoriz();
+  } else {
+    setTimeout(() => {
+      redrawClassicBoxLeft();
+      setClassicMddView(window._clsBoxState?.mddMode || 'mdd');
+    }, 30);
+  }
+}
+
+function setClassicHorizMetric(metric) {
+  window._clsBoxHorizMetric = metric;
+  _hbxHideTooltip();
+  document.querySelectorAll('#cls-hbx-metrics .hbx-mbtn').forEach(b => b.classList.toggle('act', b.dataset.metric === metric));
+  renderClassicBoxHoriz();
+}
+
+function renderClassicBoxHoriz() {
+  const st   = window._clsBoxState;
+  const body = document.getElementById('cls-hbx-body');
+  if (!st || !body) return;
+
+  const metricKey = window._clsBoxHorizMetric || 'cagr';
+  const meta      = st.horizMetrics[metricKey] || st.horizMetrics.cagr;
+  const items     = meta.items;
+
+  const subEl = document.getElementById('cls-hbx-sub');
+  if (subEl) subEl.textContent = `右側數值為中位數 P50 (${meta.sub}) · 游標移至任一列檢視完整 P5–P95 分佈`;
+
+  let rawMin = Infinity, rawMax = -Infinity;
+  for (const it of items) {
+    if (it.min < rawMin) rawMin = it.min;
+    if (it.max > rawMax) rawMax = it.max;
+  }
+  const baseSpan = Math.max(rawMax - rawMin, 1e-6);
+  for (const it of items) {
+    if (it.mean >= rawMin - baseSpan * 0.15 && it.mean <= rawMax + baseSpan * 0.15) {
+      if (it.mean < rawMin) rawMin = it.mean;
+      if (it.mean > rawMax) rawMax = it.mean;
+    }
+  }
+
+  const maxTicks = window.innerWidth <= 520 ? 5 : 7;
+  const { dMin, dMax, step, ticks } = _hbxNiceScale(rawMin, rawMax, maxTicks);
+  const domSpan = Math.max(dMax - dMin, 1e-9);
+  const toPct = v => Math.max(0, Math.min(100, ((v - dMin) / domSpan) * 100));
+
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const palette = isLight ? st.COLORS_LIGHT : st.COLORS_DARK;
+  const fillA   = isLight ? '0.20)' : '0.28)';
+  const strokeA = isLight ? '0.92)' : '0.95)';
+
+  const hasZero = dMin < 0 && dMax > 0;
+  let gridHtml = ticks.map(t => `<div class="hbx-gridline${t===0?' zero':''}" style="left:${toPct(t).toFixed(3)}%"></div>`).join('');
+  if (hasZero && !ticks.includes(0)) gridHtml += `<div class="hbx-gridline zero" style="left:${toPct(0).toFixed(3)}%"></div>`;
+
+  const tickDec = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+  const fmtTick = v => (tickDec === 0 ? Math.round(v).toString() : v.toFixed(tickDec)) + meta.unit;
+
+  let html = '<div class="hbx-rows">';
+  items.forEach((it, idx) => {
+    const cBase  = palette[idx % palette.length];
+    const stroke = cBase + strokeA;
+    const fill   = cBase + fillA;
+    const pMin = toPct(it.min), pQ1 = toPct(it.q1), pMed = toPct(it.median),
+          pQ3  = toPct(it.q3),  pMax = toPct(it.max), pMean = toPct(it.mean);
+    html +=
+      `<div class="hbx-row" data-idx="${idx}">` +
+        `<div class="hbx-lbl" title="${_escHtml(it.label)}">${_escHtml(it.label)}</div>` +
+        `<div class="hbx-track">` +
+          gridHtml +
+          `<div class="hbx-whisker" style="left:${pMin.toFixed(3)}%;width:${Math.max(0,pMax-pMin).toFixed(3)}%;background:${stroke}"></div>` +
+          `<div class="hbx-cap" style="left:${pMin.toFixed(3)}%;background:${stroke}"></div>` +
+          `<div class="hbx-cap" style="left:${pMax.toFixed(3)}%;background:${stroke}"></div>` +
+          `<div class="hbx-box" style="left:${pQ1.toFixed(3)}%;width:${Math.max(0.4,pQ3-pQ1).toFixed(3)}%;background:${fill};border-color:${stroke}"></div>` +
+          `<div class="hbx-median" style="left:${pMed.toFixed(3)}%"></div>` +
+          `<div class="hbx-mean" style="left:${pMean.toFixed(3)}%"></div>` +
+        `</div>` +
+        `<div class="hbx-val">${f2(it.median, meta.dec) + meta.unit}</div>` +
+      `</div>`;
+  });
+  html += '</div>';
+  html += `<div class="hbx-axis-row"><div></div><div class="hbx-axis-track">` +
+    ticks.map(t => `<span class="hbx-tick" style="left:${toPct(t).toFixed(3)}%">${fmtTick(t)}</span>`).join('') +
+    `</div><div></div></div>`;
+  body.innerHTML = html;
+
+  body.querySelectorAll('.hbx-row').forEach(rowEl => {
+    const idx = +rowEl.dataset.idx;
+    const item = items[idx];
+    const stroke = palette[idx % palette.length] + strokeA;
+    rowEl.addEventListener('mouseenter', e => _hbxShowTooltip(rowEl, item, meta, stroke, e.clientX, e.clientY));
+    rowEl.addEventListener('mousemove',  e => _hbxShowTooltip(rowEl, item, meta, stroke, e.clientX, e.clientY));
+    rowEl.addEventListener('mouseleave', () => { if (!rowEl.classList.contains('active')) _hbxHideTooltip(); });
+    rowEl.addEventListener('click', e => {
+      e.stopPropagation();
+      const wasActive = rowEl.classList.contains('active');
+      body.querySelectorAll('.hbx-row.active').forEach(r => r.classList.remove('active'));
+      if (wasActive) _hbxHideTooltip();
+      else { rowEl.classList.add('active'); _hbxShowTooltip(rowEl, item, meta, stroke, null, null); }
+    });
+  });
+}
+
+function redrawClassicBoxLeft() {
+  const d = window._clsBoxLeftData;
+  if (!d || !document.getElementById('cls-box-cagr') || typeof Chart === 'undefined') return;
+  const metric = document.getElementById('cls-box-left-metric')?.value ?? 'cagr';
+  const boxData = metric === 'mwrr' ? d.mwrrBoxData : d.cagrBoxData;
+  const label   = metric === 'mwrr' ? 'MWRR' : 'CAGR';
+  if (CHARTS.clsBoxCagr) CHARTS.clsBoxCagr.destroy();
+  CHARTS.clsBoxCagr = new Chart(document.getElementById('cls-box-cagr'), {
+    type: 'boxplot',
+    data: {
+      labels: d.labels,
+      datasets: [{
+        label, data: boxData,
+        backgroundColor: d.COLORS.map(c => c + '0.35)'),
+        borderColor:     d.COLORS.map(c => c + '0.9)'),
+        borderWidth: 1.5, itemRadius: 0, outlierRadius: 0, medianColor: '#f8fafc',
+      }]
+    },
+    options: window._clsBoxOpts ? window._clsBoxOpts('%') : { animation: false, responsive: true },
+  });
+}
+
+function setClassicMddView(mode) {
+  const d = window._clsMddData;
+  if (!d || !document.getElementById('cls-box-mdd')) return;
+  if (window._clsBoxState) window._clsBoxState.mddMode = mode;
+  document.getElementById('cls-mdd-btn-mdd')?.classList.toggle('btn-active', mode==='mdd');
+  document.getElementById('cls-mdd-btn-rec')?.classList.toggle('btn-active', mode==='rec');
+  document.getElementById('cls-mdd-title').textContent = mode==='mdd' ? 'MDD 分佈對比（P5–P95）' : '恢復期對比（P5–P95，月）';
+  if (typeof Chart === 'undefined') return;
+  if (CHARTS.clsBoxMdd) CHARTS.clsBoxMdd.destroy();
+  CHARTS.clsBoxMdd = new Chart(document.getElementById('cls-box-mdd'), {
+    type: 'boxplot',
+    data: { labels: d.labels, datasets: mode==='mdd' ? d.mddDatasets : d.recDatasets },
+    options: window._clsBoxOpts ? window._clsBoxOpts(mode==='mdd'?'%':'月') : { animation: false, responsive: true },
+  });
+}
+
+function drawClassicHistCharts(all) {
+  const valid = all.filter(x => x.hist && x.hist.ptDates.length > 1);
+  if (!valid.length || typeof Chart === 'undefined') return;
+
+  const h0 = valid[0].hist;
+  const wrap = document.createElement('div');
+  wrap.innerHTML =
+    `<div class="chart-box">` +
+      `<div class="chart-header">` +
+        `<span class="chart-title">完整歷史路徑回測（${h0.startDate} ~ ${h0.endDate}，初始 = 1.0×，對數軸）</span>` +
+        `<select id="cls-hist-scale" style="font-size:0.75rem" onchange="redrawClassicHistEq()">` +
+          `<option value="logarithmic" selected>對數軸</option>` +
+          `<option value="linear">線性軸</option>` +
+        `</select>` +
+      `</div>` +
+      `<canvas id="cls-hist-eq" height="150"></canvas>` +
+    `</div>` +
+    `<div class="chart-box">` +
+      `<div class="chart-header">` +
+        `<span class="chart-title">完整歷史動態有效 Beta 走勢（對照各策略危機期降倉行為）</span>` +
+      `</div>` +
+      `<canvas id="cls-hist-beta" height="115"></canvas>` +
+    `</div>`;
+  document.getElementById('cls-results').appendChild(wrap);
+
+  window._clsHistAll = valid;
+  setTimeout(() => {
+    redrawClassicHistEq();
+    if (CHARTS.clsHistBeta) CHARTS.clsHistBeta.destroy();
+    CHARTS.clsHistBeta = new Chart(document.getElementById('cls-hist-beta'), {
+      type: 'line',
+      data: {
+        labels: h0.ptDates,
+        datasets: valid.map(x => ({
+          label: x.preset.short,
+          data: x.hist.ptBeta,
+          borderColor: `rgb(${x.preset.rgb})`,
+          borderWidth: x.preset.key === 'rate_kelly' ? 2.1 : 1.35,
+          borderDash: x.preset.key === 'bh_100' ? [5,3] : [],
+          pointRadius: 0, tension: 0.15,
+        }))
+      },
+      options: {
+        animation: false, responsive: true,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { ticks: { color:_tc, maxTicksLimit:10, callback: function(v){ return (this.getLabelForValue(v)||'').slice(0,4); } }, grid:{ color:_gc } },
+          y: { min: 0, ticks: { color:_tc, callback: v => f2(v,1)+'×' }, grid:{ color:_gc } }
+        },
+        plugins: {
+          legend: { labels: { color:_lc, boxWidth:10, font:{ size:11 } } },
+          tooltip: {
+            callbacks: {
+              label: c => `${c.dataset.label}: ${f2(c.parsed.y, 2)}×`
+            }
+          }
+        }
+      }
+    });
+  }, 60);
+}
+
+function redrawClassicHistEq() {
+  const valid = window._clsHistAll;
+  const cv = document.getElementById('cls-hist-eq');
+  if (!valid || !cv || typeof Chart === 'undefined') return;
+  const yType = document.getElementById('cls-hist-scale')?.value || 'logarithmic';
+  const h0 = valid[0].hist;
+  if (CHARTS.clsHistEq) CHARTS.clsHistEq.destroy();
+  CHARTS.clsHistEq = new Chart(cv, {
+    type: 'line',
+    data: {
+      labels: h0.ptDates,
+      datasets: valid.map(x => ({
+        label: `${x.preset.short} (${fp(x.hist.cagr,1)} / MDD ${fp(x.hist.mdd,0)})`,
+        data: x.hist.ptEq.map(v => yType === 'logarithmic' ? Math.max(v, 0.01) : v),
+        borderColor: `rgb(${x.preset.rgb})`,
+        borderWidth: x.preset.key === 'rate_kelly' ? 2.4 : 1.5,
+        borderDash: x.preset.key === 'bh_100' ? [5,3] : [],
+        pointRadius: 0, tension: 0.15,
+      }))
+    },
+    options: {
+      animation: false, responsive: true,
+      interaction: { mode: 'index', intersect: false },
+      scales: {
+        x: { ticks: { color:_tc, maxTicksLimit:10, callback: function(v){ return (this.getLabelForValue(v)||'').slice(0,4); } }, grid:{ color:_gc } },
+        y: { type: yType, ticks: { color:_tc, callback: v => v >= 10 ? Math.round(v)+'×' : f2(v,1)+'×' }, grid:{ color:_gc } }
+      },
+      plugins: {
+        legend: { labels: { color:_lc, boxWidth:10, font:{ size:11 } } },
+        tooltip: {
+          callbacks: {
+            label: c => `${c.dataset.label.split(' (')[0]}: ${f2(c.parsed.y, 2)}×`
+          }
+        }
+      }
+    }
   });
 }
 
@@ -6970,16 +7523,17 @@ async function askAI(tabId) {
 主要風險 (Key Risks)
 建議與下一步 (Suggestions)`;
 
-  } else if (tabId === 'cmp') {
-    const tbl = document.querySelector('#comp-results table');
+  } else if (tabId === 'cmp' || tabId === 'cls') {
+    const tbl = document.querySelector(tabId === 'cls' ? '#cls-results table' : '#comp-results table');
     if (!tbl) {
-      box.textContent = '請先執行比較分析。\nPlease run the comparison first.';
+      box.textContent = tabId === 'cls'
+        ? '請先執行經典比較。\nPlease run Classic Comparison first.'
+        : '請先執行比較分析。\nPlease run the comparison first.';
       box.classList.add('show');
       btn.disabled = false; btn.textContent = '✦ AI 解說';
       return;
     }
-    // 只取關鍵指標行，避免 prompt 過長
-    const KEY_METRICS = ['配置','年數','策略','取樣方式','存活率','MWRR P10','MWRR 中位','MWRR P90','CAGR P10','CAGR 中位','CAGR P90','Sharpe 中位','MDD 中位','MDD P90','倍數 P10','倍數 中位','倍數 P90'];
+    const KEY_METRICS = ['定位','配置','年數','策略','取樣方式','歷史 CAGR','歷史 Sharpe','歷史 Calmar','歷史 MDD','歷史平均 Beta','歷史年調倉次數','存活率','MWRR','CAGR','Sharpe','MDD','倍數','Beta'];
     const allRows = Array.from(tbl.querySelectorAll('tr'));
     const rows = allRows
       .filter(tr => {
@@ -6989,13 +7543,13 @@ async function askAI(tabId) {
       .map(tr => Array.from(tr.querySelectorAll('th,td')).map(td=>td.textContent.trim()).join(' | '))
       .join('\n');
 
-    prompt = `根據以下投資組合比較數據，用繁體中文撰寫三個章節，各約150字。
+    prompt = `根據以下${tabId === 'cls' ? `${ASSET_META.name} 經典調倉策略對比` : '投資組合比較'}數據，用繁體中文撰寫三個章節，各約150字。
 輸出格式：三個章節，每章節以「### 章節標題」開頭，結尾不加免責聲明。
 
 ${rows}
 
-重要：優先以 MWRR（考慮現金流時序的實際報酬率）作為核心比較指標，次要參考 CAGR。
-各組合優劣比較 (Portfolio Comparison)（特別觀察MWRR差異、beta變化、回報分散程度、MDD幅度）
+重要：優先以 MWRR（考慮現金流時序的實際報酬率）與風險調整後指標（Sharpe / Calmar / MDD）作為核心比較依據，次要參考 CAGR。
+各組合優劣比較 (Portfolio Comparison)（特別觀察MWRR/CAGR差異、動態Beta控制、回報分散程度、MDD幅度與調倉頻率）
 最佳配置建議 (Recommended Configuration)
 適合不同投資人的選擇 (For Different Investor Profiles)`;
   }
