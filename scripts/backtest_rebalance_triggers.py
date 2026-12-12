@@ -235,15 +235,41 @@ def load_market_dataset(fetch_vol: bool = False) -> MarketDataset:
     rf_annual: List[float] = []
     rf_daily: List[float] = []
 
+    if SCRIPT_DIR not in sys.path:
+        sys.path.insert(0, SCRIPT_DIR)
+    from rf_loader import build_rf_lookup
+
+    rf_lookup = build_rf_lookup(DATA_DIR)
+    er2_daily = 0.0095 / TRADING_DAYS_PER_YEAR
+    irx_used_count = 0
+
     for d in sorted_dates:
         row = by_date[d]
         dates.append(d)
         close.append(float(row["NDX_Close"]))
-        r_ndx.append(float(row["NDX_DailyReturn"]) / 100.0)
-        r_2x_adj.append(float(row["NDX2L_Adj_DailyReturn"]) / 100.0)
-        rf_ann = float(row["RF_Annual_Pct"]) / 100.0
+        r_d = float(row["NDX_DailyReturn"]) / 100.0
+        r_ndx.append(r_d)
+
+        rf_pct, rf_src = rf_lookup.lookup_with_source(d)
+        if rf_src in ("irx_exact", "irx_prior", "irx_carry"):
+            rf_ann = rf_pct / 100.0
+            rf_d = rf_ann / TRADING_DAYS_PER_YEAR
+            r_2x = 2.0 * r_d - rf_d - er2_daily
+            irx_used_count += 1
+        else:
+            rf_ann = float(row["RF_Annual_Pct"]) / 100.0
+            rf_d = rf_ann / TRADING_DAYS_PER_YEAR
+            r_2x = float(row["NDX2L_Adj_DailyReturn"]) / 100.0
+
+        r_2x_adj.append(r_2x)
         rf_annual.append(rf_ann)
-        rf_daily.append(rf_ann / TRADING_DAYS_PER_YEAR)
+        rf_daily.append(rf_d)
+
+    if irx_used_count > 0:
+        print(
+            f"[Data] Risk-free rate: matched {irx_used_count:,}/{len(dates):,} trading days "
+            f"from data/irx_history.csv (^IRX daily close)"
+        )
 
     # Precompute strictly lagged rolling historical volatility (t-1 close)
     hv21_all = _rolling_sample_std_ann(r_ndx, 21)
@@ -1573,7 +1599,7 @@ function renderHeaderAndKPIs() {{
     {{
       l: '交易成本與融資假設',
       v: `Spread ${{(m.borrow_spread*100).toFixed(2)}}% · 滑價 ${{m.tx_cost_bps}} bps`,
-      s: '日頻無風險利率取自專案美元貨幣市場利率序列'
+      s: '日頻無風險利率取自 data/irx_history.csv（^IRX 13 週美債殖利率）'
     }}
   ];
   document.getElementById('kpi-cards').innerHTML = cards.map(c =>

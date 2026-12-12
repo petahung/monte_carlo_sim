@@ -23,6 +23,10 @@ ROOT       = os.path.dirname(SCRIPT_DIR)   # repo root
 DATA_DIR   = os.path.join(ROOT, 'data')
 DIR        = DATA_DIR   # backward-compat alias
 
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+from rf_loader import build_rf_lookup
+
 # ── Constants ──────────────────────────────────────────────────
 ER2  = 0.0095 / 252.0   # QLD  0.95%/yr expense ratio
 ER3  = 0.0088 / 252.0   # TQQQ 0.88%/yr expense ratio
@@ -312,28 +316,39 @@ def main():
         return
 
     # ── B. Update RF rate ──────────────────────────────────────
-    if rf_path and not args.rebuild:
+    current_rf = None
+    irx_path = os.path.join(DIR, 'irx_history.csv')
+    if not args.rebuild:
         print("Fetching RF rate (^IRX) ...")
         current_rf = fetch_rf_irx()
         if current_rf is not None:
             print(f"  Current RF: {current_rf:.4f}%/yr")
-            rf_lines = open(rf_path, encoding='utf-8').readlines()
-            year_str = f"{today.year} ({today.strftime('%b')})"
-            clean    = [l for l in rf_lines if not re.search(r'\d{4}.*\(', l)]
-            clean.append(f"{year_str},{current_rf:.2f}\n")
-            with open(rf_path, 'w', encoding='utf-8') as f:
-                f.writelines(clean)
-            print(f"  RF anchor updated: {year_str} → {current_rf:.2f}%")
+            # Only maintain legacy annual anchor CSV when irx_history.csv is absent
+            if rf_path and not os.path.exists(irx_path):
+                rf_lines = open(rf_path, encoding='utf-8').readlines()
+                year_str = f"{today.year} ({today.strftime('%b')})"
+                clean    = [l for l in rf_lines if not re.search(r'\d{4}.*\(', l)]
+                clean.append(f"{year_str},{current_rf:.2f}\n")
+                with open(rf_path, 'w', encoding='utf-8') as f:
+                    f.writelines(clean)
+                print(f"  Legacy RF anchor updated: {year_str} → {current_rf:.2f}%")
         else:
-            print("  RF fetch failed; using last known rate.")
+            print("  Live RF fetch failed; using local irx_history.csv / last known rate.")
 
-    # ── C. Build RF interpolator ───────────────────────────────
-    if rf_path:
-        interp_rf = build_rf_interpolator(rf_path)
+    # ── C. Build RF lookup (prefers data/irx_history.csv, legacy fallback) ──
+    last_rf = float(existing['RF_Annual_Pct'].iloc[-1])
+    interp_rf = build_rf_lookup(
+        DIR,
+        current_rf_pct=current_rf,
+        legacy_rf_path=rf_path,
+        default_rf_pct=last_rf,
+    )
+    if interp_rf.has_irx:
+        print(f"  RF source: data/irx_history.csv ({interp_rf.irx_count:,} rows, {interp_rf.irx_start} ~ {interp_rf.irx_end})")
+    elif rf_path:
+        print(f"  RF source: legacy anchor CSV ({os.path.basename(rf_path)})")
     else:
-        # Fallback: use last RF from existing data
-        last_rf = float(existing['RF_Annual_Pct'].iloc[-1])
-        interp_rf = lambda _: last_rf
+        print(f"  RF source: last known rate ({last_rf:.4f}%/yr)")
 
     # ── D. Compute new rows ────────────────────────────────────
     last_row  = existing.iloc[-1]
