@@ -268,8 +268,15 @@ def main():
     current_rf = fetch_rf_rate(last_known=last_rf)
     print(f"  RF: {current_rf:.4f}%/yr")
 
-    anchor   = build_rf_table(current_rf)
-    interp_rf = make_interp(anchor)
+    if SCRIPT_DIR not in sys.path:
+        sys.path.insert(0, SCRIPT_DIR)
+    from rf_loader import build_rf_lookup
+    interp_rf = build_rf_lookup(DIR, current_rf_pct=current_rf)
+    if interp_rf.has_irx:
+        print(f"  RF source: data/irx_history.csv ({interp_rf.irx_count:,} rows, {interp_rf.irx_start} ~ {interp_rf.irx_end})")
+    else:
+        anchor = build_rf_table(current_rf)
+        interp_rf = make_interp(anchor)
 
     # ── 計算累積狀態起點 ──────────────────────────────────────
     if is_incremental:

@@ -12,14 +12,15 @@
 #
 # 輸入檔案：
 #   Nasdaq 100 Historical Data*.csv   從 Investing.com 手動下載的原始 NDX 價格資料
-#   美元貨幣市場基金利率趨勢.csv        無風險利率年度錨點（用於插值計算每日 RF）
+#   irx_history.csv                   每日 ^IRX 無風險利率（優先對應日期使用，零前視偏誤）
+#   美元貨幣市場基金利率趨勢.csv        舊版年度錨點（僅作無法對應日期時的回退備援）
 #
 # 輸出檔案：
 #   ndx_leveraged.csv   包含 NDX、NDX2L、NDX3L 每日報酬與累積指數（含費用率調整）
 #
 # 欄位說明：
 #   NDX2L_Adj / NDX3L_Adj  扣除借貸成本（RF + 2%）與費用率後的淨報酬
-#   RF_Annual_Pct           當日年化無風險利率（線性插值自年底錨點）
+#   RF_Annual_Pct           當日年化無風險利率（優先取自 irx_history.csv，未對應日期回退舊版插值）
 #
 # 注意：日常更新請改用 update_data.py（自動抓取，無需手動下載）
 #
@@ -58,62 +59,105 @@ $N = $unique.Count
 Write-Host ("NDX trading days: {0}  ({1} ~ {2})" -f $N,
     $unique[0].Date.ToString("yyyy-MM-dd"), $unique[$N-1].Date.ToString("yyyy-MM-dd"))
 
-# ── 2. Load money-market anchor rates (year-end %) ────────────
-$mmFile = Get-ChildItem $dir -Filter "*.csv" |
-    Where-Object { $_.Name -notlike "Nasdaq*" -and $_.Name -notlike "QLD*" -and
-                   $_.Name -notlike "TQQQ*"   -and $_.Name -notlike "ndx_*" -and
-                   $_.Name -notlike "compare_*" } |
-    Select-Object -First 1
-$mmLines = [System.IO.File]::ReadAllLines($mmFile.FullName, [System.Text.Encoding]::UTF8)
-
-$anchorDates = @()
-$anchorPcts  = @()
-foreach ($line in ($mmLines | Select-Object -Skip 1)) {
-    $parts = $line.Trim() -split ","
-    if ($parts.Count -lt 2) { continue }
-    $yr  = $parts[0].Trim().Trim('"')
-    $pct = [double]$parts[1].Trim().Trim('"')
-    if ($yr -match "(\d{4})") {
-        $yearNum = [int]$Matches[1]
-        if ($yr -match "Apr") { $aDate = $unique[$N-1].Date }
-        else                  { $aDate = [datetime]("$yearNum-12-31") }
-        $anchorDates += $aDate
-        $anchorPcts  += $pct
+# ── 2. Load daily ^IRX history (primary) + legacy annual anchors (fallback) ──
+$irxPath  = Join-Path $dir "irx_history.csv"
+$irxDates = @()
+$irxPcts  = @()
+if (Test-Path $irxPath) {
+    $irxMap = @{}
+    foreach ($r in (Import-Csv $irxPath)) {
+        try {
+            $dObj = [datetime]::ParseExact($r.Date.Trim(), "yyyy-MM-dd",
+                        [System.Globalization.CultureInfo]::InvariantCulture)
+            $val  = [double]$r.IRX_Annual_Pct
+            $irxMap[$dObj] = $val
+        } catch { }
+    }
+    if ($irxMap.Count -gt 0) {
+        $irxDates = @($irxMap.Keys | Sort-Object)
+        $irxPcts  = @($irxDates | ForEach-Object { $irxMap[$_] })
+        Write-Host ("Loaded irx_history.csv: {0} rows ({1} ~ {2})" -f $irxDates.Count,
+            $irxDates[0].ToString("yyyy-MM-dd"), $irxDates[$irxDates.Count-1].ToString("yyyy-MM-dd"))
     }
 }
-# Sort by date
-$sortIdx   = 0..($anchorDates.Count-1) | Sort-Object { $anchorDates[$_] }
-$anchorDates = $sortIdx | ForEach-Object { $anchorDates[$_] }
-$anchorPcts  = $sortIdx | ForEach-Object { $anchorPcts[$_]  }
-$nA = $anchorDates.Count
-Write-Host ("Anchor points: {0}  first={1:F2}%  last={2:F2}%" -f $nA, $anchorPcts[0], $anchorPcts[$nA-1])
+$nIrx = $irxDates.Count
 
-# ── 3. Precompute daily RF for each trading day (inline interp) ──
+$mmFile = Get-ChildItem $dir -Filter "*貨幣市場*.csv" | Select-Object -First 1
+$anchorDates = @()
+$anchorPcts  = @()
+if ($mmFile) {
+    $mmLines = [System.IO.File]::ReadAllLines($mmFile.FullName, [System.Text.Encoding]::UTF8)
+    foreach ($line in ($mmLines | Select-Object -Skip 1)) {
+        $parts = $line.Trim() -split ","
+        if ($parts.Count -lt 2) { continue }
+        $yr  = $parts[0].Trim().Trim('"')
+        try { $pct = [double]$parts[1].Trim().Trim('"') } catch { continue }
+        if ($yr -match "(\d{4})") {
+            $yearNum = [int]$Matches[1]
+            if ($yr -match "\(") { $aDate = $unique[$N-1].Date }
+            else                 { $aDate = [datetime]("$yearNum-12-31") }
+            $anchorDates += $aDate
+            $anchorPcts  += $pct
+        }
+    }
+    if ($anchorDates.Count -gt 0) {
+        $sortIdx     = 0..($anchorDates.Count-1) | Sort-Object { $anchorDates[$_] }
+        $anchorDates = @($sortIdx | ForEach-Object { $anchorDates[$_] })
+        $anchorPcts  = @($sortIdx | ForEach-Object { $anchorPcts[$_]  })
+    }
+}
+$nA = $anchorDates.Count
+if ($nA -gt 0) {
+    Write-Host ("Fallback anchor points: {0}  first={1:F2}%  last={2:F2}%" -f $nA, $anchorPcts[0], $anchorPcts[$nA-1])
+}
+
+# ── 3. Precompute daily RF for each trading day (prefer irx_history.csv) ──
 $rfAnnual = New-Object double[] $N
 $rfDaily  = New-Object double[] $N
+$irxMatchedCount = 0
+$legacyFallbackCount = 0
 
 for ($i = 0; $i -lt $N; $i++) {
     $d = $unique[$i].Date
-    # Binary linear interpolation between anchor points
-    $prev = -1; $next = -1
-    for ($j = 0; $j -lt $nA; $j++) {
-        if ($anchorDates[$j] -le $d) { $prev = $j }
-        elseif ($next -lt 0)         { $next = $j }
+    $matchedIrx = $false
+    if ($nIrx -gt 0 -and $d -ge $irxDates[0]) {
+        # Binary search for latest IRX date <= $d (zero look-ahead bias)
+        $lo = 0; $hi = $nIrx - 1; $pos = -1
+        while ($lo -le $hi) {
+            $mid = [math]::Floor(($lo + $hi) / 2)
+            if ($irxDates[$mid] -le $d) { $pos = $mid; $lo = $mid + 1 }
+            else                        { $hi = $mid - 1 }
+        }
+        if ($pos -ge 0 -and ($d -le $irxDates[$nIrx-1] -or ($d - $irxDates[$nIrx-1]).TotalDays -le 10)) {
+            $ann = $irxPcts[$pos]
+            $matchedIrx = $true
+            $irxMatchedCount++
+        }
     }
-    if ($prev -lt 0) {
-        $ann = $anchorPcts[0]
-    } elseif ($next -lt 0) {
-        $ann = $anchorPcts[$prev]
-    } else {
-        $span = ($anchorDates[$next] - $anchorDates[$prev]).TotalDays
-        $frac = ($d - $anchorDates[$prev]).TotalDays / $span
-        $ann  = $anchorPcts[$prev] + ($anchorPcts[$next] - $anchorPcts[$prev]) * $frac
+    if (-not $matchedIrx) {
+        $legacyFallbackCount++
+        if ($nA -gt 0) {
+            $prev = -1; $next = -1
+            for ($j = 0; $j -lt $nA; $j++) {
+                if ($anchorDates[$j] -le $d) { $prev = $j }
+                elseif ($next -lt 0)         { $next = $j }
+            }
+            if ($prev -lt 0)     { $ann = $anchorPcts[0] }
+            elseif ($next -lt 0) { $ann = $anchorPcts[$prev] }
+            else {
+                $span = [math]::Max(($anchorDates[$next] - $anchorDates[$prev]).TotalDays, 1)
+                $frac = ($d - $anchorDates[$prev]).TotalDays / $span
+                $ann  = $anchorPcts[$prev] + ($anchorPcts[$next] - $anchorPcts[$prev]) * $frac
+            }
+        } else {
+            $ann = 4.0
+        }
     }
     $rfAnnual[$i] = $ann
     $rfDaily[$i]  = $ann / 252.0 / 100.0   # decimal per trading day
 }
-Write-Host ("RF precomputed. day[0]={0:F4}%/yr  day[5000]={1:F4}%/yr  day[N-1]={2:F4}%/yr" -f `
-    $rfAnnual[0], $rfAnnual[5000], $rfAnnual[$N-1])
+Write-Host ("RF precomputed (irx_history={0}, legacy_fallback={1}). day[0]={2:F4}%/yr  day[5000]={3:F4}%/yr  day[N-1]={4:F4}%/yr" -f `
+    $irxMatchedCount, $legacyFallbackCount, $rfAnnual[0], $rfAnnual[5000], $rfAnnual[$N-1])
 
 # ── 4. Expense ratios (daily fraction) ────────────────────────
 $ER2 = 0.0095 / 252.0    # QLD  0.95%/yr

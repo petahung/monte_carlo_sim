@@ -56,6 +56,10 @@ ROOT       = os.path.dirname(SCRIPT_DIR)
 DATA_DIR   = os.path.join(ROOT, 'data')
 DIR        = DATA_DIR
 
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+from rf_loader import build_rf_lookup
+
 CRYPTO_SUFFIXES = ('-USD', '-EUR', '-GBP', '-USDT')
 
 def is_crypto(ticker: str) -> bool:
@@ -463,6 +467,9 @@ def main():
         print(f"  ※ 自動偵測並校正調整係數錯誤造成的價格斷層")
         prices = fetch_yfinance(ticker, fetch_from, fetch_end, fix_discontinuities=True)
         if prices is None or prices.empty:
+            if is_incremental:
+                print(f"  無新交易日資料（{last_date.date()} 後市場休市或已是最新），跳過更新。")
+                return
             print("  yfinance 抓取失敗，請確認 ticker 代碼或網路連線。")
             sys.exit(1)
 
@@ -481,6 +488,9 @@ def main():
         prices = fetch_yfinance(ticker, fetch_from, fetch_end)
 
     if prices is None or prices.empty:
+        if is_incremental:
+            print(f"No new trading data for {ticker} since {last_date.date()} (market closed or up to date).")
+            return
         print(f"無法取得 {ticker} 資料。請確認：")
         print(f"  1. ticker 代碼是否正確")
         print(f"  2. 網路連線是否正常")
@@ -497,8 +507,12 @@ def main():
     current_rf = fetch_rf_rate(last_known=last_rf)
     print(f"  RF: {current_rf:.4f}%/yr")
 
-    anchor    = build_rf_table(current_rf)
-    interp_rf = make_interp(anchor)
+    interp_rf = build_rf_lookup(DIR, current_rf_pct=current_rf, default_rf_pct=last_rf)
+    if interp_rf.has_irx:
+        print(f"  RF source: data/irx_history.csv ({interp_rf.irx_count:,} rows, {interp_rf.irx_start} ~ {interp_rf.irx_end})")
+    else:
+        anchor    = build_rf_table(current_rf)
+        interp_rf = make_interp(anchor)
 
     # ── 計算累積狀態起點 ──────────────────────────────────────
     if is_incremental:
