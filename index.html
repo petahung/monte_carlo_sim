@@ -797,7 +797,8 @@ tr:hover td{background:var(--bg-hover)}
           </div>
           <span id="hv-latest" style="font-size:0.75rem;color:var(--text-dim);font-weight:normal"></span>
         </div>
-        <canvas id="hv-chart" height="160"></canvas>
+        <div class="cls-legend" id="hv-chart-leg"></div>
+        <div class="cls-chart-wrap"><canvas id="hv-chart"></canvas></div>
       </div>
       <div class="chart-box">
         <div class="chart-title" style="margin-bottom:8px;display:flex;align-items:center;gap:12px">
@@ -3446,8 +3447,14 @@ async function buildPrintCanvas(tabId) {
       clone.style.marginBottom = '8px';
       wrap.appendChild(clone);
     }
-    for (const [id, title] of [['ann-chart',`${ASSET_META.base} 年度報酬率`],['m2-chart','USD M2'],['rf-chart','無風險利率'],['kelly-chart','Kelly Fraction']]) {
-      const box = chartBox(title, await hiResImg(id));
+    for (const [id, title, legId] of [
+      ['ann-chart',`${ASSET_META.base} 年度報酬率`],
+      ['m2-chart','USD M2'],
+      ['rf-chart','無風險利率'],
+      ['hv-chart',`${ASSET_META.base} 滾動年化歷史波動率（HV）`,'hv-chart-leg'],
+      ['kelly-chart','Kelly Fraction'],
+    ]) {
+      const box = chartBox(title, await hiResImg(id), legId ? _cloneLegendForPrint(legId) : null);
       if (box) wrap.appendChild(box);
     }
   }
@@ -7105,18 +7112,9 @@ function drawHVChart(xMinArg, xMaxArg) {
   }
 
   const drawFwd = showFwdRet && hasFwdRet;
+  if (!window._hvHidden) window._hvHidden = new Set();
+  const hiddenSet = window._hvHidden;
   const datasets = [
-    {
-      label: `全樣本均值 (${fullVol.toFixed(1)}%)`,
-      data: [{ x: xMin, y: fullVol }, { x: xMax, y: fullVol }],
-      yAxisID: 'yHV',
-      borderColor: '#64748b',
-      borderWidth: 1.3,
-      borderDash: [5, 4],
-      pointRadius: 0,
-      fill: false,
-      order: 10,
-    },
     ...HV_WINDOWS.map((w, wi) => ({
       label: w.label,
       data: hvSeries[wi],
@@ -7128,7 +7126,20 @@ function drawHVChart(xMinArg, xMaxArg) {
       fill: false,
       order: HV_WINDOWS.length - wi,
       spanGaps: false,
+      hidden: hiddenSet.has(wi),
     })),
+    {
+      label: `全樣本均值 (${fullVol.toFixed(1)}%)`,
+      data: [{ x: xMin, y: fullVol }, { x: xMax, y: fullVol }],
+      yAxisID: 'yHV',
+      borderColor: '#64748b',
+      borderWidth: 1.3,
+      borderDash: [5, 4],
+      pointRadius: 0,
+      fill: false,
+      order: 10,
+      hidden: hiddenSet.has(HV_WINDOWS.length),
+    },
   ];
 
   if (drawFwd) {
@@ -7145,6 +7156,7 @@ function drawHVChart(xMinArg, xMaxArg) {
       tension: 0.15,
       spanGaps: false,
       order: 20,
+      hidden: hiddenSet.has(HV_WINDOWS.length + 1),
       fill: {
         target: 'origin',
         above: 'rgba(74, 222, 128, 0.20)',
@@ -7158,22 +7170,25 @@ function drawHVChart(xMinArg, xMaxArg) {
         },
       },
     });
+  } else {
+    hiddenSet.delete(HV_WINDOWS.length + 1);
   }
 
+  const isMob = window.innerWidth <= 768;
   const scales = {
     x: {
       type: 'time',
       time: { unit: 'year', displayFormats: { year: 'yyyy' } },
       min: xMin, max: xMax, offset: false,
-      ticks: { color: _tc, maxTicksLimit: 15, source: 'auto' },
+      ticks: { color: _tc, maxRotation: 0, maxTicksLimit: isMob ? 6 : 15, source: 'auto' },
       grid: { display: false },
     },
     yHV: {
       position: 'left',
       min: 0,
-      afterFit(s) { s.width = 56; },
-      title: { display: true, text: '年化波動率 HV (%)', color: _lc, font: { size: 10 } },
-      ticks: { color: _lc, callback: v => v.toFixed(0) + '%' },
+      afterFit(s) { s.width = isMob ? 42 : 56; },
+      title: { display: !isMob, text: '年化波動率 HV (%)', color: _lc, font: { size: 10 } },
+      ticks: { color: _lc, maxTicksLimit: isMob ? 6 : 8, callback: v => v.toFixed(0) + '%' },
       grid: { color: _gc },
     },
   };
@@ -7181,9 +7196,10 @@ function drawHVChart(xMinArg, xMaxArg) {
   if (drawFwd) {
     scales.yRet = {
       position: 'right',
-      afterFit(s) { s.width = 46; },
+      afterFit(s) { s.width = isMob ? 38 : 46; },
       ticks: {
         color: _tc,
+        maxTicksLimit: isMob ? 6 : 8,
         callback: v => Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + 'k%' : Math.round(v) + '%',
       },
       grid: { drawOnChartArea: false },
@@ -7197,11 +7213,12 @@ function drawHVChart(xMinArg, xMaxArg) {
     options: {
       animation: false,
       responsive: true,
+      maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
-      layout: { padding: { right: drawFwd ? 0 : 46 } },
+      layout: { padding: { right: drawFwd ? 0 : (isMob ? 0 : 46) } },
       scales,
       plugins: {
-        legend: { labels: { color: _lc, boxWidth: 10, font: { size: 11 } } },
+        legend: { display: false },
         ...(drawFwd ? {
           annotation: {
             annotations: {
@@ -7252,6 +7269,35 @@ function drawHVChart(xMinArg, xMaxArg) {
       },
     },
   });
+
+  const legItems = [
+    ...HV_WINDOWS.map(w => ({ label: w.label, color: w.color })),
+    { label: `全樣本均值 (${fullVol.toFixed(1)}%)`, color: '#64748b', dashed: true },
+    ...(drawFwd ? [{ label: `${fwdLabel}（綠+／紅-）`, color: '#4ade80' }] : []),
+  ];
+  const syncLegend = () => renderSeriesLegend('hv-chart-leg', legItems, hiddenSet,
+    (idx) => {
+      if (hiddenSet.has(idx)) hiddenSet.delete(idx); else hiddenSet.add(idx);
+      const ch = CHARTS.hv;
+      if (ch && ch.data.datasets[idx]) {
+        const hide = hiddenSet.has(idx);
+        ch.data.datasets[idx].hidden = hide;
+        ch.setDatasetVisibility(idx, !hide);
+        ch.update();
+      }
+      syncLegend();
+    },
+    () => {
+      hiddenSet.clear();
+      const ch = CHARTS.hv;
+      if (ch) {
+        ch.data.datasets.forEach((ds, di) => { ds.hidden = false; ch.setDatasetVisibility(di, true); });
+        ch.update();
+      }
+      syncLegend();
+    }
+  );
+  syncLegend();
 }
 
 function drawKellyChart(xMinArg, xMaxArg) {
