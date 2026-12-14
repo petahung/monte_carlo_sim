@@ -11,13 +11,13 @@ A single-file, client-side Monte Carlo simulator for Nasdaq-100 (NDX) portfolios
 
 ## Features
 
-- **Bootstrap sampling** — Moving Block Bootstrap (MBB, default L=126d), Stationary Bootstrap (Politis & Romano), daily (i.i.d.), and annual block resampling from historical NDX data (1985–present)
-- **Leveraged ETFs** — synthetic NDX 2× and 3× with daily compounding, embedded borrowing cost, and expense ratio
-- **7 rebalancing strategies** — none, fixed interval, beta threshold, smart, defensive/aggressive flexible, and glide path
+- **Bootstrap sampling** — Moving Block Bootstrap (MBB, default L=126d), Stationary Bootstrap (Politis & Romano), daily (i.i.d.), and whole-calendar-year Annual Block resampling from historical NDX data (1985–present)
+- **Leveraged ETFs** — synthetic NDX 2× and 3× with daily compounding, embedded borrowing cost (`(L − 1) × r_f`), and current product expense ratio
+- **12 rebalancing strategies** — 7 static/rule-based (none, fixed interval, beta threshold, smart, defensive/aggressive flexible, glide path) + 5 causal dynamic volatility/rate strategies (Rate-Kelly, Moreira-Muir 1/σ², Lo Dual 28%/1.6×, Lo Dual 20%/1.2×, MA200 × Lo Dual), all with uniform 5 bps one-way turnover cost
 - **DCA** — periodic investment at monthly / quarterly / annual intervals
 - **Withdrawals** — fixed-rate (% p.a.) or fixed-amount periodic withdrawals
-- **Margin loan** — LTV-based monthly withdrawals with margin call liquidation
-- **Initial debt** — models mortgage / securities lending with optional forced liquidation
+- **Margin loan** — LTV-based monthly withdrawals with exact margin call liquidation
+- **Initial debt** — models mortgage / securities lending with optional forced liquidation and underwater-path tracking
 - **Historical data tab** — annual NDX returns, USD M2 supply, risk-free rate, and rolling Kelly fraction charts
 - **Comparison tab** — fan chart, box plots, and side-by-side stats for multiple configurations
 - **Export** — all tabs exportable as PNG or PDF with embedded risk disclaimer
@@ -92,29 +92,35 @@ The script merges all `Nasdaq 100 Historical Data*.csv` files, deduplicates by d
 ## Simulation Methodology
 
 ### Returns model
-Each simulation draws `N × T` daily log-returns from the historical NDX series using bootstrap resampling. Leveraged returns apply daily multiplicative leverage with:
+Each simulation draws `years × 252` daily **simple percentage returns** from the historical series using bootstrap resampling (Annual Bootstrap splices full calendar years `≥ 200` trading days intact end-to-end without 252-day truncation or wrap-around). Synthetic leveraged returns apply daily multiplicative leverage:
 
 ```
-r_2x = 2 × r_ndx − c_borrow / 252 − er_2x / 252
-r_3x = 3 × r_ndx − c_borrow / 252 − er_3x / 252
+r_2x = 2 × r_ndx − 1 × r_f / 252 − er_2x / 252
+r_3x = 3 × r_ndx − 2 × r_f / 252 − er_3x / 252
 ```
 
-Where `c_borrow` is the daily risk-free rate and `er` is the product expense ratio.
+Where `r_f` is the annualized risk-free rate and `er` is the annual product expense ratio (QLD `0.95%`, TQQQ `0.88%`).
+
+> **Model Simplifications & Disclosures**
+> - **Zero borrow spread in synthetic LETFs**: Embedded financing uses pure `r_f` without an additional swap/repo spread (real leveraged ETFs pay a financing spread above `r_f`, so simulated 2×/3× returns are slightly optimistic vs real-world execution).
+> - **Constant current expense ratio**: Current QLD (`0.95%`) / TQQQ (`0.88%`) expense ratios are backfilled across the entire 1985–present history.
+> - **Price Return vs Total Return**: Embedded NDX is Price Return (excluding ~0.6%–1.0%/yr dividends), whereas presets labeled `TR` (`S&P500 TR`, `TAIEX TR`, `0050 TR`) are Total Return.
+> - **Uniform rebalancing cost**: All rebalancing strategies (both static 2–7 and dynamic 8–12) deduct a uniform **5 bps (0.05%) one-way** transaction cost on portfolio turnover; Buy & Hold (Strategy 1) incurs zero rebalancing turnover.
 
 ### Kelly Fraction
-The rolling optimal leverage is estimated from the trailing 5-year window using the continuous Kelly criterion:
+The rolling optimal leverage is estimated over trailing 5/10/15/20-year windows using the continuous-time Kelly criterion on annualized arithmetic mean and sample variance of daily simple returns:
 
 ```
-f* = μ / σ²
+f* = (μ − r_f) / σ²
 ```
 
-where μ and σ² are the annualised mean and variance of NDX daily log-returns.
+(The Data tab chart includes a toggle to compare with/without subtracting `r_f`; Half Kelly `f*/2` sacrifices 25% of **excess** geometric growth rate `g − r_f` while halving volatility.)
 
 ---
 
 ## Rebalancing Strategies
 
-The simulator provides **7 rebalancing strategies** across 4 asset slots: 1× base index (`v0`), 2× leveraged ETF (`v1`), 3× leveraged ETF (`v2`), and cash (`v3`). Unless noted otherwise, standard rebalancing redistributes **gross asset value** (`gross = v0 + v1 + v2 + v3 = net equity + total loan balance`) according to target weights without modifying outstanding loan balances.
+The simulator provides **12 rebalancing strategies** (7 static/rule-based + 5 causal dynamic volatility/rate strategies) across 4 asset slots: 1× base index (`v0`), 2× leveraged ETF (`v1`), 3× leveraged ETF (`v2`), and cash (`v3`). Unless noted otherwise, standard rebalancing redistributes **gross asset value** (`gross = v0 + v1 + v2 + v3 = net equity + total loan balance`) according to target weights without modifying outstanding loan balances, deducting **5 bps one-way** transaction cost on turnover.
 
 ### Overview
 
@@ -123,10 +129,11 @@ The simulator provides **7 rebalancing strategies** across 4 asset slots: 1× ba
 | 1 | **None** | Never | None | Pure buy & hold baseline |
 | 2 | **Fixed Interval** | Every fixed number of trading days | Interval: Monthly (21d) / Quarterly (63d) / Semi-annual (126d) / Annual (252d, default) | Periodically resets gross assets back to initial target weights |
 | 3 | **Beta Threshold** | Live gross-asset Beta deviates beyond threshold (min 5-day cooldown) | Beta drift threshold: `0.05`–`1.00` (default `0.30`) | Rebalances only when exposure drifts significantly, reducing unnecessary turnover |
-| 4 | **Smart Rebalancing** | Year-end (every 252 trading days) | Up-year transfer ratio (`10%–100%`, default `40%`)<br>Down-year top-up ratio (`1%–10%`, default `2%`) | Locks leveraged gains into cash in up years; uses cash to buy leveraged dips in down years |
+| 4 | **Smart Rebalancing** | Year-end (every 252 trading days) | Up-year transfer ratio (`10%–100%`, default `40%`)<br>Down-year top-up ratio (`1%–10%`, default `2%`) | Locks cash-flow-clean leveraged gains into cash in up years; uses cash to buy leveraged dips in down years |
 | 5 | **Flexible — Defensive** | Year-end (every 252 trading days) | Same as Strategy 4 | Moves leveraged gains to cash in up years; sells 1× index to top up leverage in down years, **preserving the cash buffer** |
 | 6 | **Flexible — Aggressive** | Year-end (every 252 trading days) | Same as Strategy 4 | Rotates leveraged gains into 1× index in up years (maintaining Beta); tops up leverage from cash at **1.5× scale** in down years |
 | 7 | **Glide Path** | Fixed interval | End-of-horizon target allocation (must sum to 100%) & rebalancing interval (same as Strategy 2) | Linearly transitions target weights from initial allocation to final allocation over time (e.g. high leverage gradually de-risked) |
+| 8–12 | **Dynamic Volatility / Rate Top 5** | Daily (`t−1` lagged signals) when `|w_target − w_actual| ≥ δ` (default absolute Beta band `δ = 0.15×`) | Strategy-specific (`μ, k, spread, c, σ_tgt, bearMult`) + `L_max`, `δ` | Causal path-consistent dual-window HV (`max(HV21, HV125)`) and/or `^IRX` / `MA200` dynamic Beta targeting (Rate-Kelly, Moreira-Muir 1/σ², Lo Dual 28%/1.6×, Lo Dual 20%/1.2×, MA200 × Lo Dual) |
 
 ### Strategy Details
 
@@ -134,7 +141,7 @@ The simulator provides **7 rebalancing strategies** across 4 asset slots: 1× ba
    No rebalancing is performed; each position drifts purely with its own returns. Preserves full compounding of leveraged positions in sustained bull markets, but effective portfolio Beta can drift widely.
 
 2. **Fixed Interval**
-   Every 21 / 63 / 126 / 252 trading days, gross assets (`gross`) are reallocated back to the initial target weights.
+   Every 21 / 63 / 126 / 252 trading days, gross assets (`gross`) are reallocated back to the initial target weights (net of 5 bps one-way turnover cost).
 
 3. **Beta Threshold**
    Computes live gross-asset Beta daily and compares it against the initial target Beta:
@@ -148,13 +155,13 @@ The simulator provides **7 rebalancing strategies** across 4 asset slots: 1× ba
    When triggered, gross assets are reallocated back to initial target weights and the cooldown counter resets.
 
 4. **Smart Rebalancing**
-   Evaluated once at year-end (every 252 trading days) by comparing year-end leveraged value (`levNow = v1 + v2`) against year-start leveraged value (`levStart = ys1 + ys2`), then resetting the year-start baseline after adjustment:
-   - **Up year (`levNow > levStart`)**: Takes `(levNow − levStart) × gainPct` from `v1` / `v2` (proportional to their year-start shares) and moves it into **cash**.
+   Evaluated once at year-end (every 252 trading days) by comparing year-end leveraged value (`levNow = v1 + v2`) against the **cash-flow-adjusted annual cost basis** (`levStart = ys1 + ys2`, adjusted for intra-year DCA inflows, withdrawals, forced liquidations, and reinvested cash interest), then resetting the baseline after adjustment:
+   - **Up year (`levNow > levStart`)**: Takes `(levNow − levStart) × gainPct` from `v1` / `v2` (proportional to their basis shares, capped at available leveraged value) and moves it into **cash**.
    - **Down year (`levNow ≤ levStart`)**: Moves `min(gross × downPct, cash)` from **cash** into `v1` / `v2` according to their initial target ratio.
 
 5. **Flexible — Defensive**
    Prioritizes **protecting the cash buffer**, evaluated at year-end:
-   - **Up year (`levNow > levStart`)**: Computes positive gains separately (`g1 = max(0, v1 − ys1)`, `g2 = max(0, v2 − ys2)`), deducts `(g1 + g2) × gainPct` proportionally from each winning leveraged slot, and moves it into **cash**.
+   - **Up year (`levNow > levStart`)**: Computes positive gains separately against cash-flow-adjusted basis (`g1 = max(0, v1 − ys1)`, `g2 = max(0, v2 − ys2)`), deducts `(g1 + g2) × gainPct` proportionally from each winning leveraged slot, and moves it into **cash**.
    - **Down year (`levNow ≤ levStart`)**: Leaves cash untouched; instead sells `min(gross × downPct, v0)` from the **1× base index** and buys `v1` / `v2` according to their initial target ratio (requires a 1× allocation to fund top-ups).
 
 6. **Flexible — Aggressive**
@@ -210,14 +217,14 @@ Models leveraged investing funded by external borrowing, such as mortgage cash-o
   initLoanBal_t = initLoanBal_(t-1) × (1 + rf_daily + 0.02 / 252)
   ```
 - **Coexistence with Margin Loan**: If Margin Loan withdrawals are also active, `initLoanBal` and `marginLoanBal` accrue interest and are tracked independently with separate liquidation checks.
-- **Final equity & Beta reporting**: Final net equity is `max(0, gross − totalLoan)`. Results separately report **Net-Equity Beta** (`exposure / net equity`) and **Gross-Asset Beta** (`exposure / gross assets`).
+- **Final equity & Beta reporting**: Final net equity is `max(0, gross − totalLoan)`. Results separately report **Net-Equity Beta** (`exposure / net equity`, averaged strictly over positive-equity days) and **Gross-Asset Beta** (`exposure / gross assets`).
 
 ### Forced Liquidation Modes (Liquidation Toggle)
 
-| Mode | Intended Use Case | Margin Call / Deleveraging Rule | Bankruptcy Condition |
-|------|-------------------|----------------------------------|----------------------|
-| **Forced Liquidation OFF (default)** | Mortgages, personal loans, or credit lines without mark-to-market margin calls | No forced selling during drawdowns; portfolio stays invested even if net equity temporarily goes negative | Gross asset value reaches zero (`gross ≤ 0`) |
-| **Forced Liquidation ON** | Securities-backed loans or brokerage margin debt subject to LTV maintenance | Configurable **Liquidation Trigger LTV** (`0%–100%`, default `70%`). Whenever `initLoanBal > gross × liqLtv`, assets are sold proportionally to bring debt down to `90%` of the trigger limit (`repay = min(initLoanBal − maxLoan × 0.9, gross)`) | Gross assets ≤ total debt (`gross ≤ initLoanBal + marginLoanBal`, i.e. net equity ≤ 0) |
+| Mode | Intended Use Case | Margin Call / Deleveraging Rule | Bankruptcy & Survival Condition |
+|------|-------------------|----------------------------------|---------------------------------|
+| **Forced Liquidation OFF (default)** | Mortgages, personal loans, or credit lines without mark-to-market margin calls | No forced selling during drawdowns; portfolio stays invested even if net equity temporarily goes negative | Path terminates only if `gross ≤ 0`; survival requires terminal `finalTv > 0`. The UI additionally reports the fraction of paths that ever went underwater (`曾負淨值`). |
+| **Forced Liquidation ON** | Securities-backed loans or brokerage margin debt subject to LTV maintenance | Configurable **Liquidation Trigger LTV** (`0%–100%`, default `70%`). Whenever `loan > gross × liqLtv`, assets are sold proportionally to restore LTV to `r_tgt = liqLtv × 0.9` using the exact algebraic solution `repay = min((loan − gross × r_tgt) / (1 − r_tgt), gross, loan)` | Gross assets ≤ total debt (`gross ≤ initLoanBal + marginLoanBal`, i.e. net equity ≤ 0) or LTV remains above trigger after liquidation |
 
 ### Repay Initial Debt First
 
