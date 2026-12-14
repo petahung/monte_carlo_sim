@@ -3662,9 +3662,20 @@ function doAnnualRebal(s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, gainPct, downPct)
   if (s === 4) {
     if (upYear) {
       const gain = levNow - levStart;
-      const move = gain * gainPct;
-      const r3 = levStart > 0 ? ys1/levStart : 0.5;
-      v1 -= move * r3; v2 -= move * (1-r3); v3 += move;
+      const targetMove = Math.min(Math.max(0, gain * gainPct), v1 + v2);
+      const r3 = levStart > 0 ? ys1 / levStart : (levNow > 0 ? v1 / levNow : 0.5);
+      let d1 = Math.min(v1, targetMove * r3);
+      let d2 = Math.min(v2, targetMove * (1 - r3));
+      let rem = targetMove - (d1 + d2);
+      if (rem > 1e-12) {
+        const extra1 = Math.min(v1 - d1, rem);
+        d1 += extra1;
+        rem -= extra1;
+        const extra2 = Math.min(v2 - d2, rem);
+        d2 += extra2;
+      }
+      const actualMoved = d1 + d2;
+      v1 -= d1; v2 -= d2; v3 += actualMoved;
     } else {
       const move = Math.min(tv * downPct, v3);
       const r3 = alloc[1]+alloc[2] > 0 ? alloc[1]/(alloc[1]+alloc[2]) : 0.5;
@@ -3675,7 +3686,9 @@ function doAnnualRebal(s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, gainPct, downPct)
       const g1 = Math.max(0, v1-ys1), g2 = Math.max(0, v2-ys2);
       const move = (g1+g2) * gainPct;
       const share1 = g1+g2 > 0 ? g1/(g1+g2) : 0.5;
-      v1 -= move*share1; v2 -= move*(1-share1); v3 += move;
+      const d1 = Math.min(v1, move * share1);
+      const d2 = Math.min(v2, move * (1 - share1));
+      v1 -= d1; v2 -= d2; v3 += d1 + d2;
     } else {
       const move = Math.min(tv * downPct, v0);
       const r3 = alloc[1]+alloc[2] > 0 ? alloc[1]/(alloc[1]+alloc[2]) : 0.5;
@@ -3686,7 +3699,9 @@ function doAnnualRebal(s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, gainPct, downPct)
       const g1 = Math.max(0, v1-ys1), g2 = Math.max(0, v2-ys2);
       const move = (g1+g2) * gainPct;
       const share1 = g1+g2 > 0 ? g1/(g1+g2) : 0.5;
-      v1 -= move*share1; v2 -= move*(1-share1); v0 += move;
+      const d1 = Math.min(v1, move * share1);
+      const d2 = Math.min(v2, move * (1 - share1));
+      v1 -= d1; v2 -= d2; v0 += d1 + d2;
     } else {
       const move = Math.min(tv * downPct * 1.5, v3);
       const r3 = alloc[1]+alloc[2] > 0 ? alloc[1]/(alloc[1]+alloc[2]) : 0.5;
@@ -3762,6 +3777,130 @@ function applyDynamicRebal(rebal, v0, v1, v2, v3, hv21, hv125, ma200Above, rfAnn
   return [v0, v1, v2, v3, false, wTgt];
 }
 
+// Overflow-free IRR solver using log-return x = ln(1 + r), r ∈ [-0.9999, 10].
+// Returns annualized IRR in percent (e.g. 4.0 for +4%), never NaN.
+function solveIRR(cfT, cfV, nCf) {
+  let sumPos = 0, sumNeg = 0, wPosT = 0, wNegT = 0, tMax = 0;
+  for (let k = 0; k < nCf; k++) {
+    const v = cfV[k], t = cfT[k];
+    if (t > tMax) tMax = t;
+    if (v > 0) { sumPos += v; wPosT += v * t; }
+    else if (v < 0) { sumNeg -= v; wNegT -= v * t; }
+  }
+  if (sumPos <= 1e-12) return -100;
+  if (sumNeg <= 1e-12 || tMax <= 1e-12) return 0;
+
+  const X_MIN = -9.210340371976182;  // Math.log(1 - 0.9999)
+  const X_MAX =  2.3978952727983707; // Math.log(1 + 10)
+  const cfScale = Math.min(sumNeg, sumPos);
+  const tol = Math.max(1e-15, cfScale * 1e-8);
+
+  function evalF(x) {
+    let f = 0;
+    if (x >= 0) {
+      for (let k = 0; k < nCf; k++) f += cfV[k] * Math.exp(-x * cfT[k]);
+    } else {
+      for (let k = 0; k < nCf; k++) f += cfV[k] * Math.exp(x * (tMax - cfT[k]));
+    }
+    return f;
+  }
+
+  // Duration-weighted initial guess
+  const tOut = wNegT / sumNeg;
+  const tIn  = wPosT / sumPos;
+  const tDiff = tIn - tOut;
+  const tSpan = tDiff > 1e-3 ? tDiff : tMax;
+  let x0 = Math.log(sumPos / sumNeg) / tSpan;
+  if (!isFinite(x0)) x0 = 0;
+  x0 = Math.max(X_MIN, Math.min(X_MAX, x0));
+
+  // Phase 1: Newton-Raphson with bounded step (zero allocations)
+  let x = x0;
+  for (let iter = 0; iter < 25; iter++) {
+    let f = 0, df = 0;
+    if (x >= 0) {
+      for (let k = 0; k < nCf; k++) {
+        const t = cfT[k];
+        const term = cfV[k] * Math.exp(-x * t);
+        f += term;
+        df -= t * term;
+      }
+    } else {
+      for (let k = 0; k < nCf; k++) {
+        const dt = tMax - cfT[k];
+        const term = cfV[k] * Math.exp(x * dt);
+        f += term;
+        df += dt * term;
+      }
+    }
+    if (Math.abs(f) <= tol) return (Math.exp(x) - 1) * 100;
+    if (Math.abs(df) < 1e-18) break;
+    let step = f / df;
+    if (!isFinite(step)) break;
+    if (step > 2.0) step = 2.0;
+    else if (step < -2.0) step = -2.0;
+    const xNew = x - step;
+    if (!isFinite(xNew) || xNew < X_MIN || xNew > X_MAX) break;
+    if (Math.abs(xNew - x) < 1e-10) {
+      if (Math.abs(evalF(xNew)) <= tol * 100) return (Math.exp(xNew) - 1) * 100;
+      break;
+    }
+    x = xNew;
+  }
+
+  // Phase 2: Safe bracketed bisection fallback on [X_MIN, X_MAX]
+  const fLo = evalF(X_MIN);
+  const fHi = evalF(X_MAX);
+  const f0  = sumPos - sumNeg; // exact evalF(0)
+  if (Math.abs(f0) <= tol) return 0;
+
+  let lo = X_MIN, hi = X_MAX, fl = fLo;
+  if ((fLo > 0 && fHi < 0) || (fLo < 0 && fHi > 0)) {
+    if ((fLo > 0 && f0 <= 0) || (fLo < 0 && f0 >= 0)) {
+      hi = 0;
+    } else {
+      lo = 0; fl = f0;
+    }
+  } else {
+    // Grid scan to locate sign change closest to x0
+    const M = 24;
+    let bestLo = NaN, bestHi = NaN, bestFl = 0, bestDist = Infinity;
+    let prevX = X_MIN, prevF = fLo;
+    for (let i = 1; i <= M; i++) {
+      const curX = X_MIN + (X_MAX - X_MIN) * (i / M);
+      const curF = evalF(curX);
+      if (Math.abs(curF) <= tol) return (Math.exp(curX) - 1) * 100;
+      if ((prevF > 0 && curF < 0) || (prevF < 0 && curF > 0)) {
+        const dist = Math.abs(0.5 * (prevX + curX) - x0);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestLo = prevX; bestHi = curX; bestFl = prevF;
+        }
+      }
+      prevX = curX; prevF = curF;
+    }
+    if (!isFinite(bestLo)) {
+      if (fLo > 0 && fHi > 0) return (Math.exp(X_MAX) - 1) * 100;
+      return -99.99;
+    }
+    lo = bestLo; hi = bestHi; fl = bestFl;
+  }
+
+  for (let iter = 0; iter < 60; iter++) {
+    const mid = 0.5 * (lo + hi);
+    const fm = evalF(mid);
+    if (Math.abs(fm) <= tol || (hi - lo) < 1e-11) {
+      return (Math.exp(mid) - 1) * 100;
+    }
+    if ((fl > 0 && fm > 0) || (fl < 0 && fm < 0)) {
+      lo = mid; fl = fm;
+    } else {
+      hi = mid;
+    }
+  }
+  return (Math.exp(0.5 * (lo + hi)) - 1) * 100;
+}
+
 function simulateCore(p, D, onProgress) {
   const { alloc, years, numSims, sampling, blockLen, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = p;
   const { N, ndxR, rfD, rfAnnLag, ndx2lR, ndx3lR, hv21Lag, hv125Lag, ma200AboveLag, blocks } = D;
@@ -3777,6 +3916,10 @@ function simulateCore(p, D, onProgress) {
   const bufR  = isDyn ? new Float64Array(125) : null;
   const bufPx = isDyn ? new Float64Array(200) : null;
 
+  // Annual Bootstrap: restrict to full calendar years (>= 200 trading days) so short partial head/tail years aren't looped
+  const fullYearBlocks = blocks ? blocks.filter(b => (b.e - b.s) >= 200) : [];
+  const yearBlocks = fullYearBlocks.length > 0 ? fullYearBlocks : (blocks || []);
+
   const K = Math.max(1, Math.floor(days / 200));
   const T = Math.floor(days / K) + 1;
 
@@ -3787,21 +3930,38 @@ function simulateCore(p, D, onProgress) {
   const betaNetFanData= new Float64Array(TRACKS * T);
   const betaGrsFanData= new Float64Array(TRACKS * T);
 
-  const finalV    = new Float64Array(numSims);
-  const mddArr    = new Float64Array(numSims);
-  const recArr    = new Float32Array(numSims);
-  const betaArr      = new Float64Array(numSims);
-  const betaGrossArr = new Float64Array(numSims);
-  const volArr    = new Float64Array(numSims);
-  const sharpArr  = new Float64Array(numSims);
-  const meanRetArr= new Float64Array(numSims);
-  const tradesArr = new Float32Array(numSims);
-  const surv      = new Uint8Array(numSims);
+  const finalV      = new Float64Array(numSims);
+  const twrCagrArr  = new Float64Array(numSims);
+  const mwrrArr     = new Float64Array(numSims);
+  const mddArr      = new Float64Array(numSims);
+  const recArr      = new Float32Array(numSims);
+  const betaArr     = new Float64Array(numSims);
+  const betaGrossArr= new Float64Array(numSims);
+  const volArr      = new Float64Array(numSims);
+  const sharpArr    = new Float64Array(numSims);
+  const meanRetArr  = new Float64Array(numSims);
+  const tradesArr   = new Float32Array(numSims);
+  const surv        = new Uint8Array(numSims);
   const totalWdArr  = new Float64Array(numSims);
   const totalLoanArr= new Float64Array(numSims);
 
   const rfMeanAnn = rfD.reduce((a,v)=>a+v,0) / N * 252;
   const PROGRESS_INTERVAL = Math.max(1, Math.floor(numSims / 20));
+
+  // Pre-allocate cashflow buffers once for full-cashflow MWRR
+  const hasDca = !!(dca.en && dca.amt > 0);
+  const hasWd  = !!(wd.en && !mg.en && wd.val > 0);
+  const hasMg  = !!(mg.en && mg.wdAmt > 0);
+  const hasCashFlows = hasDca || hasWd || hasMg;
+  let cfT = null, cfV = null;
+  if (hasCashFlows) {
+    const dcaMax = hasDca ? Math.floor(days / Math.max(1, dca.int || 21)) : 0;
+    const wdMax  = hasWd ? (wd.type === 'pct' ? Math.ceil(days / 21) + 1 : Math.floor(days / Math.max(1, wd.int || 21))) : 0;
+    const mgMax  = hasMg ? Math.floor(days / 21) : 0;
+    const cfCap  = 2 + dcaMax + wdMax + mgMax + 4;
+    cfT = new Float64Array(cfCap);
+    cfV = new Float64Array(cfCap);
+  }
 
   function isBankrupt(g, iLB, mLB) {
     return (mg.en         && g <= mLB) ||
@@ -3816,12 +3976,14 @@ function simulateCore(p, D, onProgress) {
     let marginLoanBal = 0;
     const startAssets = initVal + initLoanBal;
     let [v0, v1, v2, v3] = alloc.map(a => a * startAssets);
-    let totalInvested = initVal;
     let cumWd = 0;
 
-    let peak = initVal;
+    // Cash-flow-clean TWR unit NAV & Welford daily return statistics
+    let nav = 1.0, navPeak = 1.0;
     let maxDD = 0, maxRec = 0;
     let inDD = false, ddStart = 0;
+    let nDays = 0, meanDaily = 0, m2Daily = 0, sumRf = 0;
+
     let betaSum = 0, betaCount = 0, betaGrossSum = 0;
     let tradeCount = 0;
     let lastDynBeta = tgtBeta;
@@ -3832,9 +3994,12 @@ function simulateCore(p, D, onProgress) {
     let ys0=v0, ys1=v1, ys2=v2, ys3=v3;
     let daysSince = 0;
 
-    const annRets = new Float64Array(years + 1);
-    let annRetCount = 0;
-    let yearStartTv = initVal;
+    let nCf = 0, wdBucketSum = 0, wdBucketWeightedT = 0;
+    if (hasCashFlows) {
+      cfT[0] = 0;
+      cfV[0] = -initVal;
+      nCf = 1;
+    }
 
     let blkSeq = null;
     if (sampling === 'block') {
@@ -3844,11 +4009,12 @@ function simulateCore(p, D, onProgress) {
     } else if (sampling === 'year') {
       blkSeq = new Int32Array(years + 1);
       for (let y = 0; y <= years; y++)
-        blkSeq[y] = Math.floor(Math.random() * blocks.length);
+        blkSeq[y] = Math.floor(Math.random() * yearBlocks.length);
     }
     let statCur = 0;
 
     let alive = true;
+    let endDay = days;
 
     for (let d = 0; d < days; d++) {
       let ri;
@@ -3866,10 +4032,13 @@ function simulateCore(p, D, onProgress) {
         ri = statCur;
       } else {
         const yi = Math.min(Math.floor(d / 252), years-1);
-        const blk = blocks[blkSeq[yi]];
+        const blk = yearBlocks[blkSeq[yi]];
         const dayInBlk = d % 252;
         ri = blk.s + (dayInBlk % (blk.e - blk.s));
       }
+
+      // Capture pre-return net equity (before dynamic rebal txCost and day's returns)
+      const tvPre = v0 + v1 + v2 + v3 - initLoanBal - marginLoanBal;
 
       // Dynamic strategies (8..12) execute BEFORE day's returns using strictly t-1 lagged path signals
       if (isDyn) {
@@ -3997,7 +4166,17 @@ function simulateCore(p, D, onProgress) {
       daysSince++;
 
       let tv = v0 + v1 + v2 + v3 - initLoanBal - marginLoanBal;
-      if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; break; }
+      if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) {
+        if (tvPre > 1e-9) {
+          const rDay = -1;
+          nDays++;
+          const delta = rDay - meanDaily;
+          meanDaily += delta / nDays;
+          m2Daily += delta * (rDay - meanDaily);
+          sumRf += rf;
+        }
+        nav = 0; maxDD = 1.0; alive = false; endDay = d + 1; break;
+      }
 
       const bGross = (v0*1 + v1*2 + v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
       betaGrossSum += bGross; betaCount++;
@@ -4029,35 +4208,99 @@ function simulateCore(p, D, onProgress) {
         tradeCount++;
       }
 
-      if (mg.en && marginLoanBal > 0) {
-        const totalAssets = v0+v1+v2+v3;
-        const maxLoan = totalAssets * mg.liqLtv;
-        if (marginLoanBal > maxLoan) {
-          const repay = Math.min(marginLoanBal - maxLoan * 0.9, totalAssets);
-          if (repay > 0) {
-            const f = repay / Math.max(totalAssets, 1e-9);
-            v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
-            v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
-            marginLoanBal -= repay;
+      // Exact forced liquidation: selling repay shrinks both loan and assets,
+      // so (loan - repay) / (assets - repay) = rTgt => repay = (loan - assets * rTgt) / (1 - rTgt).
+      if ((mg.en && marginLoanBal > 0) || (initDebt.liqEn && initLoanBal > 0)) {
+        for (let liqIter = 0; liqIter < 10; liqIter++) {
+          let didLiq = false;
+          if (mg.en && marginLoanBal > 0) {
+            const totalAssets = v0+v1+v2+v3;
+            const maxLoan = totalAssets * mg.liqLtv;
+            if (marginLoanBal > maxLoan) {
+              const rTgt = mg.liqLtv * 0.9;
+              const repay = (1 - rTgt > 1e-9)
+                ? Math.min((marginLoanBal - totalAssets * rTgt) / (1 - rTgt), totalAssets, marginLoanBal)
+                : Math.min(totalAssets, marginLoanBal);
+              if (repay > 0) {
+                const f = Math.min(1, repay / Math.max(totalAssets, 1e-9));
+                v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
+                v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
+                marginLoanBal = Math.max(0, marginLoanBal - repay);
+                didLiq = true;
+              }
+              if (marginLoanBal > (v0+v1+v2+v3) * mg.liqLtv) { alive = false; break; }
+            }
           }
-          if (marginLoanBal > (v0+v1+v2+v3) * mg.liqLtv) { alive = false; break; }
+          if (initDebt.liqEn && initLoanBal > 0) {
+            const totalAssets = v0+v1+v2+v3;
+            const maxLoan = totalAssets * initDebt.liqLtv;
+            if (initLoanBal > maxLoan) {
+              const rTgt = initDebt.liqLtv * 0.9;
+              const repay = (1 - rTgt > 1e-9)
+                ? Math.min((initLoanBal - totalAssets * rTgt) / (1 - rTgt), totalAssets, initLoanBal)
+                : Math.min(totalAssets, initLoanBal);
+              if (repay > 0) {
+                const f = Math.min(1, repay / Math.max(totalAssets, 1e-9));
+                v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
+                v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
+                initLoanBal = Math.max(0, initLoanBal - repay);
+                didLiq = true;
+              }
+              if (initLoanBal > (v0+v1+v2+v3) * initDebt.liqLtv) { alive = false; break; }
+            }
+          }
+          if (!didLiq) break;
         }
-      }
-      if (initDebt.liqEn && initLoanBal > 0) {
-        const totalAssets = v0+v1+v2+v3;
-        const maxLoan = totalAssets * initDebt.liqLtv;
-        if (initLoanBal > maxLoan) {
-          const repay = Math.min(initLoanBal - maxLoan * 0.9, totalAssets);
-          if (repay > 0) {
-            const f = repay / Math.max(totalAssets, 1e-9);
-            v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
-            v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
-            initLoanBal -= repay;
+        if (alive) {
+          const postA = v0+v1+v2+v3;
+          if ((mg.en && marginLoanBal > postA * mg.liqLtv) ||
+              (initDebt.liqEn && initLoanBal > postA * initDebt.liqLtv)) {
+            alive = false;
           }
+        }
+        if (!alive) {
+          if (tvPre > 1e-9) {
+            const rDay = -1;
+            nDays++;
+            const delta = rDay - meanDaily;
+            meanDaily += delta / nDays;
+            m2Daily += delta * (rDay - meanDaily);
+            sumRf += rf;
+          }
+          nav = 0; maxDD = 1.0; endDay = d + 1; break;
         }
       }
 
-      if (dca.en && dca.amt > 0 && (d+1) % dca.int === 0) {
+      // Cash-flow-clean daily TWR return (after returns, interest, rebal, liquidation; BEFORE DCA/wd/mg)
+      const tvPost = v0 + v1 + v2 + v3 - initLoanBal - marginLoanBal;
+      tv = tvPost;
+      const rDay = (tvPre > 1e-9 && tvPost > 0)
+        ? (tvPost / tvPre - 1)
+        : (tvPre > 1e-9 && tvPost <= 0 ? -1 : 0);
+      nav *= (1 + rDay);
+      if (nav < 0) nav = 0;
+
+      nDays++;
+      const delta = rDay - meanDaily;
+      meanDaily += delta / nDays;
+      m2Daily += delta * (rDay - meanDaily);
+      sumRf += rf;
+
+      if (nav > navPeak) {
+        if (inDD) {
+          const rec = (d - ddStart) / 21;
+          if (rec > maxRec) maxRec = rec;
+          inDD = false;
+        }
+        navPeak = nav;
+      } else if (nav < navPeak && navPeak > 0) {
+        const dd = (navPeak - nav) / navPeak;
+        if (dd > maxDD) maxDD = dd;
+        if (!inDD) { inDD = true; ddStart = d; }
+      }
+
+      // External cash flows: DCA, regular withdrawals, margin borrowings
+      if (hasDca && (d+1) % dca.int === 0) {
         let invest = dca.amt;
         if (initDebt.repayDebt && initLoanBal > 0) {
           const repaid = Math.min(invest, initLoanBal);
@@ -4071,10 +4314,12 @@ function simulateCore(p, D, onProgress) {
           v2 += invest * dcaW[2];
           v3 += invest * dcaW[3];
         }
-        totalInvested += dca.amt;
+        cfT[nCf] = (d + 1) / 252;
+        cfV[nCf] = -dca.amt;
+        nCf++;
       }
 
-      if (wd.en && !mg.en) {
+      if (hasWd) {
         let wAmt = 0;
         if (wd.type === 'pct') {
           wAmt = tv * (wd.val/100) / 252;
@@ -4086,18 +4331,35 @@ function simulateCore(p, D, onProgress) {
           if (gross > wAmt) {
             const f = wAmt / gross;
             v0*=(1-f); v1*=(1-f); v2*=(1-f); v3*=(1-f);
+            let actualInvestorWd = wAmt;
             if (initDebt.repayDebt && initLoanBal > 0) {
               const repaid = Math.min(wAmt, initLoanBal);
               initLoanBal -= repaid;
-              cumWd += wAmt - repaid;
-            } else {
-              cumWd += wAmt;
+              actualInvestorWd = wAmt - repaid;
             }
-          } else { alive = false; break; }
+            if (actualInvestorWd > 0) {
+              cumWd += actualInvestorWd;
+              if (wd.type === 'pct') {
+                wdBucketSum += actualInvestorWd;
+                wdBucketWeightedT += actualInvestorWd * ((d + 1) / 252);
+              } else {
+                cfT[nCf] = (d + 1) / 252;
+                cfV[nCf] = actualInvestorWd;
+                nCf++;
+              }
+            }
+          } else { alive = false; endDay = d + 1; break; }
+        }
+        if (wd.type === 'pct' && (d + 1) % 21 === 0 && wdBucketSum > 0) {
+          cfT[nCf] = wdBucketWeightedT / wdBucketSum;
+          cfV[nCf] = wdBucketSum;
+          nCf++;
+          wdBucketSum = 0;
+          wdBucketWeightedT = 0;
         }
       }
 
-      if (mg.en && mg.wdAmt > 0 && (d+1) % 21 === 0) {
+      if (hasMg && (d+1) % 21 === 0) {
         if (initDebt.repayDebt && initLoanBal > 0) {
           const repay = Math.min(mg.wdAmt, initLoanBal);
           const gross = v0+v1+v2+v3;
@@ -4111,25 +4373,17 @@ function simulateCore(p, D, onProgress) {
           const canBorrow = Math.max(0, maxLoan - marginLoanBal);
           const borrow = Math.min(mg.wdAmt, canBorrow);
           marginLoanBal += borrow;
-          cumWd += borrow;
+          if (borrow > 0) {
+            cumWd += borrow;
+            cfT[nCf] = (d + 1) / 252;
+            cfV[nCf] = borrow;
+            nCf++;
+          }
         }
       }
 
       tv = v0+v1+v2+v3 - initLoanBal - marginLoanBal;
-      if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; break; }
-
-      if (tv > peak) {
-        if (inDD) {
-          const rec = (d - ddStart) / 21;
-          if (rec > maxRec) maxRec = rec;
-          inDD = false;
-        }
-        peak = tv;
-      } else {
-        const dd = (peak - tv) / peak;
-        if (dd > maxDD) maxDD = dd;
-        if (!inDD) { inDD = true; ddStart = d; }
-      }
+      if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; endDay = d + 1; break; }
 
       if (s < TRACKS && d % K === 0) {
         const ti = Math.floor(d/K);
@@ -4139,34 +4393,47 @@ function simulateCore(p, D, onProgress) {
         betaNetFanData[s * T + ti]= tv > 0 ? (v0*1+v1*2+v2*3) / tv : NaN;
         betaGrsFanData[s * T + ti]= (v0*1+v1*2+v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
       }
-
-      if ((d+1) % 252 === 0 && yearStartTv > 0) {
-        annRets[annRetCount++] = tv / yearStartTv - 1;
-        yearStartTv = tv;
-      }
     }
 
+    if (!alive) maxDD = 1.0;
+
     const finalTv = alive ? Math.max(0, v0+v1+v2+v3-initLoanBal-marginLoanBal) : 0;
+    const twrCagr = (alive && nav > 0) ? (Math.pow(nav, 1 / years) - 1) * 100 : -100;
 
-    const nY = annRetCount;
-    let sumR = 0;
-    for (let i = 0; i < nY; i++) sumR += annRets[i];
-    const meanR = nY > 0 ? sumR / nY : 0;
-    let varR = 0;
-    for (let i = 0; i < nY; i++) { const d2 = annRets[i]-meanR; varR += d2*d2; }
-    const vol    = nY > 1 ? Math.sqrt(varR / (nY-1)) : 0;
-    const sharpe = vol > 0 ? (meanR - rfMeanAnn) / vol : 0;
+    let mwrr;
+    if (!hasCashFlows) {
+      mwrr = (alive && finalTv > 0) ? (Math.pow(finalTv / initVal, 1 / years) - 1) * 100 : -100;
+    } else {
+      if (wdBucketSum > 0) {
+        cfT[nCf] = wdBucketWeightedT / wdBucketSum;
+        cfV[nCf] = wdBucketSum;
+        nCf++;
+      }
+      if (finalTv > 0) {
+        cfT[nCf] = alive ? years : endDay / 252;
+        cfV[nCf] = finalTv;
+        nCf++;
+      }
+      mwrr = solveIRR(cfT, cfV, nCf);
+    }
 
-    finalV[s]     = finalTv;
-    mddArr[s]     = maxDD;
-    recArr[s]     = maxRec;
+    const vol    = nDays > 1 ? Math.sqrt((Math.max(0, m2Daily) / (nDays - 1)) * 252) : 0;
+    const meanR  = nDays > 0 ? meanDaily * 252 : 0;
+    const meanRf = nDays > 0 ? sumRf / nDays : rfMeanAnn / 252;
+    const sharpe = vol > 1e-9 ? ((meanDaily - meanRf) * 252) / vol : 0;
+
+    finalV[s]       = finalTv;
+    twrCagrArr[s]   = twrCagr;
+    mwrrArr[s]      = mwrr;
+    mddArr[s]       = maxDD;
+    recArr[s]       = maxRec;
     betaArr[s]      = betaCount > 0 ? betaSum/betaCount : 0;
     betaGrossArr[s] = betaCount > 0 ? betaGrossSum/betaCount : 0;
-    volArr[s]     = vol;
-    sharpArr[s]   = sharpe;
-    meanRetArr[s] = meanR;
-    tradesArr[s]  = years > 0 ? tradeCount / years : 0;
-    surv[s]       = alive ? 1 : 0;
+    volArr[s]       = vol;
+    sharpArr[s]     = sharpe;
+    meanRetArr[s]   = meanR;
+    tradesArr[s]    = years > 0 ? tradeCount / years : 0;
+    surv[s]         = (alive && finalTv > 0) ? 1 : 0;
 
     if (s < TRACKS) {
       const ftvN = Math.max(finalTv, 0);
@@ -4181,7 +4448,7 @@ function simulateCore(p, D, onProgress) {
     totalLoanArr[s] = initLoanBal + marginLoanBal;
   }
 
-  return { finalV, mddArr, recArr, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, tradesArr, surv,
+  return { finalV, twrCagrArr, mwrrArr, mddArr, recArr, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, tradesArr, surv,
            fanData, wdFanData, loanFanData, betaNetFanData, betaGrsFanData, totalWdArr, totalLoanArr,
            T, K, days, years, p,
            survRate: surv.reduce((a,b)=>a+b,0)/numSims };
@@ -4194,6 +4461,7 @@ const _WORKER_CODE = [
   betaToAlloc.toString(),
   computeDynamicTargetBeta.toString(),
   applyDynamicRebal.toString(),
+  solveIRR.toString(),
   simulateCore.toString(),
   `self.onmessage = function(e) {
     const { type, params, dataset } = e.data;
@@ -4212,7 +4480,8 @@ const _WORKER_CODE = [
     };
     const result = simulateCore(params, D, pct => self.postMessage({ type: 'progress', pct }));
     const transfers = [
-      result.finalV.buffer, result.mddArr.buffer, result.recArr.buffer,
+      result.finalV.buffer, result.twrCagrArr.buffer, result.mwrrArr.buffer,
+      result.mddArr.buffer, result.recArr.buffer,
       result.betaArr.buffer, result.betaGrossArr.buffer, result.volArr.buffer,
       result.sharpArr.buffer, result.meanRetArr.buffer, result.tradesArr.buffer, result.surv.buffer,
       result.fanData.buffer, result.wdFanData.buffer, result.loanFanData.buffer,
@@ -4286,6 +4555,8 @@ async function doRun() {
 
       const res = e.data.result;
       res.finalV         = new Float64Array(res.finalV.buffer ?? res.finalV);
+      res.twrCagrArr     = new Float64Array(res.twrCagrArr.buffer ?? res.twrCagrArr);
+      res.mwrrArr        = new Float64Array(res.mwrrArr.buffer ?? res.mwrrArr);
       res.mddArr         = new Float64Array(res.mddArr.buffer ?? res.mddArr);
       res.recArr         = new Float32Array(res.recArr.buffer ?? res.recArr);
       res.betaArr        = new Float64Array(res.betaArr.buffer ?? res.betaArr);
@@ -4364,12 +4635,9 @@ function renderResults(res) {
   document.getElementById('res-title').textContent =
     `${allocLabel(p)} ｜ ${p.years} 年 ｜ ${p.numSims.toLocaleString()} 次 ｜ ${samplingLabel(p)} ｜ ${rebalLabel(p)}`;
 
-  // Derived arrays — clamp extreme/NaN values so stats display correctly
-  const cagrArr = Float64Array.from(finalV, v => {
-    if (!isFinite(v) || isNaN(v)) return v > 0 ? 9999 : -100;
-    return v > 0 ? (Math.pow(v/init, 1/years)-1)*100 : -100;
-  });
-  const mwrrArr    = computeMWRR(finalV, p);
+  // Derived arrays — use cash-flow-clean TWR CAGR & full-cashflow MWRR from simulateCore
+  const cagrArr = cagrOf(res, p);
+  const mwrrArr = computeMWRR(res, p);
   const mulArr     = Float64Array.from(finalV, v =>
     isFinite(v) && !isNaN(v) ? v/init : (v > 0 ? 1e6 : 0));
   const volPctArr  = Float64Array.from(volArr,     v => v*100);
@@ -4496,14 +4764,53 @@ function computeHistPaths(p, useGrossAsset, T, K) {
         v0=r[0];v1=r[1];v2=r[2];v3=r[3];ys0=v0;ys1=v1;ys2=v2;ys3=v3;
       }
 
-      if (mg.en&&marginLoanBal>0) {
-        const ta=v0+v1+v2+v3,ml=ta*mg.liqLtv;
-        if(marginLoanBal>ml){const rep=Math.min(marginLoanBal-ml*0.9,ta);if(rep>0){const f=rep/Math.max(ta,1e-9);v0=Math.max(0,v0*(1-f));v1=Math.max(0,v1*(1-f));v2=Math.max(0,v2*(1-f));v3=Math.max(0,v3*(1-f));marginLoanBal-=rep;}
-          if(marginLoanBal>(v0+v1+v2+v3)*mg.liqLtv){alive=false;break;}}
-      }
-      if (initDebt.liqEn&&initLoanBal>0) {
-        const ta=v0+v1+v2+v3,ml=ta*initDebt.liqLtv;
-        if(initLoanBal>ml){const rep=Math.min(initLoanBal-ml*0.9,ta);if(rep>0){const f=rep/Math.max(ta,1e-9);v0=Math.max(0,v0*(1-f));v1=Math.max(0,v1*(1-f));v2=Math.max(0,v2*(1-f));v3=Math.max(0,v3*(1-f));initLoanBal-=rep;}}
+      if ((mg.en && marginLoanBal > 0) || (initDebt.liqEn && initLoanBal > 0)) {
+        for (let liqIter = 0; liqIter < 10; liqIter++) {
+          let didLiq = false;
+          if (mg.en && marginLoanBal > 0) {
+            const ta = v0+v1+v2+v3, ml = ta * mg.liqLtv;
+            if (marginLoanBal > ml) {
+              const rTgt = mg.liqLtv * 0.9;
+              const rep = (1 - rTgt > 1e-9)
+                ? Math.min((marginLoanBal - ta * rTgt) / (1 - rTgt), ta, marginLoanBal)
+                : Math.min(ta, marginLoanBal);
+              if (rep > 0) {
+                const f = Math.min(1, rep / Math.max(ta, 1e-9));
+                v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
+                v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
+                marginLoanBal = Math.max(0, marginLoanBal - rep);
+                didLiq = true;
+              }
+              if (marginLoanBal > (v0+v1+v2+v3) * mg.liqLtv) { alive = false; break; }
+            }
+          }
+          if (initDebt.liqEn && initLoanBal > 0) {
+            const ta = v0+v1+v2+v3, ml = ta * initDebt.liqLtv;
+            if (initLoanBal > ml) {
+              const rTgt = initDebt.liqLtv * 0.9;
+              const rep = (1 - rTgt > 1e-9)
+                ? Math.min((initLoanBal - ta * rTgt) / (1 - rTgt), ta, initLoanBal)
+                : Math.min(ta, initLoanBal);
+              if (rep > 0) {
+                const f = Math.min(1, rep / Math.max(ta, 1e-9));
+                v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
+                v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
+                initLoanBal = Math.max(0, initLoanBal - rep);
+                didLiq = true;
+              }
+              if (initLoanBal > (v0+v1+v2+v3) * initDebt.liqLtv) { alive = false; break; }
+            }
+          }
+          if (!didLiq) break;
+        }
+        if (alive) {
+          const postA = v0+v1+v2+v3;
+          if ((mg.en && marginLoanBal > postA * mg.liqLtv) ||
+              (initDebt.liqEn && initLoanBal > postA * initDebt.liqLtv)) {
+            alive = false;
+          }
+        }
+        if (!alive) break;
       }
 
       if (dca.en&&dca.amt>0&&(d+1)%dca.int===0){
@@ -5283,7 +5590,7 @@ function renderCompTable(all) {
   // Cache MWRR per result object so computeMWRR runs once per scenario
   const _mwrrCache = new Map();
   const mwrrOf2 = (r, p) => {
-    if (!_mwrrCache.has(r)) _mwrrCache.set(r, computeMWRR(r.finalV, p));
+    if (!_mwrrCache.has(r)) _mwrrCache.set(r, computeMWRR(r, p));
     return _mwrrCache.get(r);
   };
 
@@ -5293,9 +5600,9 @@ function renderCompTable(all) {
     { n:'策略',            fn:(r,p)=>STRATEGY_NAMES[p.rebal.s] || `S${p.rebal.s}` },
     { n:'取樣方式',        fn:(r,p)=>samplingLabel(p) },
     { n:'存活率',          fn:r=>fp(r.survRate*100,1), cls:r=>r.survRate>=0.9?'ok':r.survRate>=0.7?'warn':'err' },
-    { n:'CAGR P10',        fn:(r,p)=>{ const c=cagrOf(r.finalV,p); return fp(pct(c,10)); } },
-    { n:'CAGR 中位',       fn:(r,p)=>{ const c=cagrOf(r.finalV,p); return fp(pct(c,50)); } },
-    { n:'CAGR P90',        fn:(r,p)=>{ const c=cagrOf(r.finalV,p); return fp(pct(c,90)); } },
+    { n:'CAGR P10',        fn:(r,p)=>{ const c=cagrOf(r,p); return fp(pct(c,10)); } },
+    { n:'CAGR 中位',       fn:(r,p)=>{ const c=cagrOf(r,p); return fp(pct(c,50)); } },
+    { n:'CAGR P90',        fn:(r,p)=>{ const c=cagrOf(r,p); return fp(pct(c,90)); } },
     { n:'MWRR P10',        fn:(r,p)=>fp(pct(mwrrOf2(r,p),10)) },
     { n:'MWRR 中位',       fn:(r,p)=>fp(pct(mwrrOf2(r,p),50)) },
     { n:'MWRR P90',        fn:(r,p)=>fp(pct(mwrrOf2(r,p),90)) },
@@ -5333,57 +5640,49 @@ function renderCompTable(all) {
   document.getElementById('comp-results').innerHTML = html;
 }
 
-function cagrOf(finalV, p) {
-  return Float64Array.from(finalV, v=> v>0?(Math.pow(v/p.initVal,1/p.years)-1)*100:-100);
+function cagrOf(src, p) {
+  if (src && src.twrCagrArr) return src.twrCagrArr;
+  const finalV = (src && src.finalV) ? src.finalV : src;
+  return Float64Array.from(finalV, v => {
+    if (!isFinite(v) || isNaN(v)) return v > 0 ? 9999 : -100;
+    return v > 0 ? (Math.pow(v / p.initVal, 1 / p.years) - 1) * 100 : -100;
+  });
 }
 
-// Money-Weighted Rate of Return (IRR of all cash flows)
-// Cash-flow convention: contributions negative, terminal value positive.
-// Accounts for DCA timing; withdrawals reduce finalV (already reflected in net assets).
-function computeMWRR(finalV, p) {
+// Money-Weighted Rate of Return (IRR of all cash flows: initial capital, DCA, withdrawals, margin borrowings, terminal value).
+// Uses precomputed full-cashflow res.mwrrArr from simulateCore when available; falls back to DCA-only solveIRR for raw finalV arrays.
+function computeMWRR(src, p) {
+  if (src && src.mwrrArr) return src.mwrrArr;
+  const finalV = (src && src.finalV) ? src.finalV : src;
   const { years, initVal, dca } = p;
   const numSims = finalV.length;
   const result = new Float64Array(numSims);
 
   if (!dca.en || dca.amt <= 0) {
-    // No DCA → MWRR collapses to CAGR
     for (let s = 0; s < numSims; s++)
       result[s] = finalV[s] > 0 ? (Math.pow(finalV[s] / initVal, 1 / years) - 1) * 100 : -100;
     return result;
   }
 
   const days = years * 252;
-  // Build DCA time-points (in years) for each contribution
-  const dcaTimes = [];
-  for (let d = dca.int; d <= days; d += dca.int) dcaTimes.push(d / 252);
-  const nDca = dcaTimes.length;
+  const dcaInt = Math.max(1, dca.int || 21);
+  const nDca = Math.floor(days / dcaInt);
+  const cfT = new Float64Array(nDca + 2);
+  const cfV = new Float64Array(nDca + 2);
+  cfT[0] = 0; cfV[0] = -initVal;
+  let idx = 1;
+  for (let d = dcaInt; d <= days; d += dcaInt) {
+    cfT[idx] = d / 252;
+    cfV[idx] = -dca.amt;
+    idx++;
+  }
 
   for (let s = 0; s < numSims; s++) {
     const fv = finalV[s];
     if (fv <= 0) { result[s] = -100; continue; }
-
-    // Initial guess: CAGR on total invested
-    let r = Math.pow(fv / (initVal + nDca * dca.amt), 1 / years) - 1;
-    if (!isFinite(r)) r = 0;
-
-    // Newton-Raphson (≤30 iterations)
-    for (let iter = 0; iter < 30; iter++) {
-      const rp1 = 1 + r;
-      if (rp1 <= 0) { r = -0.9999; break; }
-      let npv  = -initVal + fv * Math.pow(rp1, -years);
-      let dnpv = -fv * years * Math.pow(rp1, -years - 1);
-      for (let k = 0; k < nDca; k++) {
-        const t = dcaTimes[k];
-        const d = Math.pow(rp1, -t);
-        npv  -= dca.amt * d;
-        dnpv += dca.amt * t * d / rp1;
-      }
-      if (Math.abs(npv) < initVal * 1e-7 || Math.abs(dnpv) < 1e-14) break;
-      r -= npv / dnpv;
-      if (r < -0.9999) { r = -0.9999; break; }
-      if (r > 100) { r = 100; break; }
-    }
-    result[s] = r * 100;
+    cfT[idx] = years;
+    cfV[idx] = fv;
+    result[s] = solveIRR(cfT, cfV, idx + 1);
   }
   return result;
 }
@@ -5690,8 +5989,8 @@ function drawCompBoxPlots(all) {
   }
 
   // Precompute all metrics once
-  const cagrArrays   = all.map(({res, p}) => cagrOf(res.finalV, p));
-  const mwrrArrays   = all.map(({res, p}) => computeMWRR(res.finalV, p));
+  const cagrArrays   = all.map(({res, p}) => cagrOf(res, p));
+  const mwrrArrays   = all.map(({res, p}) => computeMWRR(res, p));
   const mddArrays    = all.map(({res}) => Float64Array.from(res.mddArr, v => -v * 100));
   const recArrays    = all.map(({res}) => Float64Array.from(res.recArr, v => v));
   const sharpeArrays = all.map(({res}) => res.sharpArr);
@@ -6240,7 +6539,7 @@ async function doClassicRun() {
 function renderClassicTable(all) {
   const _mwrrCache = new Map();
   const mwrrOf2 = (r, p) => {
-    if (!_mwrrCache.has(r)) _mwrrCache.set(r, computeMWRR(r.finalV, p));
+    if (!_mwrrCache.has(r)) _mwrrCache.set(r, computeMWRR(r, p));
     return _mwrrCache.get(r);
   };
 
@@ -6253,9 +6552,9 @@ function renderClassicTable(all) {
     { n:'歷史平均 Beta',        fn:x=>x.hist ? f2(x.hist.avgBeta, 2) : '—' },
     { n:'歷史年調倉次數',       fn:x=>x.hist ? f2(x.hist.tradesPerYr, 1)+'次/年' : '—' },
     { n:'MC 存活率',           fn:x=>fp(x.res.survRate*100,1), cls:x=>x.res.survRate>=0.9?'ok':x.res.survRate>=0.7?'warn':'err' },
-    { n:'MC CAGR P5（保底）',  fn:x=>fp(pct(cagrOf(x.res.finalV, x.p), 5)) },
-    { n:'MC CAGR 中位 (P50)',  fn:x=>fp(pct(cagrOf(x.res.finalV, x.p), 50)) },
-    { n:'MC CAGR P95',         fn:x=>fp(pct(cagrOf(x.res.finalV, x.p), 95)) },
+    { n:'MC CAGR P5（保底）',  fn:x=>fp(pct(cagrOf(x.res, x.p), 5)) },
+    { n:'MC CAGR 中位 (P50)',  fn:x=>fp(pct(cagrOf(x.res, x.p), 50)) },
+    { n:'MC CAGR P95',         fn:x=>fp(pct(cagrOf(x.res, x.p), 95)) },
     { n:'MC MWRR 中位',        fn:x=>fp(pct(mwrrOf2(x.res, x.p), 50)) },
     { n:'MC 年化波動 中位',    fn:x=>fp(pct(Float64Array.from(x.res.volArr, v=>v*100), 50)) },
     { n:'MC Sharpe 中位',      fn:x=>f2(pct(x.res.sharpArr, 50), 2) },
@@ -6442,8 +6741,8 @@ function drawClassicBoxPlots(all) {
     return out;
   }
 
-  const cagrArrays   = all.map(({ res, p }) => cagrOf(res.finalV, p));
-  const mwrrArrays   = all.map(({ res, p }) => computeMWRR(res.finalV, p));
+  const cagrArrays   = all.map(({ res, p }) => cagrOf(res, p));
+  const mwrrArrays   = all.map(({ res, p }) => computeMWRR(res, p));
   const mddArrays    = all.map(({ res }) => Float64Array.from(res.mddArr, v => -v * 100));
   const recArrays    = all.map(({ res }) => Float64Array.from(res.recArr, v => v));
   const sharpeArrays = all.map(({ res }) => res.sharpArr);
@@ -7953,9 +8252,8 @@ async function askAI(tabId) {
   } else if (tabId === 'res' && lastResult) {
     const { finalV, mddArr, volArr, sharpArr, survRate, years, p } = lastResult;
     const init = p.initVal;
-    const cagrArr = Float64Array.from(finalV, v =>
-      (!isFinite(v)||isNaN(v)) ? (v>0?9999:-100) : v>0?(Math.pow(v/init,1/years)-1)*100:-100);
-    const mwrrArr = computeMWRR(finalV, p);
+    const cagrArr = cagrOf(lastResult, p);
+    const mwrrArr = computeMWRR(lastResult, p);
     const mulArr  = Float64Array.from(finalV, v =>
       isFinite(v)&&!isNaN(v) ? v/init : (v>0?1e6:0));
     const volPct  = Float64Array.from(volArr, v => v*100);
