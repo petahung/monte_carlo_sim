@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>從隨機微積分到動態風險控制：量化金融的數學直覺與實戰推導</title>
+<style>
+  @page {
+    size: A4;
+    margin: 20mm 18mm 20mm 18mm;
+    @top-left {
+      content: "量化金融的數學直覺與實戰推導";
+      font-family: "Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans", sans-serif;
+      font-size: 8.5pt;
+      color: #64748b;
+    }
+    @top-right {
+      content: "從隨機微積分到動態風險控制";
+      font-family: "Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans", sans-serif;
+      font-size: 8.5pt;
+      color: #64748b;
+    }
+    @bottom-center {
+      content: "— " counter(page) " —";
+      font-family: "Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans", sans-serif;
+      font-size: 9pt;
+      color: #475569;
+    }
+  }
+
+  @page :first {
+    margin: 0;
+    @top-left { content: none; }
+    @top-right { content: none; }
+    @bottom-center { content: none; }
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    font-family: "Noto Sans CJK TC", "Noto Sans CJK JP", "Microsoft JhengHei", "PingFang TC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.75;
+    color: #1e293b;
+    background-color: #f1f5f9;
+    margin: 0;
+    padding: 30px 16px;
+    font-size: 10.5pt;
+  }
+
+  .book-wrapper {
+    max-width: 860px;
+    margin: 0 auto;
+    background: #ffffff;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .cover-page {
+    padding: 72px 60px;
+    min-height: 620px;
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #0f4c81 100%);
+    color: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .toc-page, .preface-page, .chapter {
+    padding: 46px 60px;
+    border-top: 1px solid #e2e8f0;
+  }
+
+  @media print {
+    body {
+      background-color: #ffffff;
+      padding: 0;
+    }
+    .book-wrapper {
+      width: 100%;
+      max-width: none;
+      box-shadow: none;
+      border-radius: 0;
+    }
+    .cover-page {
+      page-break-after: always;
+      width: 210mm;
+      height: 297mm;
+      padding: 28mm 22mm;
+    }
+    .toc-page {
+      page-break-after: always;
+      padding: 0;
+      border-top: none;
+    }
+    .preface-page {
+      page-break-after: always;
+      padding: 0;
+      border-top: none;
+    }
+    .chapter {
+      page-break-before: always;
+      padding: 0;
+      border-top: none;
+    }
+    .chapter.first-chapter {
+      page-break-before: auto;
+    }
+  }
+
+  /* Cover Design */
+  .cover-badge {
+    display: inline-block;
+    border: 1px solid rgba(148, 163, 184, 0.5);
+    color: #93c5fd;
+    padding: 6px 14px;
+    font-size: 9pt;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    border-radius: 4px;
+    margin-bottom: 24px;
+  }
+
+  .cover-title {
+    font-family: "Noto Serif CJK TC", "Noto Serif CJK JP", "Noto Serif", Georgia, serif;
+    font-size: 28pt;
+    font-weight: 700;
+    line-height: 1.35;
+    margin: 0 0 18px 0;
+    color: #ffffff;
+  }
+
+  .cover-subtitle {
+    font-size: 12pt;
+    line-height: 1.65;
+    color: #cbd5e1;
+    font-weight: 400;
+    margin: 0 0 36px 0;
+    max-width: 580px;
+  }
+
+  .cover-divider {
+    width: 72px;
+    height: 4px;
+    background-color: #38bdf8;
+    margin: 24px 0;
+  }
+
+  .cover-topics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px 24px;
+    margin-top: 20px;
+    font-size: 9.5pt;
+    color: #e2e8f0;
+  }
+
+  .cover-topic-item {
+    border-left: 2px solid #38bdf8;
+    padding-left: 10px;
+  }
+
+  .cover-footer {
+    border-top: 1px solid rgba(148, 163, 184, 0.3);
+    padding-top: 16px;
+    font-size: 9pt;
+    color: #94a3b8;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* Table of Contents */
+  .toc-title {
+    font-family: "Noto Serif CJK TC", "Noto Serif CJK JP", "Noto Serif", Georgia, serif;
+    font-size: 18pt;
+    color: #0f172a;
+    border-bottom: 2px solid #0f172a;
+    padding-bottom: 8px;
+    margin: 0 0 18px 0;
+  }
+
+  .toc-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .toc-item {
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px dashed #cbd5e1;
+  }
+
+  .toc-item a {
+    text-decoration: none;
+    color: inherit;
+    display: block;
+  }
+
+  .toc-item a:hover .toc-ch-name {
+    color: #0284c7;
+  }
+
+  .toc-ch-num {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #0284c7;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+
+  .toc-ch-name {
+    font-size: 12pt;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 2px 0;
+    transition: color 0.15s ease;
+  }
+
+  .toc-ch-desc {
+    font-size: 9.2pt;
+    color: #475569;
+    line-height: 1.5;
+  }
+
+  .roadmap-box {
+    margin-top: 18px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-left: 4px solid #0284c7;
+    padding: 14px 16px;
+    border-radius: 4px;
+    page-break-inside: avoid;
+  }
+
+  .roadmap-box h4 {
+    margin: 0 0 6px 0;
+    color: #0f172a;
+    font-size: 10pt;
+  }
+
+  .roadmap-box p {
+    margin: 0;
+    font-size: 9.2pt;
+    color: #334155;
+    line-height: 1.6;
+  }
+
+  /* Chapters & Preface */
+  .chapter-header {
+    margin-bottom: 20px;
+    border-bottom: 2px solid #e2e8f0;
+    padding-bottom: 10px;
+  }
+
+  .chapter-label {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #0284c7;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+  }
+
+  h1.chapter-title {
+    font-family: "Noto Serif CJK TC", "Noto Serif CJK JP", "Noto Serif", Georgia, serif;
+    font-size: 18.5pt;
+    color: #0f172a;
+    margin: 4px 0 0 0;
+    line-height: 1.3;
+  }
+
+  h2 {
+    font-size: 12.5pt;
+    color: #0f172a;
+    margin-top: 22px;
+    margin-bottom: 8px;
+    border-left: 4px solid #0284c7;
+    padding-left: 10px;
+    page-break-after: avoid;
+  }
+
+  p {
+    margin: 0 0 11px 0;
+    text-align: justify;
+  }
+
+  ul, ol {
+    margin: 0 0 13px 0;
+    padding-left: 22px;
+  }
+
+  li {
+    margin-bottom: 6px;
+  }
+
+  /* Native Typography for Math Formulas */
+  .math-block {
+    background-color: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 12px 16px;
+    margin: 13px 0;
+    text-align: center;
+    font-family: "Noto Serif", "Noto Serif CJK TC", Georgia, serif;
+    font-size: 11pt;
+    color: #0f172a;
+    page-break-inside: avoid;
+    overflow-x: auto;
+  }
+
+  .m {
+    font-family: "Noto Serif", Georgia, serif;
+    font-style: italic;
+  }
+
+  .m-rm {
+    font-family: "Noto Serif", "Noto Serif CJK TC", Georgia, serif;
+    font-style: normal;
+  }
+
+  .frac {
+    display: inline-table;
+    vertical-align: middle;
+    border-collapse: collapse;
+    text-align: center;
+    margin: 0 3px;
+    font-size: 0.92em;
+    line-height: 1.18;
+    width: auto !important;
+  }
+
+  .frac > span.num {
+    display: table-row;
+  }
+
+  .frac > span.num > span {
+    display: table-cell;
+    border-bottom: 1px solid #0f172a;
+    padding: 0 5px 2px 5px;
+    white-space: nowrap;
+  }
+
+  .frac > span.den {
+    display: table-row;
+  }
+
+  .frac > span.den > span {
+    display: table-cell;
+    padding: 2px 5px 0 5px;
+    white-space: nowrap;
+  }
+
+  .rad {
+    white-space: nowrap;
+  }
+
+  .rad-over {
+    border-top: 1px solid #0f172a;
+    padding: 0 2px;
+  }
+
+  .under-box {
+    display: inline-table;
+    vertical-align: top;
+    border-collapse: collapse;
+    text-align: center;
+    margin: 0 3px;
+    width: auto !important;
+  }
+
+  .under-top {
+    display: table-row;
+  }
+
+  .under-top > span {
+    display: table-cell;
+    padding-bottom: 3px;
+    white-space: nowrap;
+  }
+
+  .under-bot {
+    display: table-row;
+  }
+
+  .under-bot > span {
+    display: table-cell;
+    border-top: 1.5px solid #64748b;
+    padding-top: 2px;
+    font-size: 8.5pt;
+    font-family: "Noto Sans CJK TC", sans-serif;
+    font-style: normal;
+    color: #475569;
+    white-space: nowrap;
+  }
+
+  .callout {
+    background-color: #f0f9ff;
+    border-left: 4px solid #0284c7;
+    padding: 13px 16px;
+    margin: 14px 0;
+    border-radius: 0 6px 6px 0;
+    page-break-inside: avoid;
+  }
+
+  .callout-warn {
+    background-color: #fffbeb;
+    border-left: 4px solid #d97706;
+    padding: 13px 16px;
+    margin: 14px 0;
+    border-radius: 0 6px 6px 0;
+    page-break-inside: avoid;
+  }
+
+  .callout-title {
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 5px;
+    display: block;
+    font-size: 9.8pt;
+  }
+
+  table.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+    font-size: 9.3pt;
+    page-break-inside: avoid;
+  }
+
+  table.data-table th {
+    background-color: #0f172a;
+    color: #ffffff;
+    text-align: left;
+    padding: 8px 11px;
+    font-weight: 600;
+  }
+
+  table.data-table td {
+    border-bottom: 1px solid #cbd5e1;
+    padding: 8px 11px;
+    vertical-align: middle;
+  }
+
+  table.data-table tr:nth-child(even) td {
+    background-color: #f8fafc;
+  }
+</style>
+</head>
+<body>
+<div class="book-wrapper">
+
+  <!-- COVER PAGE -->
+  <section class="cover-page">
+    <div>
+      <div class="cover-badge">QUANTITATIVE FINANCE PRIMER</div>
+      <h1 class="cover-title">從隨機微積分到動態風險控制</h1>
+      <p class="cover-subtitle">量化金融的數學直覺與實戰推導——串聯布朗運動、Itô's Lemma、凱利準則、Black-Scholes 定價與卡爾曼濾波器的核心邏輯</p>
+      <div class="cover-divider"></div>
+      <div class="cover-topics">
+        <div class="cover-topic-item"><strong>Preface</strong><br>跨越資訊落差的認知不對稱優勢</div>
+        <div class="cover-topic-item"><strong>Chapter 01</strong><br>布朗運動與股市日報酬</div>
+        <div class="cover-topic-item"><strong>Chapter 02</strong><br>Itô's Lemma（伊藤引理）</div>
+        <div class="cover-topic-item"><strong>Chapter 03</strong><br>連續時間凱利準則證明</div>
+        <div class="cover-topic-item"><strong>Chapter 04</strong><br>Black-Scholes 定價推導</div>
+        <div class="cover-topic-item"><strong>Chapter 05</strong><br>貝氏定理與卡爾曼濾波器</div>
+      </div>
+    </div>
+    <div class="cover-footer">
+      <span>基礎微積分與機率直覺導讀版</span>
+      <span>2026 Edition</span>
+    </div>
+  </section>
+
+  <!-- TABLE OF CONTENTS -->
+  <section class="toc-page">
+    <h2 class="toc-title" style="border-left:none; padding-left:0;">目錄與全書邏輯脈絡</h2>
+    <ul class="toc-list">
+      <li class="toc-item">
+        <a href="#preface">
+          <div class="toc-ch-num">Preface</div>
+          <div class="toc-ch-name">為什麼要學這些？跨越資訊落差，建立決策的「認知不對稱優勢」</div>
+          <div class="toc-ch-desc">當多數人停留在線性直覺與情緒雜訊中，掌握隨機過程、波動率耗損與動態貝氏更新，如何在投資、職涯與人生重大抉擇中創造結構性勝率。</div>
+        </a>
+      </li>
+      <li class="toc-item">
+        <a href="#ch1">
+          <div class="toc-ch-num">Chapter 01</div>
+          <div class="toc-ch-name">布朗運動與股市日報酬的數學橋樑</div>
+          <div class="toc-ch-desc">從物理粒子的隨機漫步到幾何布朗運動（GBM），解析對數日報酬、√252 年化縮放律，以及真實市場的厚尾與波動率叢聚現象。</div>
+        </a>
+      </li>
+      <li class="toc-item">
+        <a href="#ch2">
+          <div class="toc-ch-num">Chapter 02</div>
+          <div class="toc-ch-name">Itô's Lemma（伊藤引理）：隨機世界的連鎖律</div>
+          <div class="toc-ch-desc">為何傳統微積分在金融市場會失效？推導 (dW<sub>t</sub>)<sup>2</sup> = dt 的核心性質，並從函數曲率直覺理解「波動率拖累（Volatility Drag）」。</div>
+        </a>
+      </li>
+      <li class="toc-item">
+        <a href="#ch3">
+          <div class="toc-ch-num">Chapter 03</div>
+          <div class="toc-ch-name">連續時間凱利準則（Kelly Criterion）嚴格證明</div>
+          <div class="toc-ch-desc">結合動態投資組合方程式與 Itô's Lemma，利用二次函數求極值推導最佳槓桿 f* = (μ − r) / σ<sup>2</sup>，並量化半凱利與雙倍凱利的風險代價。</div>
+        </a>
+      </li>
+      <li class="toc-item">
+        <a href="#ch4">
+          <div class="toc-ch-num">Chapter 04</div>
+          <div class="toc-ch-name">Black-Scholes 選擇權定價公式推導</div>
+          <div class="toc-ch-desc">透過 Delta 動態避險徹底消除隨機項 dW<sub>t</sub>，運用無套利原則建立偏微分方程式，揭示為何股票預期報酬率 μ 會在定價中消失。</div>
+        </a>
+      </li>
+      <li class="toc-item">
+        <a href="#ch5">
+          <div class="toc-ch-num">Chapter 05</div>
+          <div class="toc-ch-name">貝氏定理、卡爾曼濾波器與股市反身性</div>
+          <div class="toc-ch-desc">從條件機率出發建立動態貝氏更新引擎，剖析索羅斯反身性下的波動率失真，並說明如何融合歷史波動率（HV）與隱含波動率（VIX/VXN）。</div>
+        </a>
+      </li>
+    </ul>
+
+    <div class="roadmap-box">
+      <h4>全書核心邏輯主軸</h4>
+      <p>本書將五個看似獨立的量化工具串成一條完整的邏輯鏈：我們先在<strong>前言（Preface）</strong>釐清這套思維框架帶來的人生與決策紅利；接著用<strong>布朗運動（Ch.1）</strong>描述價格的隨機跳動，再用<strong>伊藤引理（Ch.2）</strong>計算隨機變數的函數變化；然後將這套微積分武器分別投入「資金管理」與「衍生品定價」，得出<strong>凱利最佳槓桿（Ch.3）</strong>與 <strong>Black-Scholes 方程式（Ch.4）</strong>；最後面對實戰中參數不再固定的難題，引入<strong>貝氏推論與卡爾曼濾波器（Ch.5）</strong>，在充滿反身性的市場雜訊中即時追蹤真實波動率。</p>
+    </div>
+  </section>
+
+  <!-- PREFACE -->
+  <section id="preface" class="preface-page">
+    <div class="chapter-header">
+      <div class="chapter-label">Preface ｜ 前言</div>
+      <h1 class="chapter-title">為什麼要學這些？跨越資訊落差，建立決策的「認知不對稱優勢」</h1>
+    </div>
+
+    <p>在資訊高度透明的現代社會，單純「知道某則新聞」或「看到某個報價」已經很難構成長期的競爭壁壘。真正拉開人與人之間差距的，往往不是資訊取得的速度，而是<strong>解讀資訊的底層思維模型——也就是「資訊落差」所轉化成的「認知維度差異」</strong>。</p>
+
+    <p>絕大多數人在面對金融市場、職涯選擇或人生重大不確定性時，習慣依賴日常經驗培養出的「線性直覺」：認為平均報酬 10% 的投資每年就會穩定帶來 10% 獲利、認為努力與回報成正比、或者在情緒高漲與恐慌時做出全押或全撤的二元決定。然而，真實世界充滿隨機震盪、非線性曲率與自我強化的反身性循環。當你掌握了隨機微積分、最佳化控制與動態貝氏推論，你看待世界的解析度將與多數人截然不同，進而在人生各個層面獲得結構性的相對優勢：</p>
+
+    <h2>一、看穿「波動率拖累」，在複利賽道上避開隱形消耗</h2>
+    <p>一般人只看算術平均報酬，卻忽略了不確定性本身會吞噬長期複利。透過布朗運動與 Itô's Lemma 的 <span class="m">−½σ<sup>2</sup></span> 修正項，你會深刻理解為什麼「劇烈起伏的資產，即使算術平均為正，長期幾何報酬仍可能歸零」。這種認知不僅能幫你在投資組合中精準衡量風險調整後報酬，更能映射到健康管理、企業經營與工作節奏——<strong>在任何需要長期複利累積的領域，控制下檔波動（避免致命失誤）永遠比追求單次爆發更重要</strong>。</p>
+
+    <h2>二、掌握「非線性權衡」，在槓桿與風險之間精準下注</h2>
+    <p>人生的資源（時間、資金、注意力、信用）都是有限的，每一次重大決策本質上都是一次下注。凱利準則揭示了一個反直覺的真理：<strong>資源投入並非越多越好，過度下注（超過 <span class="m">2f*</span>）即使在勝率極高的遊戲中也會導致長期破產</strong>；相反地，採用「半凱利（Half-Kelly）」策略，只需承擔一半的波動風險，就能保留高達 75% 的最大長期成長率。理解這條拋物線，讓你在職涯轉型、創業擴張或資產配置時，懂得如何保留安全邊際，既不因過度保守而錯失機會，也不因過度槓桿而在黑天鵝事件中被淘汰。</p>
+
+    <h2>三、建立「對沖與風險中立思維」，把不確定性轉化為定價能力</h2>
+    <p>Black-Scholes 推導過程中最震撼的啟示，是透過 Delta 動態避險將不可控的市場方向（<span class="m">μ</span>）完全抵消，只留下可量化的波動結構（<span class="m">σ</span>）。在現實生活中，許多人把精力花在「預測未來會發生什麼」，卻忽略了「建構無論漲跌都能生存的結構」。當你學會拆解風險來源、識別哪些風險可以透過對沖消除、哪些非對稱機會（正 Gamma 結構）值得買進，你就擁有超越單純賭方向的更高維度決策能力。</p>
+
+    <h2>四、具備「動態貝氏更新能力」，在反身性雜訊中保持清醒</h2>
+    <p>無論是金融市場的恐慌螺旋，還是社會輿論與職場環境的情緒波動，人類群體都充滿索羅斯所說的「反身性」。沒有訓練過濾波思維的人，平時容易被短期新聞雜訊洗盤（過度反應），真正遇到結構性典範轉移時卻又因過去經驗包袱而反應太慢。卡爾曼濾波器的核心精神——<strong>根據「過程不確定性 <span class="m">Q</span>」與「觀測雜訊 <span class="m">R</span>」動態調整信任權重 <span class="m">K</span></strong>——是一套能內化為人生決策的認知作業系統：在日常雜訊中保持定力，在真正趨勢改變時果斷修正信念。</p>
+
+    <div class="callout">
+      <span class="callout-title">給讀者的閱讀建議</span>
+      本書刻意略過繁瑣的測度論細節，保留最核心的微積分與機率推導脈絡。建議你在閱讀每一條公式時，都問自己兩個問題：<strong>「這個符號在真實世界代表什麼物理或金融現象？」</strong>以及<strong>「如果多數人不知道這條規律，他們會犯什麼錯，而我可以如何利用這個認知落差？」</strong>當數學公式轉化為直覺，它就不再只是紙上的符號，而是陪伴你穿越不確定性週期的長期護城河。
+    </div>
+  </section>
+
+  <!-- CHAPTER 1 -->
+  <article id="ch1" class="chapter first-chapter">
+    <div class="chapter-header">
+      <div class="chapter-label">Chapter 01</div>
+      <h1 class="chapter-title">布朗運動與股市日報酬的數學橋樑</h1>
+    </div>
+
+    <p><strong>布朗運動（Brownian Motion）</strong>與<strong>股市日報酬</strong>的關係，本質上是「連續時間的隨機微積分模型」如何對應到「每天收盤結算的離散數據」。透過「時間切片」與「對數報酬率」這兩個橋樑，可以清楚看見兩者是如何精準對接的。</p>
+
+    <h2>一、什麼是標準布朗運動？</h2>
+    <p>想像一個在數線上從 0 出發的粒子，它的位置隨時間 <span class="m">t</span> 變化，記作 <span class="m">W<sub>t</sub></span>。標準布朗運動有三個核心規則：</p>
+    <ol>
+      <li><strong>起點為零</strong>：<span class="m">W<sub>0</sub> = 0</span>。</li>
+      <li><strong>獨立增量</strong>：下一秒往左還是往右跳，跟過去所有的路徑完全無關（沒有記憶性）。</li>
+      <li><strong>常態分布與變異數隨時間線性累積</strong>：經過一段時間 <span class="m">Δt</span> 後，位移量 <span class="m">ΔW = W<sub>t+Δt</sub> − W<sub>t</sub></span> 服從平均數為 0、變異數為 <span class="m">Δt</span> 的常態分布：
+        <div class="math-block"><span class="m">ΔW ∼ N(0, Δt)</span></div>
+        這代表位移的標準差是時間間隔的開根號，即 <span class="rad">√<span class="rad-over"><span class="m">Δt</span></span></span>。
+      </li>
+    </ol>
+
+    <h2>二、如何從布朗運動走到股價模型？</h2>
+    <p>如果直接用 <span class="m">W<sub>t</sub></span> 當作股價，會發生兩個荒謬的結果：股價可能跌成負數，而且股價在 10 元時跳動 1 元，跟在 1,000 元時跳動 1 元，經濟意義完全不同。</p>
+    <p>因此，金融數學假設股價 <span class="m">S<sub>t</sub></span> 服從<strong>幾何布朗運動（Geometric Brownian Motion, GBM）</strong>——也就是「股價的百分比變化」由穩定的趨勢（年化預期報酬 <span class="m">μ</span>）加上布朗運動的隨機震盪（年化波動率 <span class="m">σ</span>）所組成：</p>
+    <div class="math-block">
+      <span class="frac"><span class="num"><span><span class="m">dS<sub>t</sub></span></span></span><span class="den"><span><span class="m">S<sub>t</sub></span></span></span></span> = <span class="m">μ dt + σ dW<sub>t</sub></span>
+    </div>
+
+    <h2>三、關鍵轉換：為什麼連接點是「對數日報酬」？</h2>
+    <p>要將這個連續時間方程式對應到每天的收盤價，需要對股價取自然對數 <span class="m-rm">ln</span>(<span class="m">S<sub>t</sub></span>)。套用第二章將詳細推導的 <strong>Itô's Lemma</strong>，可以得到對數股價的精準變化：</p>
+    <div class="math-block">
+      <span class="m">d</span>(<span class="m-rm">ln</span> <span class="m">S<sub>t</sub></span>) = (<span class="m">μ</span> − <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">σ<sup>2</sup></span>)<span class="m">dt + σ dW<sub>t</sub></span>
+    </div>
+
+    <p>現在把連續的時間切成<strong>「以交易日為單位」的離散片段</strong>。假設一年有 252 個交易日，那麼一天的時間長度就是 <span class="m">Δt</span> = <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>252</span></span></span>。把時間從昨天收盤 <span class="m">t</span> 積分到今天收盤 <span class="m">t + Δt</span>，左邊就變成<strong>今日對數日報酬率（Log Return）</strong> <span class="m">r<sub>t</sub></span> = <span class="m-rm">ln</span>(<span class="m">S<sub>t+Δt</sub> / S<sub>t</sub></span>)：</p>
+    <div class="math-block">
+      <span class="m">r<sub>t</sub></span> = <span class="m-rm">ln</span>(<span class="frac"><span class="num"><span><span class="m">S<sub>t+Δt</sub></span></span></span><span class="den"><span><span class="m">S<sub>t</sub></span></span></span></span>) =
+      <span class="under-box">
+        <span class="under-top"><span>(<span class="m">μ</span> − <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">σ<sup>2</sup></span>)<span class="m">Δt</span></span></span>
+        <span class="under-bot"><span>每日固定漂移項（常數）</span></span>
+      </span>
+      +
+      <span class="under-box">
+        <span class="under-top"><span><span class="m">σ</span><span class="rad">√<span class="rad-over"><span class="m">Δt</span></span></span> · <span class="m">Z<sub>t</sub></span></span></span>
+        <span class="under-bot"><span>每日隨機衝擊</span></span>
+      </span>
+    </div>
+    <p>其中 <span class="m">Z<sub>t</sub> ∼ N(0, 1)</span> 是標準常態分布的隨機變數。</p>
+
+    <h2>四、這條公式揭示的三個核心對應關係</h2>
+    <ul>
+      <li><strong>日報酬服從常態分布（鐘形曲線）</strong>：因為布朗運動的增量 <span class="m">ΔW<sub>t</sub></span> 是常態分布，在幾何布朗運動假設下，每天的對數日報酬 <span class="m">r<sub>t</sub></span> 也精準服從常態分布：
+        <span class="m">r<sub>t</sub> ∼ N( (μ − ½σ<sup>2</sup>)Δt, σ<sup>2</sup>Δt )</span>。
+      </li>
+      <li><strong>「日波動率」與「年化波動率」的 <span class="rad">√<span class="rad-over">252</span></span> 換算法則</strong>：日報酬的變異數是 <span class="m">σ<sup>2</sup>Δt</span>，開根號後得到<strong>日波動率（單日標準差）</strong>：
+        <span class="m">σ<sub>day</sub> = σ<sub>year</sub> × √(1/252) ≈ σ<sub>year</sub> / 15.87</span>。
+        這就是實務上計算年化波動率時，總是把「日報酬標準差乘以 <span class="rad">√<span class="rad-over">252</span></span>」的數學根源——它直接來自布朗運動 <span class="m">dW<sub>t</sub> ∝ √dt</span> 的尺度縮放律。
+      </li>
+      <li><strong>日報酬彼此獨立（弱式效率市場假說）</strong>：由於布朗運動具有「獨立增量」的性質，理論上今天的日報酬 <span class="m">r<sub>t</sub></span> 與昨天的日報酬 <span class="m">r<sub>t−1</sub></span> 相關係數為 0（無自相關），股價走勢無法單純從過去的歷史價格線性預測。</li>
+    </ul>
+
+    <h2>五、理論與真實股市日報酬的落差</h2>
+    <p>布朗運動提供了一個極其乾淨的基準模型（Benchmark），但真實的股市日報酬在三個地方明顯偏離了標準布朗運動：</p>
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th style="width: 24%;">偏離現象</th>
+          <th style="width: 38%;">標準布朗運動假設</th>
+          <th style="width: 38%;">真實股市表現與進階修正</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>厚尾現象</strong><br>(Fat Tails)</td>
+          <td>常態分布下，單日跌逾 5 個標準差的機率趨近於零。</td>
+          <td>每隔幾年便會出現極端暴跌或暴漲（如 1987 黑色星期一單日跌逾 20%）。</td>
+        </tr>
+        <tr>
+          <td><strong>波動率叢聚</strong><br>(Volatility Clustering)</td>
+          <td>波動率 <span class="m">σ</span> 為固定常數，不隨時間改變。</td>
+          <td>大波動後常跟著大波動，平靜後跟著平靜；需以 GARCH 或卡爾曼濾波器動態追蹤 <span class="m">σ<sub>t</sub></span>。</td>
+        </tr>
+        <tr>
+          <td><strong>跳空缺口</strong><br>(Price Jumps)</td>
+          <td>軌跡雖處處不可微，但路徑「連續不斷線」。</td>
+          <td>財報或重大黑天鵝事件隔天開盤直接跳空斷層，需引入泊松過程建立 Jump-Diffusion 模型。</td>
+        </tr>
+      </tbody>
+    </table>
+  </article>
+
+  <!-- CHAPTER 2 -->
+  <article id="ch2" class="chapter">
+    <div class="chapter-header">
+      <div class="chapter-label">Chapter 02</div>
+      <h1 class="chapter-title">Itô's Lemma（伊藤引理）：隨機世界的連鎖律</h1>
+    </div>
+
+    <p><strong>Itô's Lemma（伊藤引理）</strong>是隨機微積分裡最核心的公式，本質上就是<strong>「隨機世界裡的連鎖律（Chain Rule）」</strong>。</p>
+
+    <p>在基礎微積分中，如果 <span class="m">x</span> 是一個平滑變化的變數（例如時間 <span class="m">t</span>），函數 <span class="m">f(x)</span> 的微小變化量 <span class="m">df</span> 可以用泰勒展開式寫成：</p>
+    <div class="math-block">
+      <span class="m">df = f'(x)dx + </span><span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">f''(x)(dx)<sup>2</sup> + …</span>
+    </div>
+    <p>在傳統微積分裡，當變化量 <span class="m">dx</span> 趨近於 0 時，<span class="m">(dx)<sup>2</sup></span> 是「無限小的平方」，小到可以完全忽略不計，所以連鎖律只保留第一項 <span class="m">df = f'(x)dx</span>。但當變數不再平滑，而是像股價或花粉在水中亂撞那樣劇烈震盪時，這個規則就失效了。</p>
+
+    <h2>一、為什麼傳統連鎖律在隨機世界會失效？</h2>
+    <p>比較兩種運動在極短時間間隔 <span class="m">dt</span> 內的位移特性：</p>
+    <ul>
+      <li><strong>平滑運動（如等速直線運動）</strong>：走一步的距離 <span class="m">Δx</span> 和時間 <span class="m">Δt</span> 成正比（<span class="m">Δx ∝ Δt</span>），所以 <span class="m">(Δx)<sup>2</sup> ∝ (Δt)<sup>2</sup></span>，時間一縮短，平方項就消失了。</li>
+      <li><strong>隨機漫步（布朗運動 <span class="m">W<sub>t</sub></span>）</strong>：粒子每秒往左或往右跳，跳動的幅度（標準差）和<strong>時間的開根號</strong>成正比，即 <span class="m">dW<sub>t</sub> ∝ √dt</span>。</li>
+    </ul>
+
+    <div class="callout">
+      <span class="callout-title">隨機微積分最關鍵的運算規則</span>
+      將 <span class="m">dW<sub>t</sub> ∝ √dt</span> 兩邊同時平方，就會出現隨機微積分裡最核心的性質：
+      <div style="text-align:center; font-weight:bold; font-size:12pt; margin:6px 0; font-family:'Noto Serif', Georgia, serif;">
+        <span class="m">(dW<sub>t</sub>)<sup>2</sup> = dt</span>
+      </div>
+      這代表<strong>隨機震盪的「平方項」並沒有小到可以忽略</strong>，它的數量級和時間變化 <span class="m">dt</span> 是一樣大的！
+    </div>
+
+    <h2>二、推導過程：把 <span class="m">(dx)<sup>2</sup></span> 救回來</h2>
+    <p>假設某個隨機變數 <span class="m">X<sub>t</sub></span> 的變化由穩定的趨勢（漂移項 <span class="m">μ dt</span>）加上隨機的震盪（擴散項 <span class="m">σ dW<sub>t</sub></span>）組成：</p>
+    <div class="math-block"><span class="m">dX<sub>t</sub> = μ dt + σ dW<sub>t</sub></span></div>
+    <p>現在想知道與 <span class="m">X<sub>t</sub></span> 相關的函數 <span class="m">f(X<sub>t</sub>)</span>（例如選擇權價格，或資產的對數報酬率）會怎麼變化。把 <span class="m">df</span> 做泰勒展開，這次<strong>保留到二次項</strong>：</p>
+    <div class="math-block">
+      <span class="m">df = f'(X<sub>t</sub>)dX<sub>t</sub> + </span><span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">f''(X<sub>t</sub>)(dX<sub>t</sub>)<sup>2</sup></span>
+    </div>
+    <p>接著把 <span class="m">dX<sub>t</sub> = μ dt + σ dW<sub>t</sub></span> 代入，並計算 <span class="m">(dX<sub>t</sub>)<sup>2</sup></span>：</p>
+    <div class="math-block">
+      <span class="m">(dX<sub>t</sub>)<sup>2</sup> = (μ dt + σ dW<sub>t</sub>)<sup>2</sup> = μ<sup>2</sup>(dt)<sup>2</sup> + 2μσ(dt)(dW<sub>t</sub>) + σ<sup>2</sup>(dW<sub>t</sub>)<sup>2</sup></span>
+    </div>
+    <p>在極短的時間 <span class="m">dt → 0</span> 下，比 <span class="m">dt</span> 更小的項（如 <span class="m">(dt)<sup>2</sup></span> 和 <span class="m">dt · dW<sub>t</sub> ≈ dt<sup>1.5</sup></span>）全部捨去，只留下 <span class="m">(dW<sub>t</sub>)<sup>2</sup> = dt</span>，因此 <span class="m">(dX<sub>t</sub>)<sup>2</sup> = σ<sup>2</sup> dt</span>。代回原本的泰勒展開式，就得到了 <strong>Itô's Lemma</strong>：</p>
+    <div class="math-block">
+      <span class="m">df = f'(X<sub>t</sub>)dX<sub>t</sub> + </span><span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">σ<sup>2</sup> f''(X<sub>t</sub>)dt</span>
+    </div>
+    <p><em>（註：如果函數 <span class="m">f(t, X<sub>t</sub>)</span> 同時也直接受時間 <span class="m">t</span> 影響，只需再補上對時間的偏微分 <span class="m">(∂f / ∂t)dt</span> 即可。）</em></p>
+
+    <h2>三、直覺理解：多出來的 <span class="m">½σ<sup>2</sup> f''(X<sub>t</sub>)dt</span> 是什麼？</h2>
+    <p>那一項被稱為<strong>伊藤修正項（Itô Correction Term）</strong>，它的物理與金融直覺非常強烈：</p>
+    <ol>
+      <li><strong>曲率（<span class="m">f''</span>）決定方向</strong>：
+        <ul>
+          <li>若 <span class="m">f(x)</span> 是<strong>向下凹（Convex，<span class="m">f'' &gt; 0</span>）</strong>的函數，例如 <span class="m">f(x) = x<sup>2</sup></span>。當 <span class="m">x</span> 因為隨機震盪「往右跳 +1」和「往左跳 −1」時，平均位置雖然沒變，但平方後 (+1)<sup>2</sup> 和 (−1)<sup>2</sup> 都是正的，平均值反而變大了。震盪越劇烈（<span class="m">σ<sup>2</sup></span> 越大），函數值被往上推升得越多。</li>
+          <li>若 <span class="m">f(x)</span> 是<strong>向上凸（Concave，<span class="m">f'' &lt; 0</span>）</strong>的函數，例如投資人最關心的對數報酬率 <span class="m">f(x) = ln(x)</span>，它的二階微分是 <span class="m">−1 / x<sup>2</sup> &lt; 0</span>。</li>
+        </ul>
+      </li>
+      <li><strong>為什麼長期投資「波動率」會吃掉報酬？（波動率拖累）</strong>：
+        把 <span class="m">f(S<sub>t</sub>) = ln(S<sub>t</sub>)</span> 代入 Itô's Lemma（一階微分 <span class="m">f'(S) = 1/S</span>，二階微分 <span class="m">f''(S) = −1/S<sup>2</sup></span>），搭配幾何布朗運動 <span class="m">dS<sub>t</sub> = μ S<sub>t</sub> dt + σ S<sub>t</sub> dW<sub>t</sub></span>，對數股價的變化變成：
+        <div class="math-block">
+          <span class="m">d</span>(<span class="m-rm">ln</span> <span class="m">S<sub>t</sub></span>) = (<span class="m">μ</span> − <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">σ<sup>2</sup></span>)<span class="m">dt + σ dW<sub>t</sub></span>
+        </div>
+        這直接解釋了基礎算術就能驗證的現象：<strong>今天漲 50%、明天跌 50%，本金不會回到 100%，而是變成 1.5 × 0.5 = 0.75（虧了 25%）</strong>。在連續時間裡，這個「上下震盪造成的淨損耗」，精準地等於 <span class="m">−½σ<sup>2</sup></span>。
+      </li>
+    </ol>
+  </article>
+
+  <!-- CHAPTER 3 -->
+  <article id="ch3" class="chapter">
+    <div class="chapter-header">
+      <div class="chapter-label">Chapter 03</div>
+      <h1 class="chapter-title">連續時間凱利準則（Kelly Criterion）嚴格證明</h1>
+    </div>
+
+    <p>在連續時間與連續常態分布下，<strong>凱利準則（Kelly Criterion）</strong>的目標是：<strong>找出最佳槓桿倍數 <span class="m">f*</span>，讓長期資產的「幾何平均成長率（對數報酬期望值）」達到最大。</strong>這正是 Itô's Lemma 最直接的應用，僅需四個步驟即可完成證明。</p>
+
+    <h2>第一步：建立市場與投資組合的動態方程式</h2>
+    <p>假設市場上有兩種資產：</p>
+    <ul>
+      <li><strong>無風險資產（現金／短債）</strong>：每單位時間穩定成長無風險利率 <span class="m">r</span>，沒有波動：<span class="m">dB<sub>t</sub> / B<sub>t</sub> = r dt</span>。</li>
+      <li><strong>風險資產（如大盤指數）</strong>：服從幾何布朗運動，平均預期年化報酬為 <span class="m">μ</span>，年化波動率為 <span class="m">σ</span>：<span class="m">dS<sub>t</sub> / S<sub>t</sub> = μ dt + σ dW<sub>t</sub></span>。</li>
+    </ul>
+    <p>將總資產 <span class="m">V<sub>t</sub></span> 的固定比例 <strong><span class="m">f</span>（槓桿倍數）</strong> 投入風險資產（<span class="m">f = 1</span> 為全倉現股，<span class="m">f = 2</span> 為借貸開 2 倍槓桿，<span class="m">f = 0.5</span> 為半倉股票半倉現金），剩下的 <span class="m">(1 − f)</span> 放在無風險資產。在極短時間 <span class="m">dt</span> 內，總資產 <span class="m">V<sub>t</sub></span> 的百分比變化率為兩者的加權平均：</p>
+    <div class="math-block">
+      <span class="frac"><span class="num"><span><span class="m">dV<sub>t</sub></span></span></span><span class="den"><span><span class="m">V<sub>t</sub></span></span></span></span> = <span class="m">f</span>(<span class="frac"><span class="num"><span><span class="m">dS<sub>t</sub></span></span></span><span class="den"><span><span class="m">S<sub>t</sub></span></span></span></span>) + (1 − <span class="m">f</span>)(<span class="frac"><span class="num"><span><span class="m">dB<sub>t</sub></span></span></span><span class="den"><span><span class="m">B<sub>t</sub></span></span></span></span>) = [<span class="m">r + f(μ − r)</span>]<span class="m">dt + fσ dW<sub>t</sub></span>
+    </div>
+    <p>開了 <span class="m">f</span> 倍槓桿後，投資組合的<strong>預期算術報酬率</strong>變成 <span class="m">r + f(μ − r)</span>，而<strong>波動率</strong>等比例放大成 <span class="m">fσ</span>。</p>
+
+    <h2>第二步：套用 Itô's Lemma 計算長期幾何成長率</h2>
+    <p>凱利準則追求的不是「單期算術平均最大」（否則無限開槓桿就最大了，但只要遇到一次大跌就會歸零），而是<strong>長期複利成長率 <span class="m">ln(V<sub>t</sub>)</span> 的期望值最大</strong>。對函數 <span class="m">g(V<sub>t</sub>) = ln(V<sub>t</sub>)</span> 套用 Itô's Lemma（<span class="m">g'(V) = 1/V</span>，<span class="m">g''(V) = −1/V<sup>2</sup></span>）：</p>
+    <div class="math-block">
+      <span class="m">d</span>(<span class="m-rm">ln</span> <span class="m">V<sub>t</sub></span>) = <span class="frac"><span class="num"><span><span class="m">dV<sub>t</sub></span></span></span><span class="den"><span><span class="m">V<sub>t</sub></span></span></span></span> − <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span>(<span class="frac"><span class="num"><span><span class="m">dV<sub>t</sub></span></span></span><span class="den"><span><span class="m">V<sub>t</sub></span></span></span></span>)<sup>2</sup>
+    </div>
+    <p>利用 <span class="m">(dW<sub>t</sub>)<sup>2</sup> = dt</span> 可得 <span class="m">(dV<sub>t</sub> / V<sub>t</sub>)<sup>2</sup> = f<sup>2</sup>σ<sup>2</sup> dt</span>，代回上式得出對數資產的變化量：</p>
+    <div class="math-block">
+      <span class="m">d</span>(<span class="m-rm">ln</span> <span class="m">V<sub>t</sub></span>) = [ <span class="m">r + f(μ − r)</span> − <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">f<sup>2</sup>σ<sup>2</sup></span> ]<span class="m">dt + fσ dW<sub>t</sub></span>
+    </div>
+
+    <h2>第三步：對成長率取期望值，用二次函數求極值</h2>
+    <p>因為隨機項 <span class="m">dW<sub>t</sub></span> 的平均值為 0（<span class="m">E[dW<sub>t</sub>] = 0</span>），把時間從 0 積分到 <span class="m">T</span> 並取期望值，得到<strong>長期複利成長率（CAGR 的對數期望值）<span class="m">G(f)</span></strong>：</p>
+    <div class="math-block">
+      <span class="m">G(f)</span> = <span class="frac"><span class="num"><span><span class="m">E</span>[<span class="m-rm">ln</span>(<span class="m">V<sub>T</sub> / V<sub>0</sub></span>)]</span></span><span class="den"><span><span class="m">T</span></span></span></span> = <span class="m">r + f(μ − r)</span> − <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">f<sup>2</sup>σ<sup>2</sup></span>
+    </div>
+    <p>這是一個標準的<strong>開口向下拋物線</strong>（變數為 <span class="m">f</span>）：一次項 <span class="m">f(μ − r)</span> 代表槓桿帶來的超額報酬（線性放大），二次項 <span class="m">−½f<sup>2</sup>σ<sup>2</sup></span> 代表波動率拖累（隨槓桿倍數的<strong>平方</strong>惡化）。對 <span class="m">f</span> 微分並令其等於 0：</p>
+    <div class="math-block">
+      <span class="frac"><span class="num"><span><span class="m">dG(f)</span></span></span><span class="den"><span><span class="m">df</span></span></span></span> = (<span class="m">μ − r</span>) − <span class="m">fσ<sup>2</sup></span> = 0 &nbsp;⇒&nbsp; <span class="m">f*</span> = <span class="frac"><span class="num"><span><span class="m">μ − r</span></span></span><span class="den"><span><span class="m">σ<sup>2</sup></span></span></span></span>
+    </div>
+
+    <h2>第四步：代回公式驗證「最大成長率」與「過度槓桿的代價」</h2>
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th style="width: 23%;">槓桿倍數設定</th>
+          <th style="width: 37%;">長期預期複利成長率 <span class="m">G(f)</span></th>
+          <th style="width: 40%;">風險收益結構與實戰意義</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>全凱利 (Full Kelly)</strong><br><span class="m">f = f*</span></td>
+          <td><span class="m">r + </span><span class="frac"><span class="num"><span>(<span class="m">μ − r</span>)<sup>2</sup></span></span><span class="den"><span>2<span class="m">σ<sup>2</sup></span></span></span></span> = <span class="m">r + </span><span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span>(<span class="m-rm">Sharpe</span>)<sup>2</sup></td>
+          <td>理論長期幾何成長率極大值，但淨值波動劇烈，實務上常面臨超過 50% 的深度回撤。</td>
+        </tr>
+        <tr>
+          <td><strong>半凱利 (Half Kelly)</strong><br><span class="m">f = 0.5 f*</span></td>
+          <td><span class="m">r + </span><span class="frac"><span class="num"><span>3</span></span><span class="den"><span>4</span></span></span> · <span class="frac"><span class="num"><span>(<span class="m">μ − r</span>)<sup>2</sup></span></span><span class="den"><span>2<span class="m">σ<sup>2</sup></span></span></span></span></td>
+          <td>因為拋物線頂點平坦，保留了 <strong>75% 的最大超額成長率</strong>，但波動率與最大回撤直接砍半（只剩 <strong>50%</strong>）。</td>
+        </tr>
+        <tr>
+          <td><strong>雙倍凱利 (Double Kelly)</strong><br><span class="m">f = 2 f*</span></td>
+          <td><span class="m">r + 2</span><span class="frac"><span class="num"><span>(<span class="m">μ − r</span>)<sup>2</sup></span></span><span class="den"><span><span class="m">σ<sup>2</sup></span></span></span></span> − 2<span class="frac"><span class="num"><span>(<span class="m">μ − r</span>)<sup>2</sup></span></span><span class="den"><span><span class="m">σ<sup>2</sup></span></span></span></span> = <span class="m">r</span></td>
+          <td>波動率拖累把所有超額報酬完全吃光，長期成長率退化回無風險利率 <span class="m">r</span>；一旦超過 <span class="m">2f*</span>，長期成長率轉負，必然走向破產。</td>
+        </tr>
+      </tbody>
+    </table>
+  </article>
+
+  <!-- CHAPTER 4 -->
+  <article id="ch4" class="chapter">
+    <div class="chapter-header">
+      <div class="chapter-label">Chapter 04</div>
+      <h1 class="chapter-title">Black-Scholes 選擇權定價公式推導</h1>
+    </div>
+
+    <p>Black-Scholes 的核心思想不是去預測「未來股價會漲到多少」，而是利用一個極其聰明的財務技巧——<strong>「動態避險（Delta Hedging）」</strong>：把「一份選擇權」和「特定比例的股票」綁在一起，讓兩者的隨機震盪互相抵消。一旦風險完全消失，這個組合的報酬率就必須等於銀行定存的無風險利率 <span class="m">r</span>。</p>
+
+    <h2>第一步：寫出股價與選擇權的動態變化</h2>
+    <p>假設不配息股票價格 <span class="m">S<sub>t</sub></span> 服從幾何布朗運動 <span class="m">dS<sub>t</sub> = μ S<sub>t</sub> dt + σ S<sub>t</sub> dW<sub>t</sub></span>，而選擇權價格 <span class="m">V(t, S<sub>t</sub>)</span> 同時取決於<strong>時間 <span class="m">t</span></strong> 與<strong>股價 <span class="m">S<sub>t</sub></span></strong>。套用雙變數版本的 <strong>Itô's Lemma</strong>（保留 <span class="m">(dS<sub>t</sub>)<sup>2</sup> = σ<sup>2</sup> S<sub>t</sub><sup>2</sup> dt</span>）：</p>
+    <div class="math-block">
+      <span class="m">dV</span> = <span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂t</span></span></span></span><span class="m">dt</span> + <span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂S</span></span></span></span><span class="m">dS<sub>t</sub></span> + <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">σ<sup>2</sup> S<sub>t</sub><sup>2</sup></span> <span class="frac"><span class="num"><span><span class="m">∂<sup>2</sup>V</span></span></span><span class="den"><span><span class="m">∂S<sup>2</sup></span></span></span></span><span class="m">dt</span>
+    </div>
+    <p>把 <span class="m">dS<sub>t</sub></span> 代入上式，並將「確定項（<span class="m">dt</span>）」與「隨機項（<span class="m">dW<sub>t</sub></span>）」分開整理：</p>
+    <div class="math-block">
+      <span class="m">dV</span> = ( <span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂t</span></span></span></span> + <span class="m">μ S<sub>t</sub></span><span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂S</span></span></span></span> + <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">σ<sup>2</sup> S<sub>t</sub><sup>2</sup></span><span class="frac"><span class="num"><span><span class="m">∂<sup>2</sup>V</span></span></span><span class="den"><span><span class="m">∂S<sup>2</sup></span></span></span></span> )<span class="m">dt</span> + ( <span class="m">σ S<sub>t</sub></span><span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂S</span></span></span></span> )<span class="m">dW<sub>t</sub></span>
+    </div>
+
+    <h2>第二步：構造「無風險投資組合」（消除 <span class="m">dW<sub>t</sub></span>）</h2>
+    <p>為了消滅隨機項 <span class="m">dW<sub>t</sub></span>，我們建立一個投資組合 <span class="m">Π</span>：<strong>買進 1 單位選擇權（<span class="m">+V</span>）</strong>，同時<strong>放空 <span class="m">Δ</span> 單位的股票（<span class="m">−Δ · S<sub>t</sub></span>）</strong>，即 <span class="m">Π = V − Δ · S<sub>t</sub></span>。在極短時間 <span class="m">dt</span> 內，組合價值變化為 <span class="m">dΠ = dV − Δ dS<sub>t</sub></span>，展開後得到：</p>
+    <div class="math-block">
+      <span class="m">dΠ</span> = ( <span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂t</span></span></span></span> + <span class="m">μ S<sub>t</sub></span><span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂S</span></span></span></span> + <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">σ<sup>2</sup> S<sub>t</sub><sup>2</sup></span><span class="frac"><span class="num"><span><span class="m">∂<sup>2</sup>V</span></span></span><span class="den"><span><span class="m">∂S<sup>2</sup></span></span></span></span> − <span class="m">Δ μ S<sub>t</sub></span> )<span class="m">dt</span> + ( <span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂S</span></span></span></span> − <span class="m">Δ</span> )<span class="m">σ S<sub>t</sub> dW<sub>t</sub></span>
+    </div>
+    <p>只要設定放空股票的比例 <span class="m">Δ</span> 剛好等於選擇權對股價的一階偏微分：</p>
+    <div class="math-block">
+      <span class="m">Δ</span> = <span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂S</span></span></span></span>
+    </div>
+    <p>兩件關鍵事情同時發生：所有代表隨機震盪的 <span class="m">dW<sub>t</sub></span> 瞬間歸零，且包含股票預期報酬率 <span class="m">μ</span> 的項（<span class="m">μ S<sub>t</sub>(∂V/∂S) − Δ μ S<sub>t</sub></span>）也互相抵消！組合變化只剩下純粹由時間推進的確定項：</p>
+    <div class="math-block">
+      <span class="m">dΠ</span> = ( <span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂t</span></span></span></span> + <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">σ<sup>2</sup> S<sub>t</sub><sup>2</sup></span><span class="frac"><span class="num"><span><span class="m">∂<sup>2</sup>V</span></span></span><span class="den"><span><span class="m">∂S<sup>2</sup></span></span></span></span> )<span class="m">dt</span>
+    </div>
+
+    <h2>第三步：無套利原則（沒有白吃的午餐）</h2>
+    <p>既然投資組合 <span class="m">Π</span> 已經完全沒有任何隨機風險，在沒有套利機會的市場裡，它的報酬率<strong>必須剛好等於無風險利率 <span class="m">r</span></strong>，即 <span class="m">dΠ = rΠ dt</span>。將 <span class="m">Π = V − (∂V/∂S)S<sub>t</sub></span> 代入右邊：</p>
+    <div class="math-block">
+      <span class="m">dΠ</span> = <span class="m">r</span> ( <span class="m">V − S<sub>t</sub></span><span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂S</span></span></span></span> )<span class="m">dt</span>
+    </div>
+
+    <h2>第四步：兩邊相等，誕生 Black-Scholes 方程式</h2>
+    <p>將第二步與第三步算出的 <span class="m">dΠ</span> 畫上等號並消掉 <span class="m">dt</span>，移項整理後即得金融史上最著名的 <strong>Black-Scholes 偏微分方程式</strong>：</p>
+    <div class="math-block">
+      <span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂t</span></span></span></span> + <span class="m">rS</span><span class="frac"><span class="num"><span><span class="m">∂V</span></span></span><span class="den"><span><span class="m">∂S</span></span></span></span> + <span class="frac"><span class="num"><span>1</span></span><span class="den"><span>2</span></span></span><span class="m">σ<sup>2</sup> S<sup>2</sup></span><span class="frac"><span class="num"><span><span class="m">∂<sup>2</sup>V</span></span></span><span class="den"><span><span class="m">∂S<sup>2</sup></span></span></span></span> − <span class="m">rV</span> = 0
+    </div>
+
+    <div class="callout">
+      <span class="callout-title">推導背後的三大深刻金融與物理直覺</span>
+      <ol style="margin-bottom:0;">
+        <li><strong>預期報酬率 <span class="m">μ</span> 消失了（風險中立定價）</strong>：方程式中沒有股票預期漲幅 <span class="m">μ</span>。無論投資人極度看多或看空標的股票，只要對「波動率 <span class="m">σ</span>」有共識，選擇權的合理價格就完全相同——因為 <span class="m">μ</span> 的影響已在避險操作中被股票部位抵消。</li>
+        <li><strong>Theta（時間流逝）與 Gamma（曲率波動）的拔河</strong>：對買方而言，時間流逝（<span class="m">∂V/∂t &lt; 0</span>，即 Theta）每天扣減價值；而 Itô's Lemma 帶來的二次微分項（<span class="m">½σ<sup>2</sup> S<sup>2</sup>(∂<sup>2</sup>V/∂S<sup>2</sup>) &gt; 0</span>，即 Gamma 收益）則靠股價大幅震盪獲利。選擇權定價就是兩者之間的精準平衡。</li>
+        <li><strong>物理學的「熱傳導方程式（Heat Equation）」</strong>：透過簡單的變數變換，BS PDE 與物理學描述「熱量在金屬棒中擴散」的方程式完全同構，可直接借用熱傳導通解得出包含 <span class="m">N(d<sub>1</sub>)</span> 與 <span class="m">N(d<sub>2</sub>)</span> 的定價公式。</li>
+      </ol>
+    </div>
+  </article>
+
+  <!-- CHAPTER 5 -->
+  <article id="ch5" class="chapter">
+    <div class="chapter-header">
+      <div class="chapter-label">Chapter 05</div>
+      <h1 class="chapter-title">貝氏定理、卡爾曼濾波器與股市反身性</h1>
+    </div>
+
+    <p>前面推導的凱利公式與 Black-Scholes 模型都依賴一個核心參數：<strong>市場真實波動率 <span class="m">σ</span></strong>。然而真實市場的 <span class="m">σ<sub>t</sub></span> 隨時在變，且觀測數據充滿雜訊。要即時估計這個隱藏變數，需要結合貝氏推論與動態狀態空間濾波技術。</p>
+
+    <h2>一、貝氏定理（Bayesian Theorem）：用新線索修正舊看法</h2>
+    <p>由基礎條件機率 <span class="m">P(A|B) = P(A ∩ B) / P(B)</span> 展開整理，即得<strong>貝氏定理</strong>：</p>
+    <div class="math-block">
+      <span class="m">P</span>(假設 | 新線索) = <span class="frac"><span class="num"><span><span class="m">P</span>(新線索 | 假設) × <span class="m">P</span>(假設)</span></span><span class="den"><span><span class="m">P</span>(新線索)</span></span></span>
+    </div>
+    <p>它的核心精神是<strong>「新觀點 ＝ 舊經驗 × 新線索的說服力」</strong>：</p>
+    <ul>
+      <li><strong>事前機率（Prior，<span class="m">P</span>(假設)）</strong>：看到新資訊前，系統原本的基準估計。</li>
+      <li><strong>概似度（Likelihood，<span class="m">P</span>(新線索 | 假設)）</strong>：在該假設成立的前提下，出現眼前這個觀測數據的合理程度。</li>
+      <li><strong>事後機率（Posterior，<span class="m">P</span>(假設 | 新線索)）</strong>：融合舊經驗與新線索後的更新判斷。到了下一期，這個事後機率又會成為新的事前機率，形成持續演進的學習迴圈。</li>
+    </ul>
+
+    <h2>二、卡爾曼濾波器（Kalman Filter）：動態貝氏引擎</h2>
+    <p>當我們要估計的目標是連續變動的數值（例如車輛的即時位置，或市場當下真實的風險水準），且感測器本身帶有誤差時，<strong>卡爾曼濾波器</strong>就是連續狀態空間下的遞迴貝氏推論演算法。它每一期重複執行<strong>「預測 → 測量 → 融合」</strong>三個步驟：</p>
+    <ol>
+      <li><strong>預測（Predict —— 對應「事前機率」）</strong>：依據上一期的狀態與系統慣性模型，預估當前的狀態，並伴隨系統自身的不確定性（<strong>過程雜訊 <span class="m">Q</span></strong>）。</li>
+      <li><strong>測量（Measure —— 對應「新線索」）</strong>：讀取外部觀測指標（如 GPS 座標或市場報價），但觀測儀器本身存在誤差（<strong>測量雜訊 <span class="m">R</span></strong>）。</li>
+      <li><strong>融合與卡爾曼增益（Update &amp; Kalman Gain —— 對應「事後機率」）</strong>：演算法會計算一個介於 0 到 1 之間的動態權重，稱為<strong>卡爾曼增益（<span class="m">K</span>）</strong>：
+        <div class="math-block">
+          最終狀態估計 = 模型預估值 + <span class="m">K</span> × (外部測量值 − 模型預估值)
+        </div>
+      </li>
+    </ol>
+
+    <div class="callout-warn">
+      <span class="callout-title">卡爾曼增益 <span class="m">K</span> 的自動權衡機制</span>
+      <ul style="margin-bottom:0;">
+        <li><strong>當外部訊號很雜亂（測量雜訊 <span class="m">R</span> 很大）</strong>：<span class="m">K</span> 趨近於 0。濾波器判斷觀測值只是短期雜訊干擾，選擇高度信任原本的慣性預測，過濾掉假警報。</li>
+        <li><strong>當系統發生結構性突變（過程雜訊 <span class="m">Q</span> 很大）</strong>：<span class="m">K</span> 趨近於 1。濾波器察覺舊慣性已經失效，立刻提高對最新觀測數據的權重，快速追蹤新狀態。</li>
+      </ul>
+    </div>
+
+    <h2>三、實戰應用：在充滿「反身性」的股市波動中如何運作？</h2>
+    <p>喬治·索羅斯提出的<strong>「反身性（Reflexivity）」</strong>，是指<strong>「市場參與者的偏見會反過來改變市場的基本面，形成自我強化的正回饋循環」</strong>。在波動率上，反身性表現為下跌時的恐慌螺旋（股價跌 → 程式停損與追繳保證金 → 搶買選擇權推高隱含波動率 → 槓桿資金被迫降倉賣股 → 股價續跌），以及平靜期的自滿螺旋。</p>
+
+    <p>在反身性環境下，單一觀測指標皆有明顯缺陷：</p>
+    <ul>
+      <li><strong>歷史實現波動率（HV，如過去 20 日震幅）</strong>：屬於後視鏡指標，當反身性崩盤剛啟動時，過去 20 天的平均震幅尚未反映過來，<strong>反應太慢</strong>。</li>
+      <li><strong>隱含波動率（如 VIX 或 VXN 指數）</strong>：反映市場當下情緒與避險需求。受反身性影響，市場一有風吹草動便容易過度恐慌，導致 VIX 瞬間暴衝（摻雜大量情緒風險溢酬），若完全照單全收會導致<strong>過度反應與頻繁洗盤</strong>。</li>
+    </ul>
+
+    <p>透過卡爾曼濾波器，我們將<strong>「市場當下真實的潛在波動率 <span class="m">σ<sub>t</sub></span>」</strong>設為隱藏狀態，同時融合 <strong>HV</strong> 與 <strong>VIX/VXN</strong> 兩個觀測訊號：</p>
+    <ul>
+      <li><strong>平靜期的雜訊過濾</strong>：若某日因短暫消息面使 VIX 跳升，但現貨市場實際日內震幅（HV）並未擴大，濾波器會將其識別為情緒測量雜訊（<span class="m">R</span> 較高），給予較低的卡爾曼增益 <span class="m">K</span>，維持平滑的波動率估計，避免投資組合因假警報而無謂減碼、承擔交易摩擦成本。</li>
+      <li><strong>危機爆發期的快速追蹤</strong>：當真正的系統性流動性危機爆發時，不僅 VIX 狂飆，現貨的實際跳空與跌幅（HV）也同步打破歷史慣性。此時模型偵測到狀態轉移（<span class="m">Q</span> 暴增），卡爾曼增益 <span class="m">K</span> 迅速拉高，濾波器拋棄舊慣性包袱，即時貼近高波動狀態，驅動凱利模型火速調降槓桿倍數 <span class="m">f*</span>，避開反身性螺旋的毀滅性回撤。</li>
+    </ul>
+  </article>
+
+</div>
+</body>
+</html>
