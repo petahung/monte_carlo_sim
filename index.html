@@ -343,7 +343,7 @@ tr:hover td{background:var(--bg-hover)}
       <label style="font-size:0.75rem;color:#64748b">現金利息再投入</label>
       <label class="tog"><input type="checkbox" id="cash-reinvest" checked><span class="tog-sl"></span></label>
     </div>
-    <div class="note"><span data-asset="lev2">NDX2L</span> / <span data-asset="lev3">NDX3L</span> 使用調整後日報酬（扣利率與費用率）</div>
+    <div class="note"><span data-asset="lev2">NDX2L</span> / <span data-asset="lev3">NDX3L</span> 使用調整後日報酬（扣 <code>(L−1)·r<sub>f</sub></code> 與現行費用率：QLD 0.95% / TQQQ 0.88%，<strong>未另加融資利差</strong>，且以現行費率回溯全歷史，結果略偏樂觀）</div>
     <div class="note" id="ndx-pr-note" style="margin-top:3px">※ 預設內嵌 <strong>NDX</strong> 為價格報酬指數（Price Return，不含約 0.6%–1.0%/年股息）；標示 <strong>TR</strong> 之預載標的（S&amp;P500 TR、TAIEX TR、元大台50 TR）則為含息總報酬。</div>
   </div>
 
@@ -470,19 +470,20 @@ tr:hover td{background:var(--bg-hover)}
         <span class="num" id="dyn-bm-v">0.5×</span>
       </div>
       <div class="row">
+        <label>交易死區 δ (Beta差)</label>
+        <input type="range" id="dyn-band" min="0" max="30" step="1" value="15" oninput="document.getElementById('dyn-band-v').textContent=(this.value/100).toFixed(2)+'×'">
+        <span class="num" id="dyn-band-v">0.15×</span>
+      </div>
+      <div class="row">
         <label>槓桿上限 L_max</label>
         <input type="range" id="dyn-lmax" min="0.5" max="2.5" step="0.1" value="1.6" oninput="document.getElementById('dyn-lmax-v').textContent=parseFloat(this.value).toFixed(1)+'×'">
         <span class="num" id="dyn-lmax-v">1.6×</span>
       </div>
-      <div class="row">
-        <label>交易死區 δ</label>
-        <input type="range" id="dyn-band" min="0" max="30" step="1" value="15" oninput="document.getElementById('dyn-band-v').textContent=this.value+'%'">
-        <span class="num" id="dyn-band-v">15%</span>
-      </div>
       <div class="note" id="dyn-desc"></div>
-      <div class="note" style="color:var(--accent-title);margin-top:4px">※ 動態策略會依目標 Beta 自動映射至 1× / 2× / 3× / 現金（並計入單邊 5 bps 交易成本）</div>
+      <div class="note" style="color:var(--accent-title);margin-top:4px">※ 動態策略會依目標 Beta 自動映射至 1× / 2× / 3× / 現金（死區 δ 為絕對 Beta 差 |w<sub>tgt</sub>−w<sub>cur</sub>|）</div>
       <div class="note hidden" id="dyn-samp-warn" style="color:#f59e0b;margin-top:4px;line-height:1.45">⚠️ 逐日獨立抽樣會打散波動聚集與趨勢，動態波動率／MA200 策略建議搭配「固定長度區塊 (MBB)」或「平穩隨機區塊 (Stationary)」使用。</div>
     </div>
+    <div class="note" style="margin-top:4px">※ 所有調倉策略（靜態 2–7 與動態 8–12）均統一計入單邊 5 bps 換手交易成本。</div>
   </div>
 
   <!-- DCA -->
@@ -1120,7 +1121,7 @@ tr:hover td{background:var(--bg-hover)}
               <div style="margin-top:4px;font-family:monospace;font-size:0.9em">(μ − r) / σ<sub>下行</sub></div>
             </div>
           </div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em">一般而言，Sharpe &gt; 1 視為良好，&gt; 2 視為優秀。槓桿策略因放大波動，Sharpe 往往低於 1×，但 Sortino 可能仍具吸引力。兩者均以超額報酬（μ − r）為分子，故無風險利率的高低會直接影響數值。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em">一般而言，Sharpe &gt; 1 視為良好，&gt; 2 視為優秀。槓桿策略因放大波動，Sharpe 往往低於 1×，但 Sortino 可能仍具吸引力。兩者均以超額報酬（μ − r）為分子，故無風險利率的高低會直接影響數值。<br><strong>※ 本工具說明：</strong>模擬器目前僅計算並輸出 <strong>Sharpe Ratio</strong>；Sortino Ratio 列於此處供觀念對照。</div>
         </div>
         <div class="gls-card">
           <div class="gls-term">Alpha（超額報酬）</div>
@@ -1137,7 +1138,7 @@ tr:hover td{background:var(--bg-hover)}
               跑輸基準；主動基金扣除費用後，長期平均 Alpha 為負（支持 Fama 的 EMH）
             </div>
           </div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>與本工具的關聯：</strong>本工具模擬的是純 Beta 策略（持有 NDX 指數），Alpha = 0。Jim Simons 的大獎章基金是人類歷史上持續獲取正 Alpha 的最極端案例。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>與本工具的關聯：</strong>靜態買入持有策略屬於純 Beta 曝險（理論 Alpha = 0）；動態波動率／趨勢調倉策略（策略 8–12）雖可能產生擇時超額表現，但<strong>本模擬器目前不直接計算 Alpha</strong>，本卡片僅供觀念參考。Jim Simons 的大獎章基金是人類歷史上持續獲取正 Alpha 的最極端案例。</div>
         </div>
       </div>
     </div>
@@ -1175,9 +1176,9 @@ tr:hover td{background:var(--bg-hover)}
           </svg>
         </div>
         <div class="gls-card">
-          <div class="gls-term">恢復期</div>
-          <div class="gls-en">Time to Recovery</div>
-          <div class="gls-def">從回撤的最低谷重新回升至前高所需的時間（月數）。反映投資人需要忍受虧損的時間長度。</div>
+          <div class="gls-term">恢復期（水下期間）</div>
+          <div class="gls-en">Time to Recovery (Peak-to-Recovery)</div>
+          <div class="gls-def">從<strong>前高起跌</strong>到重新回升並突破前高所需的最長水下時間（月數）。若路徑破產或最大回撤至模擬期末仍未回本，則以右設限「未恢復」計入全體分位數，避免低估真實等待時間。</div>
           <svg viewBox="0 0 300 145" style="width:100%;height:auto;display:block;margin-top:8px">
             <!-- axes -->
             <line x1="28" y1="14" x2="28" y2="102" stroke="var(--text-dim)" stroke-width="1"/>
@@ -1226,7 +1227,7 @@ tr:hover td{background:var(--bg-hover)}
         <div class="gls-card">
           <div class="gls-term">🔮 存活率</div>
           <div class="gls-en">Survival Rate</div>
-          <div class="gls-def">模擬路徑中，期末淨資產仍大於零（未歸零）的比例。在啟用定期取款或高槓桿時，存活率為關鍵風險指標。</div>
+          <div class="gls-def">模擬路徑中，未觸發破產且期末淨資產大於零（<code>finalTv &gt; 0</code>）的比例。若設定初始債務且關閉觸發強平（模擬房貸／信貸無追繳情境），盤中允許暫時負淨值並持續持有，系統會於存活率卡片同步揭露「曾負淨值路徑比例」。</div>
         </div>
         <div class="gls-card">
           <div class="gls-term">肥尾風險</div>
@@ -1490,6 +1491,7 @@ tr:hover td{background:var(--bg-hover)}
           <div class="gls-term">每日重置槓桿</div>
           <div class="gls-en">Daily-Reset Leverage (LETF)</div>
           <div class="gls-def">槓桿 ETF 每日將曝險重置為 N 倍，因此長期持有時實際報酬受「波動損耗」影響，在震盪行情中顯著落後於 N 倍靜態槓桿。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>本工具模型簡化：</strong>合成 2× / 3× 日報酬以 <code>L·r − (L−1)·r<sub>f</sub>/252 − ER/252</code> 估算，其中融資成本採用無風險利率 <code>r<sub>f</sub></code>（<strong>未額外加計實盤 Swap／Repo 融資利差</strong>），且以現行費用率（QLD 0.95%、TQQQ 0.88%）回溯全歷史；實際高槓桿 ETF 績效會略低於模擬值。</div>
         </div>
         <div class="gls-card">
           <div class="gls-term">波動損耗</div>
@@ -1621,8 +1623,8 @@ tr:hover td{background:var(--bg-hover)}
           <div class="gls-en">Dual-Window HV &amp; No-Trade Band (δ)</div>
           <div class="gls-def">以上五大動態策略的共同防禦核心。以<strong>短窗（21 日）與長窗（125 日）年化歷史波動率取最大值</strong>作為風險分母，達到「快降慢升」效果：股災爆發時 21 日波動瞬間飆高立刻降倉；急彈但中期仍高波動時由 125 日波動壓住倉位，避免在假反彈中過早加槓桿。</div>
           <div class="gls-formula">σ_dual,t-1 = max(HV_21d,t-1 , HV_125d,t-1)
-觸發條件：|w_target − w_actual| ≥ δ（預設 δ = 15%）</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>實盤價值：</strong>嚴格使用 <code>t−1</code> 收盤數據（零前視偏誤）；搭配 <code>δ = 15%</code> 交易死區可將年交易次數從數百次驟降至 5～11 次，幾乎無損 Sharpe 與 CAGR。</div>
+觸發條件：|w_target − w_actual| ≥ δ（預設 δ = 0.15×，即絕對 Beta 差 0.15）</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>實盤價值：</strong>嚴格使用 <code>t−1</code> 收盤數據（零前視偏誤）；搭配 <code>δ = 0.15×</code>（15 個百分點絕對曝險差，非相對比例）交易死區可將年交易次數從數百次驟降至 5～11 次，幾乎無損 Sharpe 與 CAGR。</div>
         </div>
 
         <div class="gls-card">
@@ -1632,7 +1634,7 @@ tr:hover td{background:var(--bg-hover)}
           <div class="gls-formula">w_cash = k · (μ − r_f) / σ_dual²
 w_lev  = k · (μ − (r_f + spread)) / σ_dual²
 w_t = min(L_max, w_cash ≤ 1 ? w_cash : (w_lev &gt; 1 ? w_lev : 1.0))</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>預設參數：</strong>μ = 16%、k = 0.50（半凱利）、spread = 0.75%、L_max = 1.6×、δ = 15%。當 <code>w_cash &gt; 1</code> 但 <code>w_lev ≤ 1</code> 時自動鎖定 1.0×（原型滿倉不借錢），避免為微薄利差承擔槓桿損耗。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>預設參數：</strong>μ = 16%、k = 0.50（半凱利）、spread = 0.75%、L_max = 1.6×、δ = 0.15×（絕對 Beta 差）。當 <code>w_cash &gt; 1</code> 但 <code>w_lev ≤ 1</code> 時自動鎖定 1.0×（原型滿倉不借錢），避免為微薄利差承擔槓桿損耗。</div>
         </div>
 
         <div class="gls-card">
@@ -1690,7 +1692,7 @@ w_t = (Close_t-1 ≥ MA200_t-1) ? w_base : w_base × 0.5</div>
         <div class="gls-card">
           <div class="gls-term">半 Kelly</div>
           <div class="gls-en">Half Kelly</div>
-          <div class="gls-def">使用 Kelly 值的一半作為槓桿，犧牲約 25% 的長期成長率換取顯著降低的波動與回撤。實務上廣泛採用。</div>
+          <div class="gls-def">使用 Kelly 值的一半（β*/2）作為槓桿，僅犧牲 25% 的<strong>超額</strong>長期對數成長率（<code>g − r<sub>f</sub></code>，而非總 CAGR），卻能將波動率減半、變異數降為四分之一（−75%），大幅降低回撤與參數估計誤差風險。實務上廣泛採用。</div>
         </div>
         <div class="gls-card">
           <div class="gls-term">超越 Kelly 的風險</div>
@@ -3045,24 +3047,24 @@ function showRebalOpts(fromUser) {
         setSlider('dyn-k',    0.50,  'dyn-k-v',    x => parseFloat(x).toFixed(2));
         setSlider('dyn-sp',   0.75,  'dyn-sp-v',   x => parseFloat(x).toFixed(2)+'%');
         setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
-        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => (x/100).toFixed(2)+'×');
       } else if (v==='9') {
         setSlider('dyn-c',    0.055, 'dyn-c-v',    x => parseFloat(x).toFixed(3));
         setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
-        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => (x/100).toFixed(2)+'×');
       } else if (v==='10') {
         setSlider('dyn-vt',   28,    'dyn-vt-v',   x => x+'%');
         setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
-        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => (x/100).toFixed(2)+'×');
       } else if (v==='11') {
         setSlider('dyn-vt',   20,    'dyn-vt-v',   x => x+'%');
         setSlider('dyn-lmax', 1.2,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
-        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => (x/100).toFixed(2)+'×');
       } else if (v==='12') {
         setSlider('dyn-vt',   28,    'dyn-vt-v',   x => x+'%');
         setSlider('dyn-bm',   0.5,   'dyn-bm-v',   x => parseFloat(x).toFixed(1)+'×');
         setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
-        setSlider('dyn-band', 15,    'dyn-band-v', x => x+'%');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => (x/100).toFixed(2)+'×');
       }
     }
 
@@ -3226,10 +3228,11 @@ function buildParamSummary() {
   if (rebalSVal === 2) rebalDetail = '・' + selText('rebal-int');
   else if (rebalSVal === 3) rebalDetail = `・閾值 ${gv('beta-thr')}`;
   else if ([4,5,6].includes(rebalSVal)) rebalDetail = `・漲 ${gv('gain-pct')}% / 跌 ${gv('down-pct')}%`;
-  else if (rebalSVal === 8) rebalDetail = `・μ=${gv('dyn-mu')}% k=${gv('dyn-k')} L≤${gv('dyn-lmax')}× δ=${gv('dyn-band')}%`;
-  else if (rebalSVal === 9) rebalDetail = `・c=${gv('dyn-c')} L≤${gv('dyn-lmax')}× δ=${gv('dyn-band')}%`;
-  else if (rebalSVal === 10 || rebalSVal === 11) rebalDetail = `・σ=${gv('dyn-vt')}% L≤${gv('dyn-lmax')}× δ=${gv('dyn-band')}%`;
-  else if (rebalSVal === 12) rebalDetail = `・σ=${gv('dyn-vt')}% ×${gv('dyn-bm')} L≤${gv('dyn-lmax')}× δ=${gv('dyn-band')}%`;
+  const dynBandTxt = (parseFloat(gv('dyn-band')) / 100).toFixed(2) + '×';
+  if (rebalSVal === 8) rebalDetail = `・μ=${gv('dyn-mu')}% k=${gv('dyn-k')} L≤${gv('dyn-lmax')}× δ=${dynBandTxt}`;
+  else if (rebalSVal === 9) rebalDetail = `・c=${gv('dyn-c')} L≤${gv('dyn-lmax')}× δ=${dynBandTxt}`;
+  else if (rebalSVal === 10 || rebalSVal === 11) rebalDetail = `・σ=${gv('dyn-vt')}% L≤${gv('dyn-lmax')}× δ=${dynBandTxt}`;
+  else if (rebalSVal === 12) rebalDetail = `・σ=${gv('dyn-vt')}% ×${gv('dyn-bm')} L≤${gv('dyn-lmax')}× δ=${dynBandTxt}`;
 
   // ── Sampling ──
   const sampVal  = gv('samp');
@@ -3596,7 +3599,7 @@ function allocLabel(p) {
 function rebalLabel(p) {
   const { s, interval, betaThr, gainPct, downPct, mu, kellyK, mmC, volTarget, bearMult, lMax, deadband } = p.rebal;
   const intLabel = {21:'月', 63:'季', 126:'半年', 252:'年'}[interval] || interval+'d';
-  const dStr = `δ${Math.round((deadband ?? 0.15)*100)}%`;
+  const dStr = `δ${(deadband ?? 0.15).toFixed(2)}×`;
   return s===1 ? '不再平衡'
     : s===2 ? `固定${intLabel}`
     : s===3 ? `Beta≥${betaThr.toFixed(2)}`
@@ -3647,13 +3650,21 @@ function paramKey(p) {
 // ╚══════════════════════════════════════════════════════════════╝
 
 // ── Shared Simulation Helpers (single source of truth for Main Thread + Blob Worker) ──
-function doFixedRebal(alloc, tv, loan) {
-  loan = loan || 0;
-  const gross = tv + loan;
-  return [gross*alloc[0], gross*alloc[1], gross*alloc[2], gross*alloc[3]];
+function doFixedRebal(alloc, v0, v1, v2, v3) {
+  const gross = v0 + v1 + v2 + v3;
+  if (gross <= 1e-9) return [0, 0, 0, 0, false];
+  const turnover = 0.5 * (
+    Math.abs(gross * alloc[0] - v0) + Math.abs(gross * alloc[1] - v1) +
+    Math.abs(gross * alloc[2] - v2) + Math.abs(gross * alloc[3] - v3)
+  );
+  if (turnover <= 1e-12) return [v0, v1, v2, v3, false];
+  const txCost = turnover * 0.0005; // 5 bps one-way
+  const g2 = Math.max(0, gross - txCost);
+  return [g2 * alloc[0], g2 * alloc[1], g2 * alloc[2], g2 * alloc[3], true];
 }
 
 function doAnnualRebal(s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, gainPct, downPct) {
+  const ov0 = v0, ov1 = v1, ov2 = v2, ov3 = v3;
   const levNow   = v1+v2;
   const levStart = ys1+ys2;
   const upYear   = levNow > levStart;
@@ -3710,7 +3721,20 @@ function doAnnualRebal(s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, gainPct, downPct)
   }
 
   v0=Math.max(0,v0); v1=Math.max(0,v1); v2=Math.max(0,v2); v3=Math.max(0,v3);
-  return [v0,v1,v2,v3];
+  const turnover = 0.5 * (
+    Math.abs(v0 - ov0) + Math.abs(v1 - ov1) +
+    Math.abs(v2 - ov2) + Math.abs(v3 - ov3)
+  );
+  const didTrade = turnover > 1e-12;
+  if (didTrade) {
+    const txCost = turnover * 0.0005; // 5 bps one-way
+    const gNow = v0 + v1 + v2 + v3;
+    if (gNow > 1e-9) {
+      const sc = Math.max(0, gNow - txCost) / gNow;
+      v0 *= sc; v1 *= sc; v2 *= sc; v3 *= sc;
+    }
+  }
+  return [v0,v1,v2,v3,didTrade];
 }
 
 // Map target effective Beta w ∈ [0, 3] to [1x, 2x, 3x, cash] weights
@@ -3935,6 +3959,7 @@ function simulateCore(p, D, onProgress) {
   const mwrrArr     = new Float64Array(numSims);
   const mddArr      = new Float64Array(numSims);
   const recArr      = new Float32Array(numSims);
+  const recUnrec    = new Uint8Array(numSims);
   const betaArr     = new Float64Array(numSims);
   const betaGrossArr= new Float64Array(numSims);
   const volArr      = new Float64Array(numSims);
@@ -3942,6 +3967,7 @@ function simulateCore(p, D, onProgress) {
   const meanRetArr  = new Float64Array(numSims);
   const tradesArr   = new Float32Array(numSims);
   const surv        = new Uint8Array(numSims);
+  const underwater  = new Uint8Array(numSims);
   const totalWdArr  = new Float64Array(numSims);
   const totalLoanArr= new Float64Array(numSims);
 
@@ -3978,19 +4004,22 @@ function simulateCore(p, D, onProgress) {
     let [v0, v1, v2, v3] = alloc.map(a => a * startAssets);
     let cumWd = 0;
 
-    // Cash-flow-clean TWR unit NAV & Welford daily return statistics
+    // Cash-flow-clean TWR unit NAV (share-accounting allows clean recovery after temporary negative equity)
+    let shares = Math.max(initVal, 1e-9);
     let nav = 1.0, navPeak = 1.0;
     let maxDD = 0, maxRec = 0;
-    let inDD = false, ddStart = 0;
+    let inDD = false, ddStart = 0, inMdd = false;
+    let everUnderwater = false;
     let nDays = 0, meanDaily = 0, m2Daily = 0, sumRf = 0;
 
-    let betaSum = 0, betaCount = 0, betaGrossSum = 0;
+    let betaSum = 0, betaNetCount = 0, betaGrossSum = 0, betaCount = 0;
     let tradeCount = 0;
     let lastDynBeta = tgtBeta;
     let rHead = 0, pxHead = 0;
     let sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0;
     let simPx = 1.0, sumPx = 200.0, prevRf = 0;
 
+    // Cash-flow-adjusted annual cost basis for Smart/Flexible Rebalancing (Strategies 4-6)
     let ys0=v0, ys1=v1, ys2=v2, ys3=v3;
     let daysSince = 0;
 
@@ -4006,12 +4035,9 @@ function simulateCore(p, D, onProgress) {
       blkSeq = new Int32Array(nBlks);
       for (let b = 0; b < nBlks; b++)
         blkSeq[b] = Math.floor(Math.random() * maxBlkStart);
-    } else if (sampling === 'year') {
-      blkSeq = new Int32Array(years + 1);
-      for (let y = 0; y <= years; y++)
-        blkSeq[y] = Math.floor(Math.random() * yearBlocks.length);
     }
     let statCur = 0;
+    let yrBlk = null, yrPos = 0;
 
     let alive = true;
     let endDay = days;
@@ -4031,10 +4057,12 @@ function simulateCore(p, D, onProgress) {
         }
         ri = statCur;
       } else {
-        const yi = Math.min(Math.floor(d / 252), years-1);
-        const blk = yearBlocks[blkSeq[yi]];
-        const dayInBlk = d % 252;
-        ri = blk.s + (dayInBlk % (blk.e - blk.s));
+        // Annual Bootstrap: splice full calendar years intact end-to-end (no 252-day truncation/wrap-around)
+        if (!yrBlk || yrPos >= yrBlk.e) {
+          yrBlk = yearBlocks[Math.floor(Math.random() * yearBlocks.length)];
+          yrPos = yrBlk.s;
+        }
+        ri = yrPos++;
       }
 
       // Capture pre-return net equity (before dynamic rebal txCost and day's returns)
@@ -4153,10 +4181,11 @@ function simulateCore(p, D, onProgress) {
         const riskTgt = alloc[0]+alloc[1]+alloc[2];
         if (riskTgt > 0) {
           const add = cashInterest;
-          v0 += add * (alloc[0]/riskTgt);
-          v1 += add * (alloc[1]/riskTgt);
-          v2 += add * (alloc[2]/riskTgt);
-          v3 -= add;
+          const d0 = add * (alloc[0]/riskTgt);
+          const d1 = add * (alloc[1]/riskTgt);
+          const d2 = add * (alloc[2]/riskTgt);
+          v0 += d0; v1 += d1; v2 += d2; v3 -= add;
+          ys0 += d0; ys1 += d1; ys2 += d2; ys3 = Math.max(0, ys3 - add);
         }
       }
 
@@ -4166,6 +4195,7 @@ function simulateCore(p, D, onProgress) {
       daysSince++;
 
       let tv = v0 + v1 + v2 + v3 - initLoanBal - marginLoanBal;
+      if (tv <= 0) everUnderwater = true;
       if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) {
         if (tvPre > 1e-9) {
           const rDay = -1;
@@ -4180,32 +4210,34 @@ function simulateCore(p, D, onProgress) {
 
       const bGross = (v0*1 + v1*2 + v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
       betaGrossSum += bGross; betaCount++;
-      if (tv > 0) betaSum += (v0*1 + v1*2 + v2*3) / tv;
+      if (tv > 0) { betaSum += (v0*1 + v1*2 + v2*3) / tv; betaNetCount++; }
 
       const isYearEnd = (d+1) % 252 === 0;
-      const totalLoan = initLoanBal + marginLoanBal;
 
       if (rebal.s === 2 && daysSince >= rebal.interval) {
-        [v0,v1,v2,v3] = doFixedRebal(alloc, tv, totalLoan);
-        daysSince = 0; tradeCount++;
+        const r = doFixedRebal(alloc, v0, v1, v2, v3);
+        v0=r[0]; v1=r[1]; v2=r[2]; v3=r[3];
+        daysSince = 0; if (r[4]) tradeCount++;
       } else if (rebal.s === 3) {
         const curBeta = (v0*1 + v1*2 + v2*3) / Math.max(v0+v1+v2+v3, 1e-9);
         if (daysSince >= 5 && Math.abs(curBeta - tgtBeta) > rebal.betaThr) {
-          [v0,v1,v2,v3] = doFixedRebal(alloc, tv, totalLoan);
-          daysSince = 0; tradeCount++;
+          const r = doFixedRebal(alloc, v0, v1, v2, v3);
+          v0=r[0]; v1=r[1]; v2=r[2]; v3=r[3];
+          daysSince = 0; if (r[4]) tradeCount++;
         }
       } else if (rebal.s === 7 && daysSince >= rebal.interval) {
         const frac = Math.min(d / days, 1.0);
         const raw  = alloc.map((a, i) => a * (1 - frac) + rebal.glideEnd[i] * frac);
         const tsum = raw.reduce((a, b) => a + b, 0) || 1;
         const tgt  = raw.map(v => v / tsum);
-        [v0,v1,v2,v3] = doFixedRebal(tgt, tv, totalLoan);
-        daysSince = 0; tradeCount++;
+        const r = doFixedRebal(tgt, v0, v1, v2, v3);
+        v0=r[0]; v1=r[1]; v2=r[2]; v3=r[3];
+        daysSince = 0; if (r[4]) tradeCount++;
       } else if (isYearEnd && (rebal.s === 4 || rebal.s === 5 || rebal.s === 6)) {
         const res = doAnnualRebal(rebal.s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, rebal.gainPct, rebal.downPct);
         v0=res[0]; v1=res[1]; v2=res[2]; v3=res[3];
         ys0=v0; ys1=v1; ys2=v2; ys3=v3;
-        tradeCount++;
+        if (res[4]) tradeCount++;
       }
 
       // Exact forced liquidation: selling repay shrinks both loan and assets,
@@ -4225,6 +4257,8 @@ function simulateCore(p, D, onProgress) {
                 const f = Math.min(1, repay / Math.max(totalAssets, 1e-9));
                 v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
                 v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
+                ys0 = Math.max(0, ys0*(1-f)); ys1 = Math.max(0, ys1*(1-f));
+                ys2 = Math.max(0, ys2*(1-f)); ys3 = Math.max(0, ys3*(1-f));
                 marginLoanBal = Math.max(0, marginLoanBal - repay);
                 didLiq = true;
               }
@@ -4243,6 +4277,8 @@ function simulateCore(p, D, onProgress) {
                 const f = Math.min(1, repay / Math.max(totalAssets, 1e-9));
                 v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
                 v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
+                ys0 = Math.max(0, ys0*(1-f)); ys1 = Math.max(0, ys1*(1-f));
+                ys2 = Math.max(0, ys2*(1-f)); ys3 = Math.max(0, ys3*(1-f));
                 initLoanBal = Math.max(0, initLoanBal - repay);
                 didLiq = true;
               }
@@ -4271,32 +4307,33 @@ function simulateCore(p, D, onProgress) {
         }
       }
 
-      // Cash-flow-clean daily TWR return (after returns, interest, rebal, liquidation; BEFORE DCA/wd/mg)
+      // Cash-flow-clean daily TWR NAV & return (after returns, interest, rebal, liquidation; BEFORE DCA/wd/mg)
       const tvPost = v0 + v1 + v2 + v3 - initLoanBal - marginLoanBal;
       tv = tvPost;
-      const rDay = (tvPre > 1e-9 && tvPost > 0)
-        ? (tvPost / tvPre - 1)
-        : (tvPre > 1e-9 && tvPost <= 0 ? -1 : 0);
-      nav *= (1 + rDay);
-      if (nav < 0) nav = 0;
+      if (tvPost <= 0) everUnderwater = true;
+      nav = tvPost / shares;
 
-      nDays++;
-      const delta = rDay - meanDaily;
-      meanDaily += delta / nDays;
-      m2Daily += delta * (rDay - meanDaily);
-      sumRf += rf;
+      if (tvPre > 1e-9) {
+        const rDay = tvPost > 0 ? (tvPost / tvPre - 1) : -1;
+        nDays++;
+        const delta = rDay - meanDaily;
+        meanDaily += delta / nDays;
+        m2Daily += delta * (rDay - meanDaily);
+        sumRf += rf;
+      }
 
       if (nav > navPeak) {
         if (inDD) {
           const rec = (d - ddStart) / 21;
           if (rec > maxRec) maxRec = rec;
           inDD = false;
+          inMdd = false;
         }
         navPeak = nav;
       } else if (nav < navPeak && navPeak > 0) {
-        const dd = (navPeak - nav) / navPeak;
-        if (dd > maxDD) maxDD = dd;
+        const dd = nav <= 0 ? 1.0 : (navPeak - nav) / navPeak;
         if (!inDD) { inDD = true; ddStart = d; }
+        if (dd > maxDD) { maxDD = dd; inMdd = true; }
       }
 
       // External cash flows: DCA, regular withdrawals, margin borrowings
@@ -4309,10 +4346,9 @@ function simulateCore(p, D, onProgress) {
         }
         if (invest > 0) {
           const dcaW = isDyn ? betaToAlloc(lastDynBeta) : alloc;
-          v0 += invest * dcaW[0];
-          v1 += invest * dcaW[1];
-          v2 += invest * dcaW[2];
-          v3 += invest * dcaW[3];
+          const d0 = invest * dcaW[0], d1 = invest * dcaW[1], d2 = invest * dcaW[2], d3 = invest * dcaW[3];
+          v0 += d0; v1 += d1; v2 += d2; v3 += d3;
+          ys0 += d0; ys1 += d1; ys2 += d2; ys3 += d3;
         }
         cfT[nCf] = (d + 1) / 252;
         cfV[nCf] = -dca.amt;
@@ -4331,6 +4367,7 @@ function simulateCore(p, D, onProgress) {
           if (gross > wAmt) {
             const f = wAmt / gross;
             v0*=(1-f); v1*=(1-f); v2*=(1-f); v3*=(1-f);
+            ys0*=(1-f); ys1*=(1-f); ys2*=(1-f); ys3*=(1-f);
             let actualInvestorWd = wAmt;
             if (initDebt.repayDebt && initLoanBal > 0) {
               const repaid = Math.min(wAmt, initLoanBal);
@@ -4366,6 +4403,7 @@ function simulateCore(p, D, onProgress) {
           if (gross > repay) {
             const f = repay / Math.max(gross, 1e-9);
             v0*=(1-f); v1*=(1-f); v2*=(1-f); v3*=(1-f);
+            ys0*=(1-f); ys1*=(1-f); ys2*=(1-f); ys3*=(1-f);
             initLoanBal -= repay;
           }
         } else {
@@ -4383,6 +4421,18 @@ function simulateCore(p, D, onProgress) {
       }
 
       tv = v0+v1+v2+v3 - initLoanBal - marginLoanBal;
+      if (tv <= 0) everUnderwater = true;
+
+      // Update TWR share count for external cash flows (preserves exact chain-linked TWR when tv > 0)
+      if (hasCashFlows && Math.abs(tv - tvPost) > 1e-9) {
+        if (tvPost > 1e-9 && nav > 1e-9 && tv > 1e-9) {
+          shares *= (tv / tvPost);
+        } else {
+          const grossUnit = Math.max((v0 + v1 + v2 + v3) / Math.max(shares, 1e-9), 1e-6);
+          shares = Math.max(1e-9, shares + (tv - tvPost) / grossUnit);
+        }
+      }
+
       if (isBankrupt(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive = false; endDay = d + 1; break; }
 
       if (s < TRACKS && d % K === 0) {
@@ -4395,7 +4445,15 @@ function simulateCore(p, D, onProgress) {
       }
     }
 
-    if (!alive) maxDD = 1.0;
+    if (!alive) {
+      maxDD = 1.0;
+      maxRec = Infinity;
+      everUnderwater = true;
+    } else if (inDD) {
+      const ongoingRec = (days - ddStart) / 21;
+      if (inMdd) maxRec = Infinity;
+      else if (ongoingRec > maxRec) maxRec = ongoingRec;
+    }
 
     const finalTv = alive ? Math.max(0, v0+v1+v2+v3-initLoanBal-marginLoanBal) : 0;
     const twrCagr = (alive && nav > 0) ? (Math.pow(nav, 1 / years) - 1) * 100 : -100;
@@ -4427,13 +4485,15 @@ function simulateCore(p, D, onProgress) {
     mwrrArr[s]      = mwrr;
     mddArr[s]       = maxDD;
     recArr[s]       = maxRec;
-    betaArr[s]      = betaCount > 0 ? betaSum/betaCount : 0;
+    recUnrec[s]     = (!alive || inMdd) ? 1 : 0;
+    betaArr[s]      = betaNetCount > 0 ? betaSum/betaNetCount : 0;
     betaGrossArr[s] = betaCount > 0 ? betaGrossSum/betaCount : 0;
     volArr[s]       = vol;
     sharpArr[s]     = sharpe;
     meanRetArr[s]   = meanR;
     tradesArr[s]    = years > 0 ? tradeCount / years : 0;
     surv[s]         = (alive && finalTv > 0) ? 1 : 0;
+    underwater[s]   = everUnderwater ? 1 : 0;
 
     if (s < TRACKS) {
       const ftvN = Math.max(finalTv, 0);
@@ -4448,10 +4508,12 @@ function simulateCore(p, D, onProgress) {
     totalLoanArr[s] = initLoanBal + marginLoanBal;
   }
 
-  return { finalV, twrCagrArr, mwrrArr, mddArr, recArr, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, tradesArr, surv,
+  return { finalV, twrCagrArr, mwrrArr, mddArr, recArr, recUnrec, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, tradesArr, surv, underwater,
            fanData, wdFanData, loanFanData, betaNetFanData, betaGrsFanData, totalWdArr, totalLoanArr,
            T, K, days, years, p,
-           survRate: surv.reduce((a,b)=>a+b,0)/numSims };
+           survRate: surv.reduce((a,b)=>a+b,0)/numSims,
+           underwaterRate: underwater.reduce((a,b)=>a+b,0)/numSims,
+           unrecRate: recUnrec.reduce((a,b)=>a+b,0)/numSims };
 }
 
 // ── Blob Web Worker built directly from the shared helpers (zero code duplication) ──
@@ -4481,9 +4543,9 @@ const _WORKER_CODE = [
     const result = simulateCore(params, D, pct => self.postMessage({ type: 'progress', pct }));
     const transfers = [
       result.finalV.buffer, result.twrCagrArr.buffer, result.mwrrArr.buffer,
-      result.mddArr.buffer, result.recArr.buffer,
+      result.mddArr.buffer, result.recArr.buffer, result.recUnrec.buffer,
       result.betaArr.buffer, result.betaGrossArr.buffer, result.volArr.buffer,
-      result.sharpArr.buffer, result.meanRetArr.buffer, result.tradesArr.buffer, result.surv.buffer,
+      result.sharpArr.buffer, result.meanRetArr.buffer, result.tradesArr.buffer, result.surv.buffer, result.underwater.buffer,
       result.fanData.buffer, result.wdFanData.buffer, result.loanFanData.buffer,
       result.betaNetFanData.buffer, result.betaGrsFanData.buffer,
       result.totalWdArr.buffer, result.totalLoanArr.buffer,
@@ -4506,12 +4568,18 @@ function simulate(p) {
 // ╚══════════════════════════════════════════════════════════════╝
 function pct(arr, p) {
   const s = Float64Array.from(arr).sort();
+  if (!s.length) return NaN;
   const i = p/100*(s.length-1);
   const lo=Math.floor(i), hi=Math.ceil(i);
+  if (lo === hi) return s[lo];
+  if (!isFinite(s[lo]) || !isFinite(s[hi])) {
+    return (s[lo] === Infinity || s[hi] === Infinity) ? Infinity : -Infinity;
+  }
   return s[lo] + (s[hi]-s[lo])*(i-lo);
 }
 function f2(v,d=2){ return isFinite(v)?v.toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d}):'—'; }
 function fp(v,d=1){ return f2(v,d)+'%'; }
+function fmtRec(v, unit='月'){ return v === Infinity ? '未恢復' : f2(v, 1) + unit; }
 
 // ╔══════════════════════════════════════════════════════════════╗
 //   RUN & RENDER
@@ -4559,6 +4627,7 @@ async function doRun() {
       res.mwrrArr        = new Float64Array(res.mwrrArr.buffer ?? res.mwrrArr);
       res.mddArr         = new Float64Array(res.mddArr.buffer ?? res.mddArr);
       res.recArr         = new Float32Array(res.recArr.buffer ?? res.recArr);
+      res.recUnrec       = new Uint8Array(res.recUnrec.buffer ?? res.recUnrec);
       res.betaArr        = new Float64Array(res.betaArr.buffer ?? res.betaArr);
       res.betaGrossArr   = new Float64Array(res.betaGrossArr.buffer ?? res.betaGrossArr);
       res.volArr         = new Float64Array(res.volArr.buffer ?? res.volArr);
@@ -4566,6 +4635,7 @@ async function doRun() {
       res.meanRetArr     = new Float64Array(res.meanRetArr.buffer ?? res.meanRetArr);
       res.tradesArr      = new Float32Array(res.tradesArr.buffer ?? res.tradesArr);
       res.surv           = new Uint8Array(res.surv.buffer ?? res.surv);
+      res.underwater     = new Uint8Array(res.underwater.buffer ?? res.underwater);
       res.fanData        = new Float64Array(res.fanData.buffer ?? res.fanData);
       res.wdFanData      = new Float64Array(res.wdFanData.buffer ?? res.wdFanData);
       res.loanFanData    = new Float64Array(res.loanFanData.buffer ?? res.loanFanData);
@@ -4629,7 +4699,7 @@ async function doRun() {
 function tick() { return new Promise(r => setTimeout(r, 0)); }
 
 function renderResults(res) {
-  const { finalV, mddArr, recArr, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, surv, survRate, years, p } = res;
+  const { finalV, mddArr, recArr, betaArr, betaGrossArr, volArr, sharpArr, meanRetArr, surv, survRate, underwaterRate, unrecRate, years, p } = res;
   const init = p.initVal;
 
   document.getElementById('res-title').textContent =
@@ -4643,9 +4713,17 @@ function renderResults(res) {
   const volPctArr  = Float64Array.from(volArr,     v => v*100);
   const meanRetPct = Float64Array.from(meanRetArr,  v => v*100);
 
+  const showUnderwater = !!(p.initDebt && p.initDebt.amount > 0 && !p.initDebt.liqEn);
+  const survSub = showUnderwater
+    ? `${res.surv.reduce((a,b)=>a+b,0)}/${p.numSims}｜曾負淨值 ${fp((underwaterRate||0)*100,1)}`
+    : `${res.surv.reduce((a,b)=>a+b,0)} / ${p.numSims}`;
+  const recSub = (unrecRate || 0) > 0
+    ? `P90: ${fmtRec(pct(recArr,90))}｜未回本 ${fp(unrecRate*100,1)}`
+    : `P90: ${fmtRec(pct(recArr,90))}`;
+
   // Stat cards
   const stats = [
-    { l:'存活率',       v: fp(survRate*100,1), s:`${res.surv.reduce((a,b)=>a+b,0)} / ${p.numSims}` },
+    { l:'存活率',       v: fp(survRate*100,1), s: survSub },
     { l:'CAGR 中位',    v: fp(pct(cagrArr,50)), s:`P10: ${fp(pct(cagrArr,10))}  P90: ${fp(pct(cagrArr,90))}` },
     { l:'MWRR 中位',    v: fp(pct(mwrrArr,50)), s:`P10: ${fp(pct(mwrrArr,10))}  P90: ${fp(pct(mwrrArr,90))}` },
     { l:'算術平均報酬', v: fp(pct(meanRetPct,50)), s:`P10: ${fp(pct(meanRetPct,10))}  P90: ${fp(pct(meanRetPct,90))}` },
@@ -4653,7 +4731,7 @@ function renderResults(res) {
     { l:'Sharpe Ratio', v: f2(pct(sharpArr,50),2), s:`P10: ${f2(pct(sharpArr,10),2)}  P90: ${f2(pct(sharpArr,90),2)}` },
     { l:'期末倍數 P50', v: f2(pct(mulArr,50),1)+'×', s:`P10: ${f2(pct(mulArr,10),1)}×  P90: ${f2(pct(mulArr,90),1)}×` },
     { l:'MDD 中位',     v: fp(-pct(mddArr,50)*100), s:`P10: ${fp(-pct(mddArr,10)*100)}  P90: ${fp(-pct(mddArr,90)*100)}` },
-    { l:'恢復期 P50',   v: f2(pct(recArr,50),1)+'月', s:`P90: ${f2(pct(recArr,90),1)}月` },
+    { l:'恢復期 P50',   v: fmtRec(pct(recArr,50)), s: recSub },
     { l:'Beta 時均（淨值）',   v: f2(pct(betaArr,50),2),      s:`目標: ${(p.alloc[0]*1+p.alloc[1]*2+p.alloc[2]*3).toFixed(2)}` },
     { l:'Beta 時均（總資產）', v: f2(pct(betaGrossArr,50),2), s:`P10: ${f2(pct(betaGrossArr,10),2)}  P90: ${f2(pct(betaGrossArr,90),2)}` },
   ];
@@ -4672,7 +4750,7 @@ function renderResults(res) {
     { n:'Sharpe Ratio',      arr: sharpArr,                        fmt: v=>f2(v,2) },
     { n:'期末倍數',          arr: mulArr,                          fmt: v=>f2(v,2)+'×' },
     { n:'最大回撤（%）',     arr: Float64Array.from(mddArr,v=>-v*100), fmt: v=>fp(v) },
-    { n:'恢復期（月）',      arr: recArr,                          fmt: v=>f2(v,1) },
+    { n:'恢復期（月）',      arr: recArr,                          fmt: v=>fmtRec(v,'') },
     { n:'Beta 時均（淨值）',   arr: betaArr,      fmt: v=>f2(v,2) },
     { n:'Beta 時均（總資產）', arr: betaGrossArr, fmt: v=>f2(v,2) },
   ];
@@ -4738,7 +4816,11 @@ function computeHistPaths(p, useGrossAsset, T, K) {
       const ci = v3*rf; v3+=ci;
       if (!isDyn && cashReinvest && ci>0) {
         const rt=alloc[0]+alloc[1]+alloc[2];
-        if(rt>0){v0+=ci*(alloc[0]/rt);v1+=ci*(alloc[1]/rt);v2+=ci*(alloc[2]/rt);v3-=ci;}
+        if(rt>0){
+          const d0=ci*(alloc[0]/rt), d1=ci*(alloc[1]/rt), d2=ci*(alloc[2]/rt);
+          v0+=d0; v1+=d1; v2+=d2; v3-=ci;
+          ys0+=d0; ys1+=d1; ys2+=d2; ys3=Math.max(0,ys3-ci);
+        }
       }
       if(initLoanBal>0)   initLoanBal  *=(1+rf+mg.spread/252);
       if(marginLoanBal>0) marginLoanBal*=(1+rf+mg.spread/252);
@@ -4747,18 +4829,17 @@ function computeHistPaths(p, useGrossAsset, T, K) {
       let tv = v0+v1+v2+v3 - initLoanBal - marginLoanBal;
       if (bust(v0+v1+v2+v3, initLoanBal, marginLoanBal)) { alive=false; break; }
 
-      const totalLoan = initLoanBal+marginLoanBal;
       const isYE = (d+1)%252===0;
       if (rebal.s===2 && daysSince>=rebal.interval) {
-        [v0,v1,v2,v3]=doFixedRebal(alloc,tv,totalLoan); daysSince=0;
+        const r=doFixedRebal(alloc,v0,v1,v2,v3); v0=r[0];v1=r[1];v2=r[2];v3=r[3]; daysSince=0;
       } else if (rebal.s===3) {
         const cb=(v0*1+v1*2+v2*3)/Math.max(v0+v1+v2+v3,1e-9);
-        if(daysSince>=5&&Math.abs(cb-tgtBeta)>rebal.betaThr){[v0,v1,v2,v3]=doFixedRebal(alloc,tv,totalLoan);daysSince=0;}
+        if(daysSince>=5&&Math.abs(cb-tgtBeta)>rebal.betaThr){const r=doFixedRebal(alloc,v0,v1,v2,v3); v0=r[0];v1=r[1];v2=r[2];v3=r[3]; daysSince=0;}
       } else if (rebal.s===7 && daysSince>=rebal.interval) {
         const frac=Math.min(d/days,1);
         const raw=alloc.map((a,i)=>a*(1-frac)+rebal.glideEnd[i]*frac);
         const ts=raw.reduce((a,b)=>a+b,0)||1;
-        [v0,v1,v2,v3]=doFixedRebal(raw.map(v=>v/ts),tv,totalLoan); daysSince=0;
+        const r=doFixedRebal(raw.map(v=>v/ts),v0,v1,v2,v3); v0=r[0];v1=r[1];v2=r[2];v3=r[3]; daysSince=0;
       } else if (isYE&&(rebal.s===4||rebal.s===5||rebal.s===6)) {
         const r=doAnnualRebal(rebal.s,alloc,v0,v1,v2,v3,ys0,ys1,ys2,ys3,rebal.gainPct,rebal.downPct);
         v0=r[0];v1=r[1];v2=r[2];v3=r[3];ys0=v0;ys1=v1;ys2=v2;ys3=v3;
@@ -4778,6 +4859,8 @@ function computeHistPaths(p, useGrossAsset, T, K) {
                 const f = Math.min(1, rep / Math.max(ta, 1e-9));
                 v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
                 v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
+                ys0 = Math.max(0, ys0*(1-f)); ys1 = Math.max(0, ys1*(1-f));
+                ys2 = Math.max(0, ys2*(1-f)); ys3 = Math.max(0, ys3*(1-f));
                 marginLoanBal = Math.max(0, marginLoanBal - rep);
                 didLiq = true;
               }
@@ -4795,6 +4878,8 @@ function computeHistPaths(p, useGrossAsset, T, K) {
                 const f = Math.min(1, rep / Math.max(ta, 1e-9));
                 v0 = Math.max(0, v0*(1-f)); v1 = Math.max(0, v1*(1-f));
                 v2 = Math.max(0, v2*(1-f)); v3 = Math.max(0, v3*(1-f));
+                ys0 = Math.max(0, ys0*(1-f)); ys1 = Math.max(0, ys1*(1-f));
+                ys2 = Math.max(0, ys2*(1-f)); ys3 = Math.max(0, ys3*(1-f));
                 initLoanBal = Math.max(0, initLoanBal - rep);
                 didLiq = true;
               }
@@ -4814,16 +4899,22 @@ function computeHistPaths(p, useGrossAsset, T, K) {
       }
 
       if (dca.en&&dca.amt>0&&(d+1)%dca.int===0){
-        const dw=isDyn?betaToAlloc(lastDynBeta):alloc;
-        v0+=dca.amt*dw[0];v1+=dca.amt*dw[1];v2+=dca.amt*dw[2];v3+=dca.amt*dw[3];
+        let inv=dca.amt;
+        if(initDebt.repayDebt&&initLoanBal>0){const rep=Math.min(inv,initLoanBal);initLoanBal-=rep;inv-=rep;}
+        if(inv>0){
+          const dw=isDyn?betaToAlloc(lastDynBeta):alloc;
+          const d0=inv*dw[0],d1=inv*dw[1],d2=inv*dw[2],d3=inv*dw[3];
+          v0+=d0;v1+=d1;v2+=d2;v3+=d3;
+          ys0+=d0;ys1+=d1;ys2+=d2;ys3+=d3;
+        }
       }
 
       if (wd.en&&!mg.en) {
         let wAmt=wd.type==='pct'?tv*(wd.val/100)/252:((d+1)%wd.int===0?wd.val:0);
-        if(wAmt>0){const g=v0+v1+v2+v3;if(g>wAmt){const f=wAmt/g;v0*=(1-f);v1*=(1-f);v2*=(1-f);v3*=(1-f);if(initDebt.repayDebt&&initLoanBal>0)initLoanBal-=Math.min(wAmt,initLoanBal);}else{alive=false;break;}}
+        if(wAmt>0){const g=v0+v1+v2+v3;if(g>wAmt){const f=wAmt/g;v0*=(1-f);v1*=(1-f);v2*=(1-f);v3*=(1-f);ys0*=(1-f);ys1*=(1-f);ys2*=(1-f);ys3*=(1-f);if(initDebt.repayDebt&&initLoanBal>0)initLoanBal-=Math.min(wAmt,initLoanBal);}else{alive=false;break;}}
       }
       if (mg.en&&mg.wdAmt>0&&(d+1)%21===0) {
-        if(initDebt.repayDebt&&initLoanBal>0){const rep=Math.min(mg.wdAmt,initLoanBal),g=v0+v1+v2+v3;if(g>rep){const f=rep/Math.max(g,1e-9);v0*=(1-f);v1*=(1-f);v2*=(1-f);v3*=(1-f);initLoanBal-=rep;}}
+        if(initDebt.repayDebt&&initLoanBal>0){const rep=Math.min(mg.wdAmt,initLoanBal),g=v0+v1+v2+v3;if(g>rep){const f=rep/Math.max(g,1e-9);v0*=(1-f);v1*=(1-f);v2*=(1-f);v3*=(1-f);ys0*=(1-f);ys1*=(1-f);ys2*=(1-f);ys3*=(1-f);initLoanBal-=rep;}}
         else{const ml=v0*mg.ltv[0]+v1*mg.ltv[1]+v2*mg.ltv[2]+v3*mg.ltv[3];const cb=Math.max(0,ml-marginLoanBal);marginLoanBal+=Math.min(mg.wdAmt,cb);}
       }
 
@@ -4892,7 +4983,11 @@ function runFullHistoricalBacktest(p) {
     const ci = v3 * rf; v3 += ci;
     if (!isDyn && cashReinvest && ci > 0) {
       const rt = alloc[0] + alloc[1] + alloc[2];
-      if (rt > 0) { v0 += ci*(alloc[0]/rt); v1 += ci*(alloc[1]/rt); v2 += ci*(alloc[2]/rt); v3 -= ci; }
+      if (rt > 0) {
+        const d0 = ci*(alloc[0]/rt), d1 = ci*(alloc[1]/rt), d2 = ci*(alloc[2]/rt);
+        v0 += d0; v1 += d1; v2 += d2; v3 -= ci;
+        ys0 += d0; ys1 += d1; ys2 += d2; ys3 = Math.max(0, ys3 - ci);
+      }
     }
     daysSince++;
     let tv = v0 + v1 + v2 + v3;
@@ -4903,19 +4998,22 @@ function runFullHistoricalBacktest(p) {
 
     const isYE = (i + 1) % 252 === 0;
     if (rebal.s === 2 && daysSince >= rebal.interval) {
-      [v0,v1,v2,v3] = doFixedRebal(alloc, tv, 0); daysSince = 0; tradeCount++;
+      const r = doFixedRebal(alloc, v0, v1, v2, v3);
+      v0=r[0]; v1=r[1]; v2=r[2]; v3=r[3]; daysSince = 0; if (r[4]) tradeCount++;
     } else if (rebal.s === 3) {
       if (daysSince >= 5 && Math.abs(b - tgtBeta) > rebal.betaThr) {
-        [v0,v1,v2,v3] = doFixedRebal(alloc, tv, 0); daysSince = 0; tradeCount++;
+        const r = doFixedRebal(alloc, v0, v1, v2, v3);
+        v0=r[0]; v1=r[1]; v2=r[2]; v3=r[3]; daysSince = 0; if (r[4]) tradeCount++;
       }
     } else if (rebal.s === 7 && daysSince >= rebal.interval) {
       const frac = Math.min(i / len, 1);
       const raw = alloc.map((a, idx) => a*(1-frac) + rebal.glideEnd[idx]*frac);
       const ts = raw.reduce((a, b2) => a + b2, 0) || 1;
-      [v0,v1,v2,v3] = doFixedRebal(raw.map(v => v/ts), tv, 0); daysSince = 0; tradeCount++;
+      const r = doFixedRebal(raw.map(v => v/ts), v0, v1, v2, v3);
+      v0=r[0]; v1=r[1]; v2=r[2]; v3=r[3]; daysSince = 0; if (r[4]) tradeCount++;
     } else if (isYE && (rebal.s === 4 || rebal.s === 5 || rebal.s === 6)) {
       const res = doAnnualRebal(rebal.s, alloc, v0,v1,v2,v3, ys0,ys1,ys2,ys3, rebal.gainPct, rebal.downPct);
-      v0=res[0]; v1=res[1]; v2=res[2]; v3=res[3]; ys0=v0; ys1=v1; ys2=v2; ys3=v3; tradeCount++;
+      v0=res[0]; v1=res[1]; v2=res[2]; v3=res[3]; ys0=v0; ys1=v1; ys2=v2; ys3=v3; if (res[4]) tradeCount++;
     }
 
     tv = Math.max(1e-9, v0 + v1 + v2 + v3);
@@ -5319,19 +5417,33 @@ function setDDView(mode) {
   if (mode==='rec' && _ddRecArr) drawRec(_ddRecArr);
 }
 function drawRec(recArr) {
-  const vals = Array.from(recArr).filter(v=>v>0).sort((a,b)=>a-b);
-  const n = vals.length;
-  if (!n) return;
-  const rPct = q => vals[Math.min(Math.floor(q*n), n-1)];
-  const p10=rPct(.10), p50=rPct(.50), p90=rPct(.90);
-  const maxR = Math.ceil(vals[n-1]/6)*6 || 60;
-  const BINS = 20, bw = maxR/BINS;
+  const totalN = recArr.length;
+  if (!totalN) return;
+  const finiteVals = [];
+  let unrecCount = 0;
+  for (let i = 0; i < totalN; i++) {
+    const v = recArr[i];
+    if (isFinite(v)) finiteVals.push(v);
+    else unrecCount++;
+  }
+  finiteVals.sort((a, b) => a - b);
+  const p10 = pct(recArr, 10), p50 = pct(recArr, 50), p90 = pct(recArr, 90);
+
+  const BINS = 20;
+  const maxR = finiteVals.length ? (Math.ceil(finiteVals[finiteVals.length - 1] / 6) * 6 || 60) : 60;
+  const bw = maxR / BINS;
   const counts = new Array(BINS).fill(0);
-  for (const v of vals) { const idx = Math.min(Math.floor(v/bw), BINS-1); counts[idx]++; }
-  const labels = Array.from({length:BINS}, (_,i)=>f2((i+0.5)*bw,0)+'月');
-  const midpts = Array.from({length:BINS}, (_,i)=>(i+0.5)*bw);
-  const colors = midpts.map(v => v>36?'#7f1d1dcc':v>24?'#ef4444cc':v>12?'#f97316cc':'#fbbf24cc');
-  const pLine = val => Math.min(Math.max(Math.floor(val/bw), 0), BINS-1);
+  for (const v of finiteVals) { const idx = Math.min(Math.max(Math.floor(v / bw), 0), BINS - 1); counts[idx]++; }
+  const labels = Array.from({ length: BINS }, (_, i) => f2((i + 0.5) * bw, 0) + '月');
+  const midpts = Array.from({ length: BINS }, (_, i) => (i + 0.5) * bw);
+  const colors = midpts.map(v => v > 36 ? '#7f1d1dcc' : v > 24 ? '#ef4444cc' : v > 12 ? '#f97316cc' : '#fbbf24cc');
+  if (unrecCount > 0) {
+    labels.push('未恢復');
+    counts.push(unrecCount);
+    colors.push('#991b1bee');
+  }
+  const pLine = val => !isFinite(val) ? (labels.length - 1) : Math.min(Math.max(Math.floor(val / bw), 0), BINS - 1);
+  const pLbl = (tag, val) => !isFinite(val) ? `${tag} 未恢復` : `${tag} ${val.toFixed(0)}月`;
   if (CHARTS.dd) CHARTS.dd.destroy();
   CHARTS.dd = new Chart(document.getElementById('dd-chart'), {
     type:'bar',
@@ -5342,22 +5454,22 @@ function drawRec(recArr) {
         legend:{display:false},
         tooltip:{callbacks:{
           title: items=>labels[items[0].dataIndex],
-          label: c=>`${c.raw} 次 (${(c.raw/n*100).toFixed(1)}%)`
+          label: c=>`${c.raw} 次 (${(c.raw/totalN*100).toFixed(1)}%)`
         }},
         annotation:{annotations:{
           lp10:{type:'line',xMin:pLine(p10)-0.5,xMax:pLine(p10)-0.5,
             borderColor:'#a78bfa',borderWidth:1.5,borderDash:[4,3],
-            label:{content:`P10 ${p10.toFixed(0)}月`,display:true,position:'end',color:'#a78bfa',font:{size:9},backgroundColor:'transparent'}},
+            label:{content:pLbl('P10',p10),display:true,position:'end',color:'#a78bfa',font:{size:9},backgroundColor:'transparent'}},
           lp50:{type:'line',xMin:pLine(p50)-0.5,xMax:pLine(p50)-0.5,
             borderColor:'#4ade80',borderWidth:2,
-            label:{content:`P50 ${p50.toFixed(0)}月`,display:true,position:'end',color:'#4ade80',font:{size:9},backgroundColor:'transparent'}},
+            label:{content:pLbl('P50',p50),display:true,position:'end',color:'#4ade80',font:{size:9},backgroundColor:'transparent'}},
           lp90:{type:'line',xMin:pLine(p90)-0.5,xMax:pLine(p90)-0.5,
             borderColor:'#fbbf24',borderWidth:1.5,borderDash:[4,3],
-            label:{content:`P90 ${p90.toFixed(0)}月`,display:true,position:'end',color:'#fbbf24',font:{size:9},backgroundColor:'transparent'}}
+            label:{content:pLbl('P90',p90),display:true,position:'end',color:'#fbbf24',font:{size:9},backgroundColor:'transparent'}}
         }}
       },
       scales:{
-        x:{title:{display:true,text:'恢復期（月）',color:_tc,font:{size:11}},ticks:{color:_tc,maxTicksLimit:8},grid:{display:false}},
+        x:{title:{display:true,text:'恢復期（月；含未恢復路徑）',color:_tc,font:{size:11}},ticks:{color:_tc,maxTicksLimit:8},grid:{display:false}},
         y:{title:{display:true,text:'模擬次數',color:_tc,font:{size:11}},ticks:{color:_tc},grid:{color:_gc}}
       }
     }
@@ -5599,7 +5711,7 @@ function renderCompTable(all) {
     { n:'年數',            fn:(r,p)=>p.years+'年' },
     { n:'策略',            fn:(r,p)=>STRATEGY_NAMES[p.rebal.s] || `S${p.rebal.s}` },
     { n:'取樣方式',        fn:(r,p)=>samplingLabel(p) },
-    { n:'存活率',          fn:r=>fp(r.survRate*100,1), cls:r=>r.survRate>=0.9?'ok':r.survRate>=0.7?'warn':'err' },
+    { n:'存活率',          fn:(r,p)=>{ const base=fp(r.survRate*100,1); return (p.initDebt?.amount>0 && !p.initDebt?.liqEn && r.underwaterRate>0) ? `${base} (曾負${fp(r.underwaterRate*100,0)})` : base; }, cls:r=>r.survRate>=0.9?'ok':r.survRate>=0.7?'warn':'err' },
     { n:'CAGR P10',        fn:(r,p)=>{ const c=cagrOf(r,p); return fp(pct(c,10)); } },
     { n:'CAGR 中位',       fn:(r,p)=>{ const c=cagrOf(r,p); return fp(pct(c,50)); } },
     { n:'CAGR P90',        fn:(r,p)=>{ const c=cagrOf(r,p); return fp(pct(c,90)); } },
@@ -5616,7 +5728,7 @@ function renderCompTable(all) {
     { n:'倍數 P90',        fn:(r,p)=>f2(pct(Float64Array.from(r.finalV,v=>v/p.initVal),90),1)+'×' },
     { n:'MDD 中位',        fn:r=>fp(-pct(r.mddArr,50)*100) },
     { n:'MDD P90',         fn:r=>fp(-pct(r.mddArr,90)*100) },
-    { n:'恢復期 P50',      fn:r=>f2(pct(r.recArr,50),1)+'月' },
+    { n:'恢復期 P50',      fn:r=>fmtRec(pct(r.recArr,50)) },
     { n:'Beta 中位（淨值）',   fn:r=>f2(pct(r.betaArr,50),2) },
     { n:'Beta 中位（總資產）', fn:r=>f2(pct(r.betaGrossArr,50),2) },
     { n:'年均調倉次數 P50',    fn:r=>r.tradesArr ? f2(pct(r.tradesArr,50),1)+'次/年' : '—' },
@@ -5992,7 +6104,7 @@ function drawCompBoxPlots(all) {
   const cagrArrays   = all.map(({res, p}) => cagrOf(res, p));
   const mwrrArrays   = all.map(({res, p}) => computeMWRR(res, p));
   const mddArrays    = all.map(({res}) => Float64Array.from(res.mddArr, v => -v * 100));
-  const recArrays    = all.map(({res}) => Float64Array.from(res.recArr, v => v));
+  const recArrays    = all.map(({res, p}) => Float64Array.from(res.recArr, v => isFinite(v) ? v : p.years * 12));
   const sharpeArrays = all.map(({res}) => res.sharpArr);
   const calmarArrays = all.map(({res}, idx) => {
     const cArr = cagrArrays[idx];
@@ -6561,7 +6673,7 @@ function renderClassicTable(all) {
     { n:'MC 倍數 中位',        fn:x=>f2(pct(Float64Array.from(x.res.finalV, v=>v/x.p.initVal), 50), 1)+'×' },
     { n:'MC MDD 中位',         fn:x=>fp(-pct(x.res.mddArr, 50)*100) },
     { n:'MC MDD P90（嚴峻）',  fn:x=>fp(-pct(x.res.mddArr, 90)*100) },
-    { n:'MC 恢復期 P50',       fn:x=>f2(pct(x.res.recArr, 50), 1)+'月' },
+    { n:'MC 恢復期 P50',       fn:x=>fmtRec(pct(x.res.recArr, 50)) },
     { n:'MC Beta 中位',        fn:x=>f2(pct(x.res.betaGrossArr, 50), 2) },
   ];
 
@@ -6744,7 +6856,7 @@ function drawClassicBoxPlots(all) {
   const cagrArrays   = all.map(({ res, p }) => cagrOf(res, p));
   const mwrrArrays   = all.map(({ res, p }) => computeMWRR(res, p));
   const mddArrays    = all.map(({ res }) => Float64Array.from(res.mddArr, v => -v * 100));
-  const recArrays    = all.map(({ res }) => Float64Array.from(res.recArr, v => v));
+  const recArrays    = all.map(({ res, p }) => Float64Array.from(res.recArr, v => isFinite(v) ? v : p.years * 12));
   const sharpeArrays = all.map(({ res }) => res.sharpArr);
   const calmarArrays = all.map(({ res }, idx) => {
     const cArr = cagrArrays[idx];
