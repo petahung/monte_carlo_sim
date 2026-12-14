@@ -344,6 +344,7 @@ tr:hover td{background:var(--bg-hover)}
       <label class="tog"><input type="checkbox" id="cash-reinvest" checked><span class="tog-sl"></span></label>
     </div>
     <div class="note"><span data-asset="lev2">NDX2L</span> / <span data-asset="lev3">NDX3L</span> 使用調整後日報酬（扣利率與費用率）</div>
+    <div class="note" id="ndx-pr-note" style="margin-top:3px">※ 預設內嵌 <strong>NDX</strong> 為價格報酬指數（Price Return，不含約 0.6%–1.0%/年股息）；標示 <strong>TR</strong> 之預載標的（S&amp;P500 TR、TAIEX TR、元大台50 TR）則為含息總報酬。</div>
   </div>
 
   <!-- Simulation -->
@@ -480,6 +481,7 @@ tr:hover td{background:var(--bg-hover)}
       </div>
       <div class="note" id="dyn-desc"></div>
       <div class="note" style="color:var(--accent-title);margin-top:4px">※ 動態策略會依目標 Beta 自動映射至 1× / 2× / 3× / 現金（並計入單邊 5 bps 交易成本）</div>
+      <div class="note hidden" id="dyn-samp-warn" style="color:#f59e0b;margin-top:4px;line-height:1.45">⚠️ 逐日獨立抽樣會打散波動聚集與趨勢，動態波動率／MA200 策略建議搭配「固定長度區塊 (MBB)」或「平穩隨機區塊 (Stationary)」使用。</div>
     </div>
   </div>
 
@@ -797,7 +799,8 @@ tr:hover td{background:var(--bg-hover)}
           </div>
           <span id="hv-latest" style="font-size:0.75rem;color:var(--text-dim);font-weight:normal"></span>
         </div>
-        <canvas id="hv-chart" height="160"></canvas>
+        <div class="cls-legend" id="hv-chart-leg"></div>
+        <div class="cls-chart-wrap"><canvas id="hv-chart"></canvas></div>
       </div>
       <div class="chart-box">
         <div class="chart-title" style="margin-bottom:8px;display:flex;align-items:center;gap:12px">
@@ -1428,7 +1431,7 @@ tr:hover td{background:var(--bg-hover)}
           <div class="gls-def">投資組合對基礎指數的實效曝險倍數。β = 1 為無槓桿；β = 2 為每日重置 2 倍槓桿 ETF。β 隨各部位的配置比例加權而變動。</div>
           <div class="gls-formula">β = Σ（各部位權重 × 該部位槓桿倍數）
 例：50% 持有 2× ETF + 50% 現金 → β = 0.5×2 + 0.5×0 = 1.0</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>Sharpe Ratio 不因 β 而改變：</strong>槓桿等比例放大超額報酬與波動，Sharpe = (μ−r_f)/σ = β(μ−r_f)/βσ → β 約分消失。這意味著槓桿本身不創造風險調整後的超額價值——Alpha 才是真正的優勢來源。→ 幾何報酬（CAGR）如何受 β 影響，詳見下方「幾何報酬與波動耗損」卡片。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>理想無摩擦條件下 Sharpe Ratio 不因 β 而改變：</strong>在連續時間、零費用率且借貸利率等於無風險利率 r<sub>f</sub> 的理論假設下，槓桿等比例放大超額報酬與波動，Sharpe = β(μ−r<sub>f</sub>)/(βσ) = (μ−r<sub>f</sub>)/σ，β 約分消失——槓桿本身不創造風險調整後的超額價值（Alpha 才是來源）。但實務上槓桿 ETF 存在管理費、借貸利差（Spread）與每日複利效應，因此高槓桿的實際 Sharpe Ratio 往往隨 β 提高而下降（與上方「Sharpe Ratio」卡片一致）。→ 幾何報酬（CAGR）如何受 β 影響，詳見下方「幾何報酬與波動耗損」卡片。</div>
         </div>
         <div class="gls-card">
           <div class="gls-term">幾何報酬與波動耗損</div>
@@ -1464,7 +1467,7 @@ tr:hover td{background:var(--bg-hover)}
             </div>
             <div style="margin-top:6px;font-size:0.78em;color:var(--text-dim)" id="beta-drag-note">β* (Kelly) = 1.5× → 最大 CAGR ≈ 8.5%</div>
           </div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em">波動耗損以 β 的<strong>平方</strong>增長，超過 β* 後幾何報酬迅速下滑；β > 2β* 時 CAGR 甚至低於不槓桿。→ 參見 <em>Kelly Fraction</em> 卡片。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em">波動耗損以 β 的<strong>平方</strong>增長，超過 β* 後幾何報酬迅速下滑；當 β &gt; 2β* − 1 時 CAGR 低於不槓桿（1×），而當 β &gt; 2β* 時 CAGR 更跌破無風險利率 r<sub>f</sub>（超額幾何報酬轉負）。→ 參見 <em>Kelly Fraction</em> 卡片。</div>
           <script>
           function betaDragUpdate(){
             const beta=parseInt(document.getElementById('beta-drag-l').value)/10;
@@ -1478,7 +1481,7 @@ tr:hover td{background:var(--bg-hover)}
             const cagrEl=document.getElementById('beta-drag-cagr');
             cagrEl.textContent=(gB*100).toFixed(1)+'%';
             cagrEl.style.color=gB>=gMax-0.001?'#4ade80':gB>rf?'#fbbf24':'#ef4444';
-            document.getElementById('beta-drag-note').textContent=`β* (Kelly) = ${bstar.toFixed(1)}× → 最大 CAGR ≈ ${(gMax*100).toFixed(1)}%；目前 β=${beta.toFixed(1)}× ${beta<bstar?'低於 β*，可適度提高曝險':beta===bstar?'= β* 最優':beta<=2*bstar?'超過 β*，耗損加速':'> 2β*，幾何報酬低於不槓桿'}`;
+            document.getElementById('beta-drag-note').textContent=`β* (Kelly) = ${bstar.toFixed(1)}× → 最大 CAGR ≈ ${(gMax*100).toFixed(1)}%；目前 β=${beta.toFixed(1)}× ${beta<bstar?'低於 β*，可適度提高曝險':beta===bstar?'= β* 最優':beta<=2*bstar-1?'超過 β*，耗損加速':beta<=2*bstar?'> 2β* − 1，CAGR 低於不槓桿（1×）':'> 2β*，CAGR 跌破無風險利率 r_f'}`;
           }
           betaDragUpdate();
           </script>
@@ -1781,6 +1784,7 @@ w_t = (Close_t-1 ≥ MA200_t-1) ? w_base : w_base × 0.5</div>
             </div>
           </div>
           <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em">歷史年化報酬約 14–16%（1985 年至今），但波動極大——2000 年科技泡沫破裂後跌幅達 <strong>−83%</strong>，2022 年跌幅 <strong>−33%</strong>。高報酬伴隨高集中度與高波動，是本工具著重風險模擬的核心原因。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>報酬口徑說明：</strong>本工具預設內嵌之 <strong>NDX</strong> 為<strong>價格報酬指數（Price Return）</strong>，未計入約 0.6%–1.0%/年之成分股股息；其餘標示 <code>TR</code> 的預載標的（<code>S&amp;P500 TR</code>、<code>TAIEX TR</code>、<code>元大台50 TR</code>）則為含息總報酬（Total Return）。</div>
         </div>
         <div class="gls-card">
           <div class="gls-term">牛市 ＆ 熊市</div>
@@ -2968,10 +2972,19 @@ function updateGlideBeta() {
   document.getElementById('glide-beta').textContent = beta.toFixed(2);
 }
 
+function updateDynSampWarn() {
+  const warn = document.getElementById('dyn-samp-warn');
+  if (!warn) return;
+  const s = parseInt(document.getElementById('rebal-s')?.value, 10);
+  const samp = document.getElementById('samp')?.value;
+  warn.classList.toggle('hidden', !(s >= 8 && samp === 'day'));
+}
+
 function toggleBlockOpts() {
   const v = document.getElementById('samp')?.value;
   const show = v === 'block' || v === 'stationary';
   document.getElementById('block-opts')?.classList.toggle('hidden', !show);
+  updateDynSampWarn();
   if (!show) return;
   const lbl  = document.getElementById('block-len-lbl');
   const note = document.getElementById('block-opts-note');
@@ -3062,6 +3075,7 @@ function showRebalOpts(fromUser) {
     };
     document.getElementById('dyn-desc').textContent = dynDesc[v] || '';
   }
+  updateDynSampWarn();
 }
 
 function toggleWd() {
@@ -3446,8 +3460,14 @@ async function buildPrintCanvas(tabId) {
       clone.style.marginBottom = '8px';
       wrap.appendChild(clone);
     }
-    for (const [id, title] of [['ann-chart',`${ASSET_META.base} 年度報酬率`],['m2-chart','USD M2'],['rf-chart','無風險利率'],['kelly-chart','Kelly Fraction']]) {
-      const box = chartBox(title, await hiResImg(id));
+    for (const [id, title, legId] of [
+      ['ann-chart',`${ASSET_META.base} 年度報酬率`],
+      ['m2-chart','USD M2'],
+      ['rf-chart','無風險利率'],
+      ['hv-chart',`${ASSET_META.base} 滾動年化歷史波動率（HV）`,'hv-chart-leg'],
+      ['kelly-chart','Kelly Fraction'],
+    ]) {
+      const box = chartBox(title, await hiResImg(id), legId ? _cloneLegendForPrint(legId) : null);
       if (box) wrap.appendChild(box);
     }
   }
@@ -3753,6 +3773,9 @@ function simulateCore(p, D, onProgress) {
   const statPJump = 1 / Math.max(1, blockLen || 126);
   const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
   const isDyn = rebal.s >= 8;
+  const SQRT252 = Math.sqrt(252);
+  const bufR  = isDyn ? new Float64Array(125) : null;
+  const bufPx = isDyn ? new Float64Array(200) : null;
 
   const K = Math.max(1, Math.floor(days / 200));
   const T = Math.floor(days / K) + 1;
@@ -3802,6 +3825,9 @@ function simulateCore(p, D, onProgress) {
     let betaSum = 0, betaCount = 0, betaGrossSum = 0;
     let tradeCount = 0;
     let lastDynBeta = tgtBeta;
+    let rHead = 0, pxHead = 0;
+    let sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0;
+    let simPx = 1.0, sumPx = 200.0, prevRf = 0;
 
     let ys0=v0, ys1=v1, ys2=v2, ys3=v3;
     let daysSince = 0;
@@ -3845,14 +3871,54 @@ function simulateCore(p, D, onProgress) {
         ri = blk.s + (dayInBlk % (blk.e - blk.s));
       }
 
-      // Dynamic strategies (8..12) execute BEFORE day's returns using strictly t-1 lagged signals
+      // Dynamic strategies (8..12) execute BEFORE day's returns using strictly t-1 lagged path signals
       if (isDyn) {
+        if (d === 0) {
+          // Warm-up seed 200-day pre-history strictly preceding first sampled index ri (mod N wrap)
+          sum21 = 0; sumSq21 = 0; sum125 = 0; sumSq125 = 0;
+          let px = 1.0;
+          for (let j = 0; j < 200; j++) {
+            const hi = ((ri - (200 - j)) % N + N) % N;
+            const r = isFinite(ndxR[hi]) ? ndxR[hi] : 0;
+            px *= (1 + r);
+            if (px < 1e-12) px = 1e-12;
+            bufPx[j] = px;
+            if (j >= 75) {
+              bufR[j - 75] = r;
+              sum125 += r;
+              sumSq125 += r * r;
+              if (j >= 179) {
+                sum21 += r;
+                sumSq21 += r * r;
+              }
+            }
+          }
+          const invPx = 1 / px;
+          sumPx = 0;
+          for (let j = 0; j < 199; j++) {
+            bufPx[j] *= invPx;
+            sumPx += bufPx[j];
+          }
+          bufPx[199] = 1.0;
+          sumPx += 1.0;
+          simPx = 1.0;
+          rHead = 0;
+          pxHead = 0;
+        }
+
+        const m21 = sum21 / 21;
+        const pathHv21 = Math.sqrt(Math.max(0, (sumSq21 - 21 * m21 * m21) / 20)) * SQRT252;
+        const m125 = sum125 / 125;
+        const pathHv125 = Math.sqrt(Math.max(0, (sumSq125 - 125 * m125 * m125) / 124)) * SQRT252;
+        const pathMa200Above = simPx >= (sumPx / 200) ? 1 : 0;
+        const pathRfAnn = d === 0 ? (rfAnnLag ? rfAnnLag[ri] : rfD[ri] * 252) : prevRf * 252;
+
         const dr = applyDynamicRebal(
           rebal, v0, v1, v2, v3,
-          hv21Lag ? hv21Lag[ri] : 0.20,
-          hv125Lag ? hv125Lag[ri] : 0.20,
-          ma200AboveLag ? ma200AboveLag[ri] : 1,
-          rfAnnLag ? rfAnnLag[ri] : rfD[ri] * 252,
+          pathHv21,
+          pathHv125,
+          pathMa200Above,
+          pathRfAnn,
           d === 0
         );
         v0 = dr[0]; v1 = dr[1]; v2 = dr[2]; v3 = dr[3];
@@ -3864,6 +3930,48 @@ function simulateCore(p, D, onProgress) {
       const r2 = ndx2lR[ri];
       const r3 = ndx3lR[ri];
       const rf = rfD[ri];
+
+      if (isDyn) {
+        // Update path-consistent rolling buffers with day d's return/price for day d+1
+        const rSafe = isFinite(rN) ? rN : 0;
+        const idx21 = rHead >= 21 ? rHead - 21 : rHead + 104;
+        const old21 = bufR[idx21];
+        const old125 = bufR[rHead];
+        sum21 += rSafe - old21;
+        sumSq21 += rSafe * rSafe - old21 * old21;
+        sum125 += rSafe - old125;
+        sumSq125 += rSafe * rSafe - old125 * old125;
+        bufR[rHead] = rSafe;
+        rHead = rHead + 1 === 125 ? 0 : rHead + 1;
+
+        simPx *= (1 + rSafe);
+        if (simPx < 1e-12) simPx = 1e-12;
+        sumPx += simPx - bufPx[pxHead];
+        bufPx[pxHead] = simPx;
+        pxHead = pxHead + 1 === 200 ? 0 : pxHead + 1;
+
+        if (simPx > 1e6 || simPx < 1e-6) {
+          const invPx = 1 / simPx;
+          let sp = 0;
+          for (let k = 0; k < 200; k++) { bufPx[k] *= invPx; sp += bufPx[k]; }
+          sumPx = sp;
+          simPx = 1.0;
+        }
+        if ((d + 1) % 252 === 0) {
+          let s125 = 0, sq125 = 0, s21 = 0, sq21 = 0, sp = 0;
+          for (let k = 0; k < 125; k++) { const x = bufR[k]; s125 += x; sq125 += x * x; }
+          for (let k = 1; k <= 21; k++) {
+            const idx = rHead - k;
+            const x = bufR[idx < 0 ? idx + 125 : idx];
+            s21 += x; sq21 += x * x;
+          }
+          for (let k = 0; k < 200; k++) sp += bufPx[k];
+          sum125 = s125; sumSq125 = sq125;
+          sum21 = s21;   sumSq21 = sq21;
+          sumPx = sp;
+        }
+        prevRf = isFinite(rf) ? rf : 0;
+      }
 
       v0 *= (1+rN); if (v0 < 0) v0 = 0;
       v1 *= (1+r2); if (v1 < 0) v1 = 0;
@@ -7105,18 +7213,9 @@ function drawHVChart(xMinArg, xMaxArg) {
   }
 
   const drawFwd = showFwdRet && hasFwdRet;
+  if (!window._hvHidden) window._hvHidden = new Set();
+  const hiddenSet = window._hvHidden;
   const datasets = [
-    {
-      label: `全樣本均值 (${fullVol.toFixed(1)}%)`,
-      data: [{ x: xMin, y: fullVol }, { x: xMax, y: fullVol }],
-      yAxisID: 'yHV',
-      borderColor: '#64748b',
-      borderWidth: 1.3,
-      borderDash: [5, 4],
-      pointRadius: 0,
-      fill: false,
-      order: 10,
-    },
     ...HV_WINDOWS.map((w, wi) => ({
       label: w.label,
       data: hvSeries[wi],
@@ -7128,7 +7227,20 @@ function drawHVChart(xMinArg, xMaxArg) {
       fill: false,
       order: HV_WINDOWS.length - wi,
       spanGaps: false,
+      hidden: hiddenSet.has(wi),
     })),
+    {
+      label: `全樣本均值 (${fullVol.toFixed(1)}%)`,
+      data: [{ x: xMin, y: fullVol }, { x: xMax, y: fullVol }],
+      yAxisID: 'yHV',
+      borderColor: '#64748b',
+      borderWidth: 1.3,
+      borderDash: [5, 4],
+      pointRadius: 0,
+      fill: false,
+      order: 10,
+      hidden: hiddenSet.has(HV_WINDOWS.length),
+    },
   ];
 
   if (drawFwd) {
@@ -7145,6 +7257,7 @@ function drawHVChart(xMinArg, xMaxArg) {
       tension: 0.15,
       spanGaps: false,
       order: 20,
+      hidden: hiddenSet.has(HV_WINDOWS.length + 1),
       fill: {
         target: 'origin',
         above: 'rgba(74, 222, 128, 0.20)',
@@ -7158,22 +7271,25 @@ function drawHVChart(xMinArg, xMaxArg) {
         },
       },
     });
+  } else {
+    hiddenSet.delete(HV_WINDOWS.length + 1);
   }
 
+  const isMob = window.innerWidth <= 768;
   const scales = {
     x: {
       type: 'time',
       time: { unit: 'year', displayFormats: { year: 'yyyy' } },
       min: xMin, max: xMax, offset: false,
-      ticks: { color: _tc, maxTicksLimit: 15, source: 'auto' },
+      ticks: { color: _tc, maxRotation: 0, maxTicksLimit: isMob ? 6 : 15, source: 'auto' },
       grid: { display: false },
     },
     yHV: {
       position: 'left',
       min: 0,
-      afterFit(s) { s.width = 56; },
-      title: { display: true, text: '年化波動率 HV (%)', color: _lc, font: { size: 10 } },
-      ticks: { color: _lc, callback: v => v.toFixed(0) + '%' },
+      afterFit(s) { s.width = isMob ? 42 : 56; },
+      title: { display: !isMob, text: '年化波動率 HV (%)', color: _lc, font: { size: 10 } },
+      ticks: { color: _lc, maxTicksLimit: isMob ? 6 : 8, callback: v => v.toFixed(0) + '%' },
       grid: { color: _gc },
     },
   };
@@ -7181,9 +7297,10 @@ function drawHVChart(xMinArg, xMaxArg) {
   if (drawFwd) {
     scales.yRet = {
       position: 'right',
-      afterFit(s) { s.width = 46; },
+      afterFit(s) { s.width = isMob ? 38 : 46; },
       ticks: {
         color: _tc,
+        maxTicksLimit: isMob ? 6 : 8,
         callback: v => Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + 'k%' : Math.round(v) + '%',
       },
       grid: { drawOnChartArea: false },
@@ -7197,11 +7314,12 @@ function drawHVChart(xMinArg, xMaxArg) {
     options: {
       animation: false,
       responsive: true,
+      maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
-      layout: { padding: { right: drawFwd ? 0 : 46 } },
+      layout: { padding: { right: drawFwd ? 0 : (isMob ? 0 : 46) } },
       scales,
       plugins: {
-        legend: { labels: { color: _lc, boxWidth: 10, font: { size: 11 } } },
+        legend: { display: false },
         ...(drawFwd ? {
           annotation: {
             annotations: {
@@ -7252,6 +7370,35 @@ function drawHVChart(xMinArg, xMaxArg) {
       },
     },
   });
+
+  const legItems = [
+    ...HV_WINDOWS.map(w => ({ label: w.label, color: w.color })),
+    { label: `全樣本均值 (${fullVol.toFixed(1)}%)`, color: '#64748b', dashed: true },
+    ...(drawFwd ? [{ label: `${fwdLabel}（綠+／紅-）`, color: '#4ade80' }] : []),
+  ];
+  const syncLegend = () => renderSeriesLegend('hv-chart-leg', legItems, hiddenSet,
+    (idx) => {
+      if (hiddenSet.has(idx)) hiddenSet.delete(idx); else hiddenSet.add(idx);
+      const ch = CHARTS.hv;
+      if (ch && ch.data.datasets[idx]) {
+        const hide = hiddenSet.has(idx);
+        ch.data.datasets[idx].hidden = hide;
+        ch.setDatasetVisibility(idx, !hide);
+        ch.update();
+      }
+      syncLegend();
+    },
+    () => {
+      hiddenSet.clear();
+      const ch = CHARTS.hv;
+      if (ch) {
+        ch.data.datasets.forEach((ds, di) => { ds.hidden = false; ch.setDatasetVisibility(di, true); });
+        ch.update();
+      }
+      syncLegend();
+    }
+  );
+  syncLegend();
 }
 
 function drawKellyChart(xMinArg, xMaxArg) {
