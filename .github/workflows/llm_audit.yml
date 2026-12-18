@@ -1,0 +1,46 @@
+name: LLM Strategy & Code Audit
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '**.py'
+      - '**.gs'
+      - '**.js'
+      - '**.html'
+      - '**.md'
+      - 'data/schemas/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Generate PR diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff "origin/${BASE_REF}...HEAD" > pr_diff.patch
+
+      - name: Run LLM Audit & Post PR Comment
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AUDIT_MODEL: ${{ vars.AUDIT_MODEL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python scripts/run_audit.py
