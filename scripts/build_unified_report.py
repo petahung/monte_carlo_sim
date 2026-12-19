@@ -99,7 +99,7 @@ svg text{fill:#c9d1d9;font-size:11px}
     <button class="tab" data-tab="t1">1. 波動率估計器與 Phase 1–2 驗證</button>
     <button class="tab" data-tab="t2">2. 全策略回測與危機壓力測試</button>
     <button class="tab" data-tab="t3">3. MC 盒鬚圖與歷史路徑對照</button>
-    <button class="tab" data-tab="t4">4. 跨市場零調參健檢 (8大市場)</button>
+    <button class="tab" data-tab="t4">4. 跨市場與 μ 估計健檢 (10大市場)</button>
   </div>
 </div>
 
@@ -269,6 +269,11 @@ svg text{fill:#c9d1d9;font-size:11px}
       </h2>
       <div class="note" id="t4MNote"></div>
       <div class="tw"><table id="tblCmDetail"></table></div>
+    </div>
+    <div class="card">
+      <h2><span>4.3 預期報酬 μ 估計法 A/B 實證對照（NDX + 10 大市場，嚴格第 6 年後樣本外）</span></h2>
+      <div class="note">所有方法皆共用凍結波動率核心 KF-Smooth↑×1.113（Rate-Kelly, δ=15%, 5 bps）。實證確認「純滾動 5Y/10Y 追蹤 μ」因 Merton's Blur 與追高殺低效應全面遜於固定 μ 與貝葉斯收縮（→ rf+6%, T₀=10Y）。</div>
+      <div class="tw"><table id="tblMuAb"></table></div>
     </div>
   </section>
 </div>
@@ -900,6 +905,27 @@ function renderTab4(){
   }
   sel.onchange = drawDetail;
   drawDetail();
+
+  // 4.3 μ-Estimation A/B Table
+  const MU = R.mu_ab;
+  if(MU && MU.markets && MU.markets.length){
+    let mt = `<tr><th>市場 (樣本外年數)</th><th>1× B&H (Sh/MDD)</th><th>Lo 20% 無μ (Sh/MDD)</th><th>固定 16% (Sh/MDD)</th><th>前6年靜態 (Sh/MDD)</th><th>滾動 5Y (Sh/MDD)</th><th>滾動 10Y (Sh/MDD)</th><th>擴展窗口 (Sh/MDD)</th><th>貝葉斯收縮 (Sh/MDD)</th></tr>`;
+    const fmt = (x, best) => `<td class="${x.sharpe===best?'pos':(x.sharpe<0?'neg':'')}">${x.sharpe.toFixed(2)} / -${x.mdd.toFixed(0)}%</td>`;
+    MU.markets.forEach(m => {
+      const r = m.res;
+      const ks = ["fixed_16","first6y","roll5y","roll10y","expand","shrink"];
+      const best = Math.max(...ks.map(k => r[k].sharpe));
+      mt += `<tr><td><b>${m.name}</b> <span class="mut">(${m.oos_years}y)</span></td>`+
+        `<td class="mut">${r.bh.sharpe.toFixed(2)} / -${r.bh.mdd.toFixed(0)}%</td>`+
+        `<td>${r.lo20.sharpe.toFixed(2)} / -${r.lo20.mdd.toFixed(0)}%</td>`+
+        ks.map(k => fmt(r[k], best)).join("") + `</tr>`;
+    });
+    const S = MU.summary;
+    const sFmt = k => `<td><b>${S[k].avg_sharpe.toFixed(3)}</b> / -${S[k].avg_mdd.toFixed(1)}%</td>`;
+    mt += `<tr class="ctrl"><td colspan="1">全 ${MU.markets.length} 市場等權平均</td>`+
+      ["bh","lo20","fixed_16","first6y","roll5y","roll10y","expand","shrink"].map(sFmt).join("") + `</tr>`;
+    $("tblMuAb").innerHTML = mt;
+  }
 }
 
 // Init Tab 0, Tab 2 tables & Tab 4 immediately (Tab 1/2 charts build lazily on first visit)
@@ -913,13 +939,17 @@ renderTab4();
 """
 
 
-def build_html(results_path: str, out_path: str, cross_market_path: str | None = None) -> None:
+def build_html(results_path: str, out_path: str, cross_market_path: str | None = None, mu_ab_path: str | None = None) -> None:
     with open(results_path, encoding="utf-8") as f:
         data = json.load(f)
     cm_path = cross_market_path or os.path.join(REPORTS_DIR, "cross_market_results.json")
     if os.path.exists(cm_path):
         with open(cm_path, encoding="utf-8") as f:
             data["cross_market"] = json.load(f)
+    mu_path = mu_ab_path or os.path.join(REPORTS_DIR, "mu_ab_results.json")
+    if os.path.exists(mu_path):
+        with open(mu_path, encoding="utf-8") as f:
+            data["mu_ab"] = json.load(f)
     html = HTML_TMPL.replace("__DATA__", json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
@@ -930,9 +960,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Build unified 5-tab HTML report from phase12_results.json")
     ap.add_argument("--input", default=os.path.join(REPORTS_DIR, "phase12_results.json"))
     ap.add_argument("--cross-market", default=os.path.join(REPORTS_DIR, "cross_market_results.json"))
+    ap.add_argument("--mu-ab", default=os.path.join(REPORTS_DIR, "mu_ab_results.json"))
     ap.add_argument("--out", default=os.path.join(ROOT_DIR, "ndx_strategy_report.html"))
     args = ap.parse_args()
-    build_html(args.input, args.out, args.cross_market)
+    build_html(args.input, args.out, args.cross_market, args.mu_ab)
     print(f"[Done] Unified report written to {args.out}")
 
 

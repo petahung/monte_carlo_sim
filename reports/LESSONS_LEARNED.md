@@ -81,13 +81,19 @@
   * Recomputing `Dual-HV` / `KF-Smooth↑` / `KF-Fast` strictly inside each synthetic path shifts median Sharpe symmetrically by `-0.019` to `-0.024` across all three (`Dual-HV` `0.667→0.645`, `KF-Smooth↑` `0.679→0.650`, `KF-Fast` `0.709→0.685`) with **zero ranking reversal**, confirming block-stitch boundaries do not distort estimator comparisons.
 
 ### 3.4 Deferred Follow-up Items (Completed — Phase 3–4, 2026-12-19)
-* [x] **Cross-Market Zero-Tuning Sanity Check (8 Broad Indices; `000300.SS` unavailable from yfinance):**
-  > Evidence Base: `ndx_strategy_report.html` Tab 4 (`scripts/run_cross_market_check.py`, **strictly OOS after first 6 trading years `1,512d`** used to estimate per-market arithmetic `μ_6y`; all other hyperparameters frozen to NDX: `k=0.50`, `s=0.75%`, `δ=15%`, `L_max=1.6×`, `KF-Smooth↑×1.113`, `5 bps` cost, `500` paired `10Y` OOS MC paths, `L=126d`).
-  * **Estimator Generalization (`KF-Smooth↑ ×1.113` vs `Dual-HV`):** Across the **7 active markets** (`μ_6y > r_f`), `KF-Smooth↑ ×1.113` beats `Dual-HV` on MC paired Sharpe in **6 / 7 markets** (`S&P 500 TR 66.4%`, `VT 63.0%`, `TAIEX TR 79.2%`, `0050.TW 91.6%`, `Nikkei 225 85.4%`, `Hang Seng 62.0%`; trails only `DAX TR 20.0%`).
-  * **Impact of 6-Year `μ` Calibration vs Fixed `16%`:**
-    * **Major improvement where `μ_6y` is realistic:** `Nikkei 225` (`μ_6y=11.0%`, `54.4y` OOS) — `KF-Smooth↑×1.113` beats `1× B&H` on **all metrics** (`CAGR 7.1%` vs `6.2%`, `Sh 0.24` vs `0.18`, `MDD -59.7%` vs `-81.9%`); `S&P 500 TR` (`μ_6y=14.2%`, `33.2y` OOS) beats `1× B&H` (`11.9%` vs `10.7%`, `Sh 0.55` vs `0.51`, `MDD -52.6%` vs `-55.3%`); `TAIEX TR` (`μ_6y=6.4%`) improves `Sh 0.51` vs `0.45` and `MDD -23.6%` vs `-28.6%`; `VT` (`μ_6y=9.3%`) cuts MDD `-27.5%` vs `-34.2%`.
-    * **Merton's Blur / Sample-Window Sensitivity Exposed:** Short 6-year mean estimation is sensitive to start-date regimes — `Euro Stoxx 50` (2007–2013 GFC+Euro crisis) yields `μ_6y = -3.95%` → `0.00×` cash-only OOS (`1.9%` T-bills); `Hang Seng` (1987–1993 boom) yields `μ_6y = 17.93%` → over-optimistic `1.22×` Beta vs realized `4.1%` CAGR.
-  * **Actionable Design Rule:** `KF-Smooth↑ ×1.113` generalizes reliably across global markets, while `Rate-Kelly`'s `μ` input should use a **long-horizon / shrinkage equity premium prior** (or pair with `μ`-free `Lo 20%/1.2×` which cuts MDD below `1× B&H` without mean-estimation risk).
+* [x] **Cross-Market Zero-Tuning Sanity Check (10 Broad Indices, Deduplicated Clean Data):**
+  > Evidence Base: `ndx_strategy_report.html` Tab 4 (`scripts/run_cross_market_check.py`, **strictly OOS after first 6 trading years `1,512d`**; frozen `k=0.50`, `s=0.75%`, `δ=15%`, `L_max=1.6×`, `KF-Smooth↑×1.113`, `5 bps` cost, `500` paired `10Y` OOS MC paths, `L=126d`). Replaced unavailable `000300.SS` with `000001.SS` (SSE Composite) and short `^STOXX50E` with `^FTSE` (1984~) + `^FCHI` (1990~).
+  * **Estimator Generalization (`KF-Smooth↑ ×1.113` vs `Dual-HV`):** `KF-Smooth↑ ×1.113` beats `Dual-HV` on MC paired Sharpe in **8 / 10 global markets** (`S&P 500 TR 66.4%`, `VT 57.6%`, `TAIEX TR 85.0%`, `0050.TW 89.6%`, `Nikkei 225 85.4%`, `Hang Seng 62.0%`, `SSE Composite 84.2%`, `CAC 40 72.6%`; trails only `DAX TR 20.0%` and `FTSE 100 42.8%`).
+  * **Highlight Secular-Bear / Emerging-Market Tests:** `Nikkei 225` (`54.4y` OOS, `μ_6y=11.0%`) beats `1× B&H` on all metrics (`CAGR 7.1%` vs `6.2%`, `Sh 0.24` vs `0.18`, `MDD -59.7%` vs `-81.9%`); `SSE Composite` (`22.3y` OOS, `μ_6y=5.0%`) cuts MDD `-28.1%` vs `-72.0%` at higher Sharpe (`0.24` vs `0.23`); `S&P 500 TR` (`32.9y` OOS, `μ_6y=14.2%`) beats `1× B&H` (`12.0%` vs `10.7%`, `Sh 0.56` vs `0.51`, `MDD -52.6%` vs `-55.3%`).
+* [x] **Causal $\mu$-Estimation A/B Experiment (`scripts/run_mu_ab_experiment.py`, 11 Markets = NDX + 10 Global Indices, Strictly OOS post-6Y, `KF-Smooth↑ ×1.113`):**
+  * **Pure rolling $\mu_t$ is decisively worse (empirically confirming Merton's Blur + pro-cyclical chasing):** Equal-weighted 11-market average Sharpe / MDD:
+    * `Roll 5Y`: **`0.209` / `-56.6%`** (worst; NDX degrades from `Sh 0.73 / -36%` to `0.58 / -71%`; negative Sharpe on SSE `-0.11`, FTSE `-0.15`, CAC `-0.25`)
+    * `Roll 10Y`: `0.302` / `-50.5%` (NDX `0.60 / -65%`)
+    * `Expanding`: `0.335` / `-50.9%` (NDX `0.68 / -56%`)
+    * `Bayesian Shrinkage (→ rf+6%, T₀=10Y)`: **`0.357` / `-44.8%`** (shallowest average MDD of all $\mu$ methods; NDX `0.69 / -41%`, immune to negative-window lockouts)
+    * `Fixed 16%`: **`0.372` / `-58.4%`** (strongest on NDX `0.73 / -36%`, but over-leverages stagnant price indices)
+    * `Lo 20%/1.2× (μ-free control)`: **`0.399` / `-47.4%`** (highest cross-market Sharpe without any mean-estimation error)
+  * **Actionable Design Rule:** Keep fixed `μ` for NDX; reject rolling 5Y/10Y `μ_t` permanently; for multi-market deployment use Bayesian shrinkage (`→ rf + 6%`) or `μ`-free `Lo 20%/1.2×`.
 
 ---
 
