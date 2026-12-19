@@ -858,13 +858,16 @@ function renderTab4(){
     ["無 μ 假設防禦組 (Lo 20%/1.2×)", `${loPass} / ${ms.length} 市場淺 MDD`, "歷史與 MC P95 皆淺於 1× B&H（不受 μ=16% 過估影響）"],
   ].map(([k,v,s]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
 
-  $("t4Note").textContent = `凍結超參數：μ=16%, k=0.50, s=0.75%, δ=15%, L_max=1.6×, KF-Smooth↑×${CM.meta.frozen_kfs_mult}；每市場 ${CM.meta.sims} 條 × ${CM.meta.mc_years} 年 MC (L=${CM.meta.block_len}d)。注意：對低波動／低成長市場直接套用 NDX 的 μ=16% 會使 Rate-Kelly 平均 Beta 拉高至 1.25–1.45×，而無 μ 假設的 Lo 20%/1.2× 與保守 Rate-Lo SR=0.65 則在所有市場維持嚴格左尾防護。`;
+  $("t4Note").textContent = `嚴格樣本外（Zero Look-Ahead）：各市場僅使用數據前 ${CM.meta.mu_est_years||6} 年（1,512 交易日）估算年化算術平均報酬 μ，並於第 6 年後完全樣本外評估歷史與 ${CM.meta.sims} 條 × ${CM.meta.mc_years} 年 MC (L=${CM.meta.block_len}d)；其餘超參數全部沿用 NDX 凍結值（k=0.50, s=0.75%, δ=15%, L_max=1.6×, KF-Smooth↑×${CM.meta.frozen_kfs_mult}）。`;
 
-  let h = `<tr><th>市場 (地區)</th><th>區間 (年)</th><th>S0a 1× B&H (CAGR/Sh/MDD)</th><th>S0b 2× B&H (CAGR/MDD)</th><th>S2a Dual-HV (CAGR/Sh/MDD/β)</th><th>S2b-β KF×1.113 (CAGR/Sh/MDD/β)</th><th>S2b-β 勝 Dual-HV (MC Sh%)</th><th>S3a Lo 20% (Sh/MDD/MC P5)</th><th>S4 Rate-Lo (Sh/MDD)</th></tr>`;
+  let h = `<tr><th>市場 (地區)</th><th>前6年估計 μ</th><th>樣本外區間 (年)</th><th>S0a 1× B&H (CAGR/Sh/MDD)</th><th>S0b 2× B&H (CAGR/MDD)</th><th>S2a Dual-HV (CAGR/Sh/MDD/β)</th><th>S2b-β KF×1.113 (CAGR/Sh/MDD/β)</th><th>S2b-β 勝 Dual-HV (MC Sh%)</th><th>S3a Lo 20% (Sh/MDD/MC P5)</th><th>S4 Rate-Lo (Sh/MDD)</th></tr>`;
   ms.forEach(m => {
     const a=m.hist.s0_bh, b2=m.hist.s0b_bh2x, d=m.hist.s2a_rk_dual, k=m.hist.s2b_rk_kfs_sb, lo=m.hist.s3a_lo20_dual, rlo=m.hist.s4_rlo_065;
     const w = m.checks.kfsb_vs_dual_mc_sh_win;
-    h += `<tr><td><b>${m.name}</b> <span class="mut">(${m.region}${m.tr?"·TR":"·Price"})</span></td><td>${m.start.slice(0,4)}–${m.end.slice(0,4)} (${m.years}y)</td>`+
+    const muTxt = m.mu_est_pct !== undefined ? `${m.mu_est_pct.toFixed(1)}%` : "16.0%";
+    h += `<tr><td><b>${m.name}</b> <span class="mut">(${m.region}${m.tr?"·TR":"·Price"})</span></td>`+
+      `<td class="${(m.mu_est_pct??16)<0?'neg':'yel'}">${muTxt}</td>`+
+      `<td>${m.start.slice(0,4)}–${m.end.slice(0,4)} (${m.years}y)</td>`+
       `<td>${a.cagr.toFixed(1)}% / ${a.sharpe.toFixed(2)} / -${a.mdd.toFixed(0)}%</td>`+
       `<td class="mut">${b2.cagr.toFixed(1)}% / <span class="neg">-${b2.mdd.toFixed(0)}%</span></td>`+
       `<td>${d.cagr.toFixed(1)}% / ${d.sharpe.toFixed(2)} / -${d.mdd.toFixed(0)}% / ${d.avg_beta.toFixed(2)}×</td>`+
@@ -879,12 +882,12 @@ function renderTab4(){
   sel.innerHTML = "";
   ms.forEach((m, i) => {
     const o = document.createElement("option");
-    o.value = i; o.textContent = `${m.name} (${m.region} · ${m.ticker} · ${m.start.slice(0,4)}~${m.end.slice(0,4)})`;
+    o.value = i; o.textContent = `${m.name} (${m.region} · 前6年 μ=${(m.mu_est_pct??16).toFixed(1)}% · OOS ${m.start.slice(0,4)}~${m.end.slice(0,4)})`;
     sel.appendChild(o);
   });
   function drawDetail(){
     const m = ms[+sel.value];
-    $("t4MNote").textContent = `${m.name} (${m.ticker}) · ${m.start} ~ ${m.end}（${m.years} 年，${m.rows.toLocaleString()} 筆）· ${m.tr?"含息總報酬 (TR)":"價格指數（不含息，保守壓力測試）"}`;
+    $("t4MNote").textContent = `${m.name} (${m.ticker}) · 前6年估算窗 ${m.mu_window||"—"} → μ = ${(m.mu_est_pct??16).toFixed(2)}% ｜ 樣本外評估 ${m.start} ~ ${m.end}（${m.years} 年，${m.rows.toLocaleString()} 筆）· ${m.tr?"含息總報酬 (TR)":"價格指數（不含息）"}`;
     let dt = `<tr><th>Code</th><th>策略 [波動率核心]</th><th>歷史倍數</th><th>CAGR</th><th>Vol</th><th>Sharpe</th><th>Calmar</th><th>MDD</th><th>Avg Beta</th><th>TO%</th><th>MC 10Y CAGR P5/P50/P95</th><th>MC MDD P50/P95</th></tr>`;
     CM.specs.forEach(sp => {
       const hh = m.hist[sp.key], bb = m.boot[sp.key];
