@@ -81,6 +81,10 @@ def call_gemini(prompt: str) -> str:
     )
     with urllib.request.urlopen(req, timeout=120) as resp:
         data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="ignore")
+        print(f"HTTP {e.code} Error body:\n{body}")
+        raise
     return data["candidates"][0]["content"]["parts"][0]["text"]
 
 
