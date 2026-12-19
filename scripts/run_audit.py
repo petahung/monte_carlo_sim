@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import time
 import urllib.error
 import urllib.request
@@ -8,6 +9,7 @@ from pathlib import Path
 MAX_DIFF_CHARS = 30000
 MAX_SPEC_CHARS = 12000
 RETRYABLE_CODES = {429, 500, 502, 503, 504}
+DEFAULT_FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
 
 
 def read_file(path: str, limit: int) -> str:
@@ -64,19 +66,25 @@ def build_prompt() -> str:
 
 def call_gemini(prompt: str) -> str:
     api_key = os.environ.get("GEMINI_API_KEY")
-    primary_model = os.environ.get("AUDIT_MODEL")
+    primary_model = (os.environ.get("AUDIT_MODEL") or "").strip()
     if not primary_model:
         raise ValueError("請先設定 Repository Variable: AUDIT_MODEL")
 
-    # 選配：可在 Repository Variable 設定 AUDIT_FALLBACK_MODEL，未設定則只用主模型
-    fallback_model = os.environ.get("AUDIT_FALLBACK_MODEL", "").strip()
-    models = [primary_model] + ([fallback_model] if fallback_model and fallback_model != primary_model else [])
+    # 支援逗號分隔 AUDIT_FALLBACK_MODEL，並內建預設備援鏈（去重保序）
+    raw_fb = os.environ.get("AUDIT_FALLBACK_MODEL", "")
+    fb_list = [m.strip() for m in raw_fb.split(",") if m.strip()]
+    models = []
+    for m in [primary_model] + fb_list + DEFAULT_FALLBACK_MODELS:
+        if m and m not in models:
+            models.append(m)
 
     payload = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}]
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.1},
     }).encode("utf-8")
 
     last_error = None
+    all_transient = True
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         req = urllib.request.Request(
@@ -89,34 +97,44 @@ def call_gemini(prompt: str) -> str:
             method="POST",
         )
 
-        max_retries = 3
+        max_retries = 4
         for attempt in range(max_retries):
             try:
                 with urllib.request.urlopen(req, timeout=120) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
-                return data["candidates"][0]["content"]["parts"][0]["text"]
+                text = data["candidates"][0]["content"]["parts"][0]["text"]
+                if model != primary_model:
+                    text = f"> ℹ️ 主模型 `{primary_model}` 暫時過載，已自動切換備援模型 `{model}` 完成核察。\n\n{text}"
+                return text
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", errors="ignore")
-                last_error = e
+                last_error = f"[{model}] HTTP {e.code}: {body[:200]}"
                 if e.code in RETRYABLE_CODES:
                     if attempt < max_retries - 1:
-                        wait = 5 * (2 ** attempt)  # 5s -> 10s
-                        print(f"[{model}] HTTP {e.code}, retrying in {wait}s... ({body[:150]})")
+                        wait = 5 * (2 ** attempt) + random.uniform(0, 2)  # ~5s -> 10s -> 20s
+                        print(f"[{model}] HTTP {e.code}, retrying in {wait:.1f}s... ({body[:150]})")
                         time.sleep(wait)
                         continue
-                    print(f"[{model}] HTTP {e.code} exhausted retries. Body:\n{body}")
-                    break  # 跳出這層，改試 fallback model
+                    print(f"[{model}] HTTP {e.code} exhausted retries; trying next fallback model.")
+                    break
+                all_transient = False
                 print(f"[{model}] Non-retryable HTTP {e.code}. Body:\n{body}")
                 raise
             except urllib.error.URLError as e:
-                last_error = e
+                last_error = f"[{model}] Network error: {e.reason}"
                 if attempt < max_retries - 1:
-                    wait = 5 * (2 ** attempt)
-                    print(f"[{model}] Network error ({e.reason}), retrying in {wait}s...")
+                    wait = 5 * (2 ** attempt) + random.uniform(0, 2)
+                    print(f"[{model}] Network error ({e.reason}), retrying in {wait:.1f}s...")
                     time.sleep(wait)
                     continue
                 break
 
+    if all_transient and os.environ.get("AUDIT_STRICT_ON_503", "").lower() != "true":
+        return (
+            f"⚠️ **Gemini API 暫時過載（已嘗試模型：`{', '.join(models)}`）**\n\n"
+            f"本次自動 LLM 核察因外部服務暫時不可用而略過（非程式碼錯誤）。請稍後於 Actions 重跑此檢查。\n\n"
+            f"最後錯誤：`{last_error}`"
+        )
     raise RuntimeError(f"All Gemini models failed. Last error: {last_error}")
 
 
