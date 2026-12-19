@@ -1,10 +1,13 @@
 import json
 import os
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 MAX_DIFF_CHARS = 30000
 MAX_SPEC_CHARS = 12000
+RETRYABLE_CODES = {429, 500, 502, 503, 504}
 
 
 def read_file(path: str, limit: int) -> str:
