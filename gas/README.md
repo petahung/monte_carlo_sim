@@ -55,3 +55,25 @@
    https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?account=<YourAccount>&token=<WidgetToken>
    ```
    回傳最小唯讀 JSON（絕不包含資產總額、股數或個資）。
+
+---
+
+## 4. 使用 GitHub Actions + `clasp` 自動部署（CI/CD）
+
+本 repo 已內建 [`.github/workflows/deploy_gas.yml`](../.github/workflows/deploy_gas.yml)：
+- **開 PR 時（`validate-gas`）**：自動執行安全／個資掃描、`appsscript.json` 驗證、以及 Node.js V8 VM 單元測試（**不會推送到 GAS**）。
+- **合併至 `main` 或手動觸發 `workflow_dispatch` 時（`deploy-gas`）**：驗證通過後自動執行 `clasp push --force` 同步至 Google Apps Script，結束後立即銷毀暫存憑證。
+
+### 一次性設定步驟（僅需在本機操作一次）
+1. **開啟 Google Apps Script API**：前往 https://script.google.com/home/usersettings 將「Google Apps Script API」切換為開啟。
+2. **本機登入取得 OAuth Token**：在本機終端機執行：
+   ```bash
+   npx @google/clasp@2.4.2 login
+   ```
+   登入完成後，複製 `~/.clasprc.json`（Windows 為 `%USERPROFILE%\.clasprc.json`）的**完整 JSON 內容**。
+3. **新增兩個 GitHub Repository Secrets**（GitHub Repo → `Settings` → `Secrets and variables` → `Actions` → `New repository secret`）：
+   - `GAS_SCRIPT_ID`：您的 GAS 專案「指令碼 ID」（GAS 編輯器左側齒輪「專案設定」中可複製）。
+   - `CLASPRC_JSON`：步驟 2 取得的 `.clasprc.json` 完整 JSON 內容。
+4. 設定完成後，未來只要修改 `gas/` 並合併 PR 進 `main`，就會自動驗證並部署到 GAS；也可於 GitHub Actions 手動點選 **GAS CI & Clasp Deploy → Run workflow** 立即同步。
+
+> ⚠️ **安全提醒**：`.clasp.json` 與 `.clasprc.json` 已加入 `.gitignore`，切勿手動提交到公開 repo。若 OAuth refresh token 日後過期（Google 測試狀態應用程式約 7 天，正式發布則長期有效），只需重新執行 `npx @google/clasp@2.4.2 login` 並更新 `CLASPRC_JSON` Secret 即可。

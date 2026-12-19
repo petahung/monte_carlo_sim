@@ -1,0 +1,136 @@
+name: GAS CI & Clasp Deploy
+
+on:
+  pull_request:
+    paths:
+      - "gas/**"
+      - ".github/workflows/deploy_gas.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "gas/**"
+      - ".github/workflows/deploy_gas.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-gas:
+    name: Validate GAS (Security + V8 Parity)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Security & PII Guardrail Check
+        run: |
+          if grep -rniE "gmail\.com|finance\.yahoo\.com|Bearer [A-Za-z0-9]{10,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|\"scriptId\"\s*:\s*\"[A-Za-z0-9_-]{20,}\"" gas/; then
+            echo "::error::Detected forbidden secret, email, scriptId, or Yahoo scraping URL in gas/!"
+            exit 1
+          fi
+          echo "Security & PII check: PASS"
+
+      - name: Validate appsscript.json & Run V8 VM Unit Tests
+        run: |
+          node -e '
+            const fs = require("fs");
+            const vm = require("vm");
+
+            // 1. Validate appsscript.json
+            const manifest = JSON.parse(fs.readFileSync("gas/appsscript.json", "utf8"));
+            if (manifest.runtimeVersion !== "V8") throw new Error("appsscript.json must use V8 runtime");
+
+            // 2. Load gas/Code.gs into a clean V8 VM context
+            const code = fs.readFileSync("gas/Code.gs", "utf8");
+            const ctx = { console, Math, Date, Number, String, Object, Array, Float64Array, isFinite, parseFloat, JSON };
+            vm.createContext(ctx);
+            vm.runInContext(code, ctx);
+
+            // 3. Run causal signal engine against repo data/ndx_leveraged.csv
+            const csv = fs.readFileSync("data/ndx_leveraged.csv", "utf8");
+            const sig = ctx.computeMarketSignalsFromCsv_(csv);
+            if (!sig.date || !isFinite(sig.sigma_kf_sb) || !isFinite(sig.sigma_dual)) {
+              throw new Error("Invalid market signal output: " + JSON.stringify(sig));
+            }
+            if (sig.sigma_kf_sb < 0.04 || sig.sigma_kf_sb > 3.0) {
+              throw new Error("sigma_kf_sb out of plausible bounds: " + sig.sigma_kf_sb);
+            }
+
+            // 4. Verify all 5 Frozen Top 5 rules + multi-rule alert aggregation
+            const cfg = {
+              account: "Acct1", enabled: true,
+              rules: ["beta_drift", "rate_kelly_kf", "rate_kelly_dual", "mm_kf", "rate_lo_065", "lo_20_12"],
+              mu: 0.16, kellyK: 0.50, spread: 0.0075, lMax: 1.60,
+              deadband: 0.15, mmC: 0.055, srTarget: 0.65, loVolTarget: 0.20, loLMax: 1.20
+            };
+            const ev = ctx.evaluateAccountRules_(0.85, 1.00, 1.30, sig, cfg);
+            if (!ev.anyTriggered || ev.rules.length !== 6) {
+              throw new Error("Multi-rule evaluation failed: " + JSON.stringify(ev));
+            }
+
+            // 5. Verify stale-data guard
+            if (ctx.isDataStale_("2026-12-18", new Date("2026-12-19T12:00:00Z")) !== false) {
+              throw new Error("Stale guard false-positive");
+            }
+            if (ctx.isDataStale_("2026-12-10", new Date("2026-12-19T12:00:00Z")) !== true) {
+              throw new Error("Stale guard false-negative");
+            }
+
+            console.log("GAS CI Validation PASS:", sig.date, "sigma_kf_sb=" + sig.sigma_kf_sb.toFixed(6), "sigma_dual=" + sig.sigma_dual.toFixed(6));
+          '
+
+  deploy-gas:
+    name: Deploy to Google Apps Script (clasp push)
+    needs: validate-gas
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check Clasp Secrets
+        id: check_secrets
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$GAS_SCRIPT_ID" ]; then
+            echo "::warning::GAS_SCRIPT_ID or CLASPRC_JSON secret not configured yet. Skipping clasp push (see gas/README.md §4)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push gas/ via clasp
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
+        run: |
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          node -e '
+            const fs = require("fs");
+            // Validate JSON before calling clasp
+            JSON.parse(fs.readFileSync(process.env.HOME + "/.clasprc.json", "utf8"));
+            fs.writeFileSync("gas/.clasp.json", JSON.stringify({ scriptId: process.env.GAS_SCRIPT_ID.trim(), rootDir: "." }));
+          '
+          cd gas
+          npx --yes @google/clasp@2.4.2 push --force
+
+      - name: Clean up clasp credentials
+        if: always()
+        run: |
+          rm -f "$HOME/.clasprc.json" gas/.clasp.json

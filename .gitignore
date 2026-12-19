@@ -3,3 +3,5 @@
 *.zip
 __pycache__/
 data/gspc_leveraged.csv
+**/.clasp.json
+.clasprc.json
