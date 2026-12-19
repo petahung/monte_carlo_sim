@@ -58,13 +58,27 @@
 * **High-Vol Risk-Adjusted Deterioration:** Variance ($\sigma^2$) spikes faster than short-term expected return during systemic selloffs, justifying de-leveraging.
 * **No Directional Forecasting:** Exposure is priced from observable risk ($\sigma$) and funding cost ($r_f$).
 
-### 3.3 Open Verification Gaps (Required Before Final Freeze — Phase 1–2)
-* [ ] **Same-Beta & Conservatism Alignment:** Match `KF-Smooth↑` and `KF-Fast` average effective Beta to `Dual-HV` (`1.12×`) via safety multiplier (or `max(KF, σ_slow)` / `μ` adjustment) and re-compare CAGR, MDD, Calmar, and crisis drawdowns.
-* [ ] **MC Paired Win-Rate:** Report paired path win-rates across all `1,200` Bootstrap paths (not just marginal quantiles).
-* [ ] **`10–20 bps` Slippage Stress Test:** Test net advantage decay for high-turnover candidates (`KF-Fast` `394%`, `VXN-Hybrid` `349%`).
-* [ ] **Smoothed `VXN-Hybrid` Variant:** Test EMA-smoothed `VXN` inside `max(VXN_ema, σ_dual)` or wider `δ` to cut `349%` turnover while preserving MDD protection (`-33.0%`).
-* [ ] **Sensitivity to `mu` / Spread & `GJR-GARCH` / `HAR-RV` Face-off:** Stress-test conservative `mu` (`10%–12%`) and benchmark against standard econometric volatility models.
-* [ ] **Path-Consistent Execution Check:** Verify filter state, swap spread, and trading slippage update strictly inside each Bootstrap path without cross-block or look-ahead leakage.
+### 3.3 Open Verification Gaps (Completed — Phase 1–2, 2026-12-18)
+> Evidence Base: `reports/ndx_strategy_report.html` (`1986-09-25 ~ 2026-12-16`, `40.2y`, `5–20 bps` one-way cost, `0.75%`/`1.50%` spread, `1,000` paired Stationary Block Bootstrap paths × `20y`, `L = 126`, plus `300`-path strict in-path filter audit).
+
+* [x] **Same-Beta & Conservatism Alignment (`Avg Beta = 1.12×`):**
+  * **`KF-Smooth↑ 同β (×1.113)` dominates `Dual-HV (δ=15%)` on all metrics simultaneously:** Hist CAGR `17.45%` vs `16.77%` (`+0.68pp`), Sharpe `0.694` vs `0.677`, **full-table highest Calmar `0.487`** vs `0.456`, shallower MDD `-35.8%` vs `-36.7%`, lower turnover `187%` vs `206%` (`2001–26`: `15.88%` / Sh `0.676` / MDD `-35.1%` vs `14.46%` / Sh `0.631` / `-36.7%`).
+  * **`KF-Fast 同β (×1.113)` loses its edge once Beta-matched:** CAGR `16.71%` (`-0.06pp`), Sharpe `0.672`, MDD `-37.4%`, turnover `463%` (`23.5` trades/yr) — proving its unadjusted lead was leverage + timing-luck.
+  * **Zero-parameter envelope `max(KF-Smooth↑, HV125)` underperforms:** CAGR `16.38%`, Sharpe `0.642`, MDD `-38.2%` (double-slow lag).
+* [x] **MC Paired Win-Rate (`1,000` identical paths vs `Dual-HV δ=15%`):**
+  * `KF-Smooth↑ 同β (×1.113)` wins **72.1%** CAGR (`Δ+0.74%`), **67.7%** Sharpe (`Δ+0.022`), **54.0%** shallower MDD (`Δ-0.3%`).
+  * `KF-Fast 同β` wins `59.2%` CAGR / `58.1%` Sharpe / `55.0%` MDD at 2.5× turnover.
+  * `VXN-EMA5-Hybrid` wins only `2.0%` CAGR / `23.8%` Sharpe, but `69.3%` shallower MDD (`Δ-0.8%`).
+* [x] **`5–20 bps` Slippage Stress Test:**
+  * At `20 bps` one-way: `KF-Smooth↑ 同β` retains `17.12%` CAGR / `0.682` Sharpe (decay `-0.33pp`), beating `Dual-HV` (`16.41%` / `0.663`) by `+0.71pp` CAGR.
+  * High-turnover candidates decay sharply: `KF-Fast` `-0.70pp` (`KF-Fast 同β` `-0.81pp` → Sh `0.640` < `Dual-HV`), `VXN-Hybrid` `-0.60pp`, `GJR-GARCH` `-1.19pp` (Sh `0.626`).
+* [x] **Smoothed `VXN-Hybrid` Variant (`EMA-5` / `EMA-10` / `δ=20%`):**
+  * `VXN-EMA5-Hybrid` cuts turnover from `349%` → `224%` (`2001–26`: `416%` → `221%`, trades `18.8` → `11.5`/yr) while retaining shallow MDD (`-34.1%` vs `-33.0%`), but still trails `Dual-HV` on CAGR (`-1.09pp`) and Sharpe (`-0.018`). Classified as defensive MDD-reducer only.
+* [x] **Sensitivity to `mu` (`10%–16%`) / Spread (`1.50%`) & `GJR-GARCH` / `HAR-RV` Face-off:**
+  * `KF-Smooth↑ 同β` beats `Dual-HV` across all `μ ∈ {10%, 12%, 14%, 16%}` (e.g., `μ=10%`: `12.63%`/Sh `0.679` vs `11.93%`/Sh `0.631`; `μ=12%`: `14.55%`/Sh `0.694` vs `13.86%`/Sh `0.650`) and at `1.50%` borrow spread (`17.06%` vs `16.58%`).
+  * `GJR-GARCH(1,1)` achieves the **best Forward-21d QLIKE (`0.2854` full / `0.2646` `2001–26`)**, but its `98.8 bps` daily jump explodes turnover to `680%` (`32` trades/yr) and deepens MDD to `-49.3%` (`-44.4%` Same-Beta) — confirming **best QLIKE ≠ best tradable control signal**. `HAR-RV` suffers deep MDD (`-58.0%` raw / `-52.2%` Same-Beta) and weak QLIKE (`0.3620`).
+* [x] **Path-Consistent Execution Check (`300` paired paths, `252d` in-path warmup + `20y`):**
+  * Recomputing `Dual-HV` / `KF-Smooth↑` / `KF-Fast` strictly inside each synthetic path shifts median Sharpe symmetrically by `-0.019` to `-0.024` across all three (`Dual-HV` `0.667→0.645`, `KF-Smooth↑` `0.679→0.650`, `KF-Fast` `0.709→0.685`) with **zero ranking reversal**, confirming block-stitch boundaries do not distort estimator comparisons.
 
 ### 3.4 Deferred Follow-up Items (Post-Freeze — Phase 3–4, Non-Blocking for Phase 1)
 * [ ] **Cross-Market Zero-Tuning Sanity Check (`^GSPC` / `VT`):** Apply the frozen `NDX` formula and hyperparameters unchanged to `S&P 500` (`^GSPC`) and optionally broader equity indices (e.g., `VT` or long-history non-US indices) **without re-tuning**.
@@ -79,6 +93,10 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **H-Model (黃正傳)** | Pre-screen excluded (not counted in P1) | Core signals (volume-price sequence & TX basis) depend heavily on Taiwan futures microstructure and rules are non-public; forcing NDX proxies risks overfitting and DSR penalty. Leverage-without-stop-loss principle is already covered by half-Kelly + `L_max`. | N/A (author self-reported; no independent OOS replication) | Only if clean, independent ES basis data is acquired and pre-registered before testing. |
 | **Proportional Spider-Web (`δ = 5%`)** | Appendix Control Benchmark (`O3`, excluded from P1 championship) | Contrarian averaging-down exposure conflicts with trend-following volatility hedging; lacks fundamental stop-loss and thickens left-tail risk in sustained drawdowns. | Pending Experiment 1 appendix run (beta-matched, `L_max = 1.6x`, `5 bps` one-way cost) | Keep as permanent educational/control contrast. |
+| **`KF-Fast` (`5d, Q=4e-3`)** | Phase 1–2 — Downgraded / Rejected as primary core | Fails Same-Beta matching and `20 bps` slippage stress test; weaker QLIKE (`0.3261`) + `392%–463%` turnover (`20–23.5` trades/yr) indicates timing-luck and excessive operational/tax friction. | Same-Beta: `16.71%` CAGR / Sh `0.672` / MDD `-37.4%` (`20bp`: Sh `0.640` vs `Dual-HV` `0.663`) | Only if fully automated zero-commission execution with intraday vol proxy (GK) improves QLIKE below `0.295`. |
+| **`GJR-GARCH(1,1)` & `HAR-RV`** | Phase 1–2 — Rejected as trading signal (kept as econometric benchmarks) | `GJR-GARCH` has best QLIKE (`0.2854`) but `98.8 bps` daily jump triggers `680%` turnover (`32` trades/yr) and `-49.3%` MDD; `HAR-RV` has `-58.0%` MDD (`-52.2%` Same-Beta). | `GJR` `20bp`: Sh `0.626`, MDD `-49.3%`; `HAR`: Sh `0.656`, MDD `-58.0%` | Only if post-smoothed with a low-pass filter that keeps turnover `<200%` without lagging crises. |
+| **Downside Semivariance (`S6a`) & `^SKEW>140` (`S6b`)** | Phase 1–2 — Rejected | `S6a` underperforms symmetric counterparts on Sharpe and deepens MDD; `S6b` adds `+30–55pp` turnover for negligible Sharpe (`+0.01`) and zero historical MDD reduction (`-43.5%`/`-36.7%`). | `S6a Down-KF`: Sh `0.655` / MDD `-53.0%`; `S6b KF+SKEW`: `18.55%` / MDD `-43.5%` / TO `209%` | Re-test only if real-time NDX options skew (not S&P `^SKEW`) becomes available. |
+| **`max(KF-Smooth↑, HV125)` Envelope** | Phase 1–2 — Rejected | Double-slow structure lags both crisis exits and recoveries; loses on CAGR, Sharpe, and MDD vs `Dual-HV`. | `16.38%` CAGR / Sh `0.642` / MDD `-38.2%` (MC Sh win-rate `18.6%` vs `Dual-HV`) | Not recommended; use constant safety multiplier (`×1.11`) on `KF-Smooth↑` instead. |
 | *`[Future Entry Template]`* | *`Phase X — Rejected / Dropped`* | *`Specific gate failed (DSR / PBO / OOS / cost / GAS complexity)`* | *`P5 / Median CAGR / Sharpe / MDD / DSR`* | *`Exact condition required to revisit`* |
 
 ---
