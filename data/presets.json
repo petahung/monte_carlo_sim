@@ -54,5 +54,33 @@
     "file": "0050_tw_leveraged.csv",
     "lev2": "2x 元大台50 TR",
     "lev3": "3x 元大台50 TR"
+  },
+  {
+    "key": "n225",
+    "label": "Nikkei 225",
+    "file": "n225_leveraged.csv",
+    "lev2": "2x Nikkei 225",
+    "lev3": "3x Nikkei 225"
+  },
+  {
+    "key": "hsi",
+    "label": "Hang Seng",
+    "file": "hsi_leveraged.csv",
+    "lev2": "2x Hang Seng",
+    "lev3": "3x Hang Seng"
+  },
+  {
+    "key": "gdaxi",
+    "label": "DAX TR",
+    "file": "gdaxi_leveraged.csv",
+    "lev2": "2x DAX TR",
+    "lev3": "3x DAX TR"
+  },
+  {
+    "key": "stoxx50e",
+    "label": "Euro Stoxx 50",
+    "file": "stoxx50e_leveraged.csv",
+    "lev2": "2x Euro Stoxx 50",
+    "lev3": "3x Euro Stoxx 50"
   }
 ]
