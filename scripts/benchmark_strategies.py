@@ -634,6 +634,8 @@ def compute_dynamic_beta(
         w_l = max(0.0, sp.kelly_k * (sp.mu - (rf + sp.borrow_spread)) / v)
         w = w_c if w_c <= 1.0 else (w_l if w_l > 1.0 else 1.0)
         return max(0.0, min(eff_l_max, w))
+    if k == "mm":
+        return max(0.0, min(eff_l_max, sp.vol_target / (sig * sig)))
     if k == "lo":
         return max(0.0, min(eff_l_max, sp.vol_target / sig))
     if k == "rate_lo":
@@ -665,7 +667,7 @@ def simulate_historical(
     length = D.n - s_idx
     yrs = length / TRADING_DAYS_PER_YEAR
     tx_rate = sp.tx_bps / 10000.0
-    is_dyn = sp.kind in ("rate_kelly", "lo", "rate_lo", "tsmom_classic", "tsmom_blend")
+    is_dyn = sp.kind in ("rate_kelly", "mm", "lo", "rate_lo", "tsmom_classic", "tsmom_blend")
 
     if sp.kind == "drift_b12":
         v0, v1, v2, v3 = 80.0, 20.0, 0.0, 0.0
@@ -854,7 +856,7 @@ def _run_boot_one(sp: StratDef) -> Tuple[str, Dict[str, Any]]:
     sims = len(paths)
     days = years * TRADING_DAYS_PER_YEAR
     tx_rate = sp.tx_bps / 10000.0
-    is_dyn = sp.kind in ("rate_kelly", "lo", "rate_lo", "tsmom_classic", "tsmom_blend")
+    is_dyn = sp.kind in ("rate_kelly", "mm", "lo", "rate_lo", "tsmom_classic", "tsmom_blend")
     band = sp.deadband
 
     n_rows = len(ndx_r)

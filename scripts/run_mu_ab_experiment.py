@@ -226,8 +226,8 @@ def main() -> None:
         lo20 = simulate_historical(D, D.sigma_dual_lag, StratDef("lo20", "S3a", "Lo 20%", "lo", "dual_hv", "Dual-HV", deadband=0.15, vol_target=0.20, l_max=1.20), start_date=oos_start)
 
         res_m: Dict[str, Any] = {
-            "bh": {"cagr": round(bh["cagr"], 2), "sharpe": round(bh["sharpe"], 3), "mdd": round(bh["mdd"], 1), "calmar": round(bh["calmar"], 3)},
-            "lo20": {"cagr": round(lo20["cagr"], 2), "sharpe": round(lo20["sharpe"], 3), "mdd": round(lo20["mdd"], 1), "calmar": round(lo20["calmar"], 3), "avg_beta": round(lo20["avg_beta"], 2)},
+            "bh": {"cagr": round(bh["cagr"], 2), "sharpe": round(bh["sharpe"], 3), "mdd": round(bh["mdd"], 1), "calmar": round(bh["calmar"], 3), "avg_beta": 1.0, "to_pct": 0.0},
+            "lo20": {"cagr": round(lo20["cagr"], 2), "sharpe": round(lo20["sharpe"], 3), "mdd": round(lo20["mdd"], 1), "calmar": round(lo20["calmar"], 3), "avg_beta": round(lo20["avg_beta"], 2), "to_pct": round(lo20["ann_turnover_pct"], 0)},
         }
         for mk, _ in methods:
             res_m[mk] = simulate_rate_kelly_timevarying_mu(D, vol_kfs_sb, mu_map[mk], MU_EST_DAYS)
@@ -251,7 +251,7 @@ def main() -> None:
             f"Shrk:{res_m['shrink']['sharpe']:.2f}/-{res_m['shrink']['mdd']:4.0f}%"
         )
 
-    # Compute cross-market average Sharpe / MDD / Calmar
+    # Compute cross-market average Sharpe / MDD / Calmar / Beta / Turnover (single-path 5 bps diagnostic screen)
     summary = {}
     for mk in ["bh", "lo20"] + [k for k, _ in methods]:
         summary[mk] = {
@@ -259,10 +259,12 @@ def main() -> None:
             "avg_sharpe": round(sum(x["res"][mk]["sharpe"] for x in rows) / len(rows), 3),
             "avg_mdd": round(sum(x["res"][mk]["mdd"] for x in rows) / len(rows), 1),
             "avg_calmar": round(sum(x["res"][mk]["calmar"] for x in rows) / len(rows), 3),
+            "avg_beta": round(sum(x["res"][mk]["avg_beta"] for x in rows) / len(rows), 2),
+            "avg_to_pct": round(sum(x["res"][mk]["to_pct"] for x in rows) / len(rows), 0),
         }
-    print("\n--- CROSS-MARKET EQUAL-WEIGHTED AVERAGE ---")
+    print("\n--- CROSS-MARKET EQUAL-WEIGHTED AVERAGE (Single-Path 5 bps Diagnostic Screen) ---")
     for mk, s in summary.items():
-        print(f"  {mk:<10} | Avg CAGR {s['avg_cagr']:5.2f}% | Avg Sharpe {s['avg_sharpe']:.3f} | Avg Calmar {s['avg_calmar']:.3f} | Avg MDD -{s['avg_mdd']:4.1f}%")
+        print(f"  {mk:<10} | Avg CAGR {s['avg_cagr']:5.2f}% | Avg Sh {s['avg_sharpe']:.3f} | Avg Cal {s['avg_calmar']:.3f} | Avg MDD -{s['avg_mdd']:4.1f}% | Avg β {s['avg_beta']:.2f}× | Avg TO {s['avg_to_pct']:4.0f}%")
 
     os.makedirs(REPORTS_DIR, exist_ok=True)
     out = os.path.join(REPORTS_DIR, "mu_ab_results.json")
