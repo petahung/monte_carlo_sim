@@ -62,9 +62,10 @@ MARKETS = [
     {"id": "tw0050",   "name": "元大台50 TR",    "region": "台灣", "ticker": "0050.TW",   "file": "0050_tw_leveraged.csv",   "tr": True},
     {"id": "n225",     "name": "Nikkei 225",    "region": "日本", "ticker": "^N225",     "file": "n225_leveraged.csv",      "tr": False},
     {"id": "hsi",      "name": "Hang Seng",     "region": "中國", "ticker": "^HSI",      "file": "hsi_leveraged.csv",       "tr": False},
-    {"id": "csi300",   "name": "CSI 300",       "region": "中國", "ticker": "000300.SS", "file": "000300_ss_leveraged.csv", "tr": False},
+    {"id": "sse",      "name": "SSE Composite", "region": "中國", "ticker": "000001.SS", "file": "000001_ss_leveraged.csv", "tr": False},
     {"id": "gdaxi",    "name": "DAX TR",        "region": "歐洲", "ticker": "^GDAXI",    "file": "gdaxi_leveraged.csv",     "tr": True},
-    {"id": "stoxx50e", "name": "Euro Stoxx 50", "region": "歐洲", "ticker": "^STOXX50E", "file": "stoxx50e_leveraged.csv",  "tr": False},
+    {"id": "ftse",     "name": "FTSE 100",      "region": "歐洲", "ticker": "^FTSE",     "file": "ftse_leveraged.csv",      "tr": False},
+    {"id": "fchi",     "name": "CAC 40",        "region": "歐洲", "ticker": "^FCHI",     "file": "fchi_leveraged.csv",      "tr": False},
 ]
 
 

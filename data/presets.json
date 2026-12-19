@@ -82,5 +82,26 @@
     "file": "stoxx50e_leveraged.csv",
     "lev2": "2x Euro Stoxx 50",
     "lev3": "3x Euro Stoxx 50"
+  },
+  {
+    "key": "000001_ss",
+    "label": "SSE Composite",
+    "file": "000001_ss_leveraged.csv",
+    "lev2": "2x SSE Composite",
+    "lev3": "3x SSE Composite"
+  },
+  {
+    "key": "ftse",
+    "label": "FTSE 100",
+    "file": "ftse_leveraged.csv",
+    "lev2": "2x FTSE 100",
+    "lev3": "3x FTSE 100"
+  },
+  {
+    "key": "fchi",
+    "label": "CAC 40",
+    "file": "fchi_leveraged.csv",
+    "lev2": "2x CAC 40",
+    "lev3": "3x CAC 40"
   }
 ]

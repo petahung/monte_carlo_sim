@@ -497,8 +497,13 @@ def main():
         print(f"  3. yfinance 版本：pip install --upgrade yfinance")
         sys.exit(1)
 
-    prices = prices.sort_index()
-    print(f"  Got {len(prices)} row(s): "
+    prices = prices[~prices.index.duplicated(keep='last')].sort_index()
+    if is_incremental and last_date is not None:
+        prices = prices[prices.index > last_date]
+        if prices.empty:
+            print(f"No new trading dates after {last_date.date()} for {ticker}; skipping update.")
+            return
+    print(f"  Got {len(prices)} new row(s): "
           f"{prices.index[0].date()} ~ {prices.index[-1].date()}")
 
     # ── 抓取 RF 利率 ─────────────────────────────────────────

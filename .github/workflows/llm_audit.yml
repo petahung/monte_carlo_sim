@@ -29,11 +29,38 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Generate PR diff
+      - name: Deterministic CSV Time-Series Integrity Check
+        run: |
+          python - <<'EOF'
+          import glob, sys
+          bad = []
+          for p in sorted(glob.glob("data/*_leveraged.csv") + ["data/irx_history.csv", "data/vxn_history.csv", "data/skew_history.csv"]):
+              dates = []
+              with open(p, encoding="utf-8-sig") as f:
+                  for ln in f:
+                      s = ln.strip()
+                      if not s or s.startswith("#") or s.startswith("Date"):
+                          continue
+                      dates.append(s.split(",")[0])
+              if len(dates) != len(set(dates)) or any(dates[i] <= dates[i - 1] for i in range(1, len(dates))):
+                  bad.append(f"{p}: rows={len(dates)}, unique={len(set(dates))}")
+          if bad:
+              print("DATA INTEGRITY FAILED:\n" + "\n".join(bad))
+              sys.exit(1)
+          print("All core data CSVs passed strict monotonic & deduplication check.")
+          EOF
+
+      - name: Generate PR diff (code & docs; exclude bulk CSV/report blobs)
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git diff "origin/${BASE_REF}...HEAD" > pr_diff.patch
+          {
+            echo "=== DIFF STAT (ALL FILES) ==="
+            git diff --stat "origin/${BASE_REF}...HEAD"
+            echo ""
+            echo "=== CODE & DOCS DIFF ==="
+            git diff "origin/${BASE_REF}...HEAD" -- . ':!data/*.csv' ':!data/*.json' ':!ndx_strategy_report.html' ':!reports/archive/*.html'
+          } > pr_diff.patch
 
       - name: Run LLM Audit & Post PR Comment
         env:
