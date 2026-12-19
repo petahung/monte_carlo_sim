@@ -60,33 +60,61 @@ def build_prompt() -> str:
 
 
 def call_gemini(prompt: str) -> str:
-    api_key = os.environ["GEMINI_API_KEY"]
-    model = os.environ.get("AUDIT_MODEL", "").strip()
-    if not model:
+    api_key = os.environ.get("GEMINI_API_KEY")
+    primary_model = os.environ.get("AUDIT_MODEL")
+    if not primary_model:
         raise ValueError("請先設定 Repository Variable: AUDIT_MODEL")
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:generateContent?key={api_key}"
-    )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.1},
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="ignore")
-        print(f"HTTP {e.code} Error body:\n{body}")
-        raise
-    return data["candidates"][0]["content"]["parts"][0]["text"]
+    # 選配：可在 Repository Variable 設定 AUDIT_FALLBACK_MODEL，未設定則只用主模型
+    fallback_model = os.environ.get("AUDIT_FALLBACK_MODEL", "").strip()
+    models = [primary_model] + ([fallback_model] if fallback_model and fallback_model != primary_model else [])
+
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}]
+    }).encode("utf-8")
+
+    last_error = None
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            method="POST",
+        )
+
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                return data["candidates"][0]["content"]["parts"][0]["text"]
+            except urllib.error.HTTPError as e:
+                body = e.read().decode("utf-8", errors="ignore")
+                last_error = e
+                if e.code in RETRYABLE_CODES:
+                    if attempt < max_retries - 1:
+                        wait = 5 * (2 ** attempt)  # 5s -> 10s
+                        print(f"[{model}] HTTP {e.code}, retrying in {wait}s... ({body[:150]})")
+                        time.sleep(wait)
+                        continue
+                    print(f"[{model}] HTTP {e.code} exhausted retries. Body:\n{body}")
+                    break  # 跳出這層，改試 fallback model
+                print(f"[{model}] Non-retryable HTTP {e.code}. Body:\n{body}")
+                raise
+            except urllib.error.URLError as e:
+                last_error = e
+                if attempt < max_retries - 1:
+                    wait = 5 * (2 ** attempt)
+                    print(f"[{model}] Network error ({e.reason}), retrying in {wait}s...")
+                    time.sleep(wait)
+                    continue
+                break
+
+    raise RuntimeError(f"All Gemini models failed. Last error: {last_error}")
 
 
 def post_pr_comment(body: str) -> None:
