@@ -47,8 +47,8 @@ jobs:
             const manifest = JSON.parse(fs.readFileSync("gas/appsscript.json", "utf8"));
             if (manifest.runtimeVersion !== "V8") throw new Error("appsscript.json must use V8 runtime");
 
-            // 2. Load gas/Code.gs into a clean V8 VM context
-            const code = fs.readFileSync("gas/Code.gs", "utf8");
+            // 2. Load gas/BetaMonitor.gs into a clean V8 VM context
+            const code = fs.readFileSync("gas/BetaMonitor.gs", "utf8");
             const ctx = { console, Math, Date, Number, String, Object, Array, Float64Array, isFinite, parseFloat, JSON };
             vm.createContext(ctx);
             vm.runInContext(code, ctx);

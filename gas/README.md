@@ -1,6 +1,6 @@
 # Google Apps Script (GAS) 部署與設定說明
 
-本目錄存放多帳戶動態 Beta 監控腳本 [`Code.gs`](./Code.gs)，完全符合 [`ARCHITECTURE_SPEC.md`](../ARCHITECTURE_SPEC.md) 的安全與零前視規範：
+本目錄存放多帳戶動態 Beta 監控腳本 [`BetaMonitor.gs`](./BetaMonitor.gs)，完全符合 [`ARCHITECTURE_SPEC.md`](../ARCHITECTURE_SPEC.md) 的安全與零前視規範：
 
 - **零機密、零個資入庫**：所有 Token、試算表 ID、LINE User ID、Email 皆從 `PropertiesService.getScriptProperties()` 讀取，且帳戶名稱與對應屬性鍵名完全由 Google Sheets `Config` 分頁驅動（程式碼內無任何個人姓名）。
 - **單一資料來源**：每日直接從 GitHub `data/ndx_leveraged.csv` 讀取 `t-1` 收盤序列，不直接爬取 Yahoo Finance。
@@ -46,7 +46,7 @@
 
 ## 3. 上線步驟
 
-1. 將 [`Code.gs`](./Code.gs) 貼入 GAS 編輯器（或透過 `clasp push` 部署）。
+1. 將 [`BetaMonitor.gs`](./BetaMonitor.gs) 貼入 GAS 編輯器（或透過 `clasp push` 部署）。
 2. 確認 GAS「專案設定 → 指令碼屬性」已設定所需鍵值（可另補上選配 `AlertEmail`、`WidgetToken`）。
 3. 手動執行一次 `refreshMarketState()`：自動建立 `Config` 與 `State` 分頁，再把 `Config` 中的 `Acct1`/`Acct2`/`Acct3` 與對應屬性鍵名改成您實際的分頁與 Script Property 名稱。
 4. 手動執行 `dbg_sendLineMessage()` 確認 LINE 推播與多規則評估正常。
