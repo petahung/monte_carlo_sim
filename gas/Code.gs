@@ -429,47 +429,284 @@ function refreshMarketState() {
 }
 
 // ╔══════════════════════════════════════════════════════════════════════╗
-//   STOCKERX DRIVE SYNC SCAFFOLD (Option B — awaiting sanitized CSV sample)
+//   STOCKERX DRIVE SYNC (Option B — Transaction-Log Aggregator -> Portfolio)
 // ╚══════════════════════════════════════════════════════════════════════╝
-function syncPortfolioFromDrive_() {
+function sxNum_(v) {
+  if (v === null || v === undefined) return 0;
+  const s = String(v).trim();
+  if (!s || /^n\/a$/i.test(s) || /^null$/i.test(s)) return 0;
+  const n = parseFloat(s.replace(/,/g, ""));
+  return isFinite(n) ? n : 0;
+}
+
+/**
+ * Pure-JS StockerX CSV transaction-log aggregator (supports ragged 10/14/15-col rows
+ * and all 7 StockerX types: Buy, Sell, DividendShare, DividendCash, Cash, CashConvert, Fee).
+ * Throws on missing required headers so callers fail closed without overwriting Portfolio.
+ */
+function parseStockerXRows_(rows) {
+  if (!rows || rows.length < 2) {
+    throw new Error("StockerX CSV is empty (rows < 2)");
+  }
+  const hdr = rows[0].map(c => String(c || "").trim());
+  const col = name => hdr.indexOf(name);
+  const iDate = col("Trade Date");
+  const iSym  = col("Stock Symbol");
+  const iType = col("Type");
+  const iDist = col("District");
+  const iCur  = col("Currency Type");
+  const iPx   = col("Price");
+  const iSh   = col("Number Of Shares");
+  const iFee  = col("Fee");
+  const iFCur = col("From Cash Currency Type");
+  const iFAmt = col("From Cash");
+  const iTCur = col("To Cash Currency Type");
+  const iTAmt = col("To Cash");
+  const iLev  = col("Leverage");
+
+  if (iDate < 0 || iSym < 0 || iType < 0 || iCur < 0 || iPx < 0 || iSh < 0) {
+    throw new Error("StockerX CSV missing required columns: " + hdr.join(", "));
+  }
+
+  const getCell = (row, idx) => (idx >= 0 && idx < row.length) ? String(row[idx] || "").trim() : "";
+  const holdings = {}; // sym -> { symbol, district, currency, shares, cost, leverage, lastDate }
+  const cash = {};     // cur -> balance
+  const addCash = (cur, delta) => {
+    if (!cur || /^n\/a$/i.test(cur) || !isFinite(delta)) return;
+    cash[cur] = (cash[cur] || 0) + delta;
+  };
+
+  let txCount = 0;
+  let lastTradeDate = "";
+
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.length < 4) continue;
+    const type = getCell(row, iType);
+    if (!type) continue;
+    txCount++;
+
+    const tradeDate = getCell(row, iDate);
+    if (tradeDate) lastTradeDate = tradeDate;
+    const sym  = getCell(row, iSym);
+    const dist = getCell(row, iDist);
+    const cur  = getCell(row, iCur);
+    const px   = sxNum_(getCell(row, iPx));
+    const sh   = sxNum_(getCell(row, iSh));
+    const fee  = Math.abs(sxNum_(getCell(row, iFee)));
+    const lev  = Math.max(1.0, sxNum_(getCell(row, iLev)) || 1.0);
+
+    if (type === "Buy") {
+      if (!sym || /^n\/a$/i.test(sym) || sh <= 0) continue;
+      if (!holdings[sym]) {
+        holdings[sym] = { symbol: sym, district: dist, currency: cur, shares: 0, cost: 0, leverage: lev, lastDate: tradeDate };
+      }
+      const h = holdings[sym];
+      h.shares += sh;
+      h.cost += px * sh + fee;
+      if (dist && !/^n\/a$/i.test(dist)) h.district = dist;
+      if (cur && !/^n\/a$/i.test(cur)) h.currency = cur;
+      h.leverage = lev;
+      h.lastDate = tradeDate;
+      addCash(cur, -((px * sh) / lev + fee));
+    } else if (type === "Sell") {
+      if (!sym || /^n\/a$/i.test(sym) || sh <= 0) continue;
+      if (!holdings[sym]) {
+        holdings[sym] = { symbol: sym, district: dist, currency: cur, shares: 0, cost: 0, leverage: lev, lastDate: tradeDate };
+      }
+      const h = holdings[sym];
+      const prevSh = h.shares;
+      if (prevSh > 1e-8) {
+        const sellRatio = Math.min(1.0, sh / prevSh);
+        h.cost = Math.max(0, h.cost * (1.0 - sellRatio));
+      }
+      h.shares -= sh;
+      if (Math.abs(h.shares) < 1e-8) {
+        h.shares = 0;
+        h.cost = 0;
+      }
+      h.lastDate = tradeDate;
+      addCash(cur, (px * sh) / lev - fee);
+    } else if (type === "DividendShare") {
+      if (!sym || /^n\/a$/i.test(sym) || sh <= 0) continue;
+      if (!holdings[sym]) {
+        holdings[sym] = { symbol: sym, district: dist, currency: cur, shares: 0, cost: 0, leverage: 1.0, lastDate: tradeDate };
+      }
+      holdings[sym].shares += sh;
+      holdings[sym].lastDate = tradeDate;
+    } else if (type === "DividendCash") {
+      addCash(cur, px - fee);
+    } else if (type === "Cash") {
+      addCash(cur, px - fee);
+    } else if (type === "Fee") {
+      addCash(cur, -Math.abs(px));
+    } else if (type === "CashConvert") {
+      const fCur = getCell(row, iFCur);
+      const fAmt = Math.abs(sxNum_(getCell(row, iFAmt)));
+      const tCur = getCell(row, iTCur);
+      const tAmt = Math.abs(sxNum_(getCell(row, iTAmt)));
+      addCash(fCur, -fAmt);
+      addCash(tCur, tAmt);
+    }
+  }
+
+  const activeHoldings = Object.keys(holdings)
+    .map(k => holdings[k])
+    .filter(h => Math.abs(h.shares) > 1e-8)
+    .map(h => ({
+      symbol: h.symbol,
+      district: h.district,
+      currency: h.currency,
+      shares: Number(h.shares.toFixed(6)),
+      leverage: Number(h.leverage.toFixed(2)),
+      avgCost: h.shares > 1e-8 ? Number((h.cost / h.shares).toFixed(4)) : 0,
+      lastDate: h.lastDate
+    }))
+    .sort((a, b) => a.symbol.localeCompare(b.symbol));
+
+  const cashRounded = {};
+  Object.keys(cash).sort().forEach(c => {
+    cashRounded[c] = Number(cash[c].toFixed(2));
+  });
+
+  return {
+    holdings: activeHoldings,
+    cash: cashRounded,
+    txCount: txCount,
+    lastTradeDate: lastTradeDate
+  };
+}
+
+function ensurePortfolioSheet_(ss) {
+  let sh = ss.getSheetByName("Portfolio");
+  if (!sh) {
+    sh = ss.insertSheet("Portfolio");
+    const headers = [
+      "Account", "Category", "Symbol", "District", "Currency",
+      "Shares_Or_Cash", "Leverage", "AvgCost", "LastTradeDate", "SourceFile", "SyncedAt"
+    ];
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight("bold");
+    sh.setFrozenRows(1);
+    Logger.log("Info: Auto-created `Portfolio` sheet.");
+  }
+  return sh;
+}
+
+function writeAccountPortfolioSnapshot_(ss, accountName, parsed, fileName) {
+  const sh = ensurePortfolioSheet_(ss);
+  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss");
+  const existing = sh.getDataRange().getValues();
+  const headers = existing[0];
+  const kept = [];
+  for (let i = 1; i < existing.length; i++) {
+    if (String(existing[i][0] || "").trim() !== accountName) {
+      kept.push(existing[i]);
+    }
+  }
+
+  const added = [];
+  for (let i = 0; i < parsed.holdings.length; i++) {
+    const h = parsed.holdings[i];
+    added.push([
+      accountName, "HOLDING", h.symbol, h.district, h.currency,
+      h.shares, h.leverage, h.avgCost, h.lastDate, fileName, nowStr
+    ]);
+  }
+  const curs = Object.keys(parsed.cash);
+  for (let i = 0; i < curs.length; i++) {
+    const c = curs[i];
+    added.push([
+      accountName, "CASH", "CASH_" + c, "CASH", c,
+      parsed.cash[c], 1.0, 1.0, parsed.lastTradeDate, fileName, nowStr
+    ]);
+  }
+
+  const merged = kept.concat(added);
+  if (sh.getLastRow() > 1) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, headers.length).clearContent();
+  }
+  if (merged.length) {
+    sh.getRange(2, 1, merged.length, headers.length).setValues(merged);
+  }
+}
+
+function syncPortfolioFromDrive_(ss, cfgBundle) {
   const folderId = getProp_("StockerXFolderID", false);
   if (!folderId) {
     Logger.log("Info: StockerXFolderID not set; skipping Drive portfolio sync.");
     return { synced: false, reason: "NO_FOLDER_ID" };
   }
-  const props = PropertiesService.getScriptProperties();
-  const lastFileId = props.getProperty("LastProcessedFileID") || "";
-  const folder = DriveApp.getFolderById(folderId);
-  const files = folder.getFiles();
 
-  let newestFile = null;
-  let newestMs = 0;
-  while (files.hasNext()) {
-    const f = files.next();
-    if (!/\.csv$/i.test(f.getName())) continue;
+  const mainSS = ss || getMainSS_();
+  const bundle = cfgBundle || loadAccountConfigs_(mainSS);
+  const props = PropertiesService.getScriptProperties();
+  const folder = DriveApp.getFolderById(folderId);
+  const filesIter = folder.getFiles();
+
+  // Match newest CSV per account by filename prefix `<Account>-...csv` or `<Account>_...csv`
+  const newestByAcct = {};
+  while (filesIter.hasNext()) {
+    const f = filesIter.next();
+    const fname = f.getName();
+    if (!/\.csv$/i.test(fname)) continue;
     const ms = f.getLastUpdated().getTime();
-    if (ms > newestMs) {
-      newestMs = ms;
-      newestFile = f;
+
+    for (let i = 0; i < bundle.list.length; i++) {
+      const acct = bundle.list[i].account;
+      const re = new RegExp("^" + acct.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[-_.]", "i");
+      if (re.test(fname)) {
+        if (!newestByAcct[acct] || ms > newestByAcct[acct].ms) {
+          newestByAcct[acct] = { file: f, ms: ms };
+        }
+      }
     }
   }
-  if (!newestFile) {
-    Logger.log("Info: No CSV files in StockerXFolderID.");
-    return { synced: false, reason: "NO_CSV" };
-  }
-  if (newestFile.getId() === lastFileId) {
-    Logger.log("Info: Latest StockerX CSV already processed (" + newestFile.getName() + ").");
-    return { synced: false, reason: "ALREADY_PROCESSED" };
+
+  const summary = [];
+  const accts = Object.keys(newestByAcct);
+  for (let i = 0; i < accts.length; i++) {
+    const acct = accts[i];
+    const f = newestByAcct[acct].file;
+    const propKey = "LastProcessedFileID_" + acct;
+    const prevId = props.getProperty(propKey) || "";
+    if (f.getId() === prevId) {
+      summary.push({ account: acct, status: "ALREADY_PROCESSED", file: f.getName() });
+      continue;
+    }
+
+    try {
+      const rawText = f.getBlob().getDataAsString("UTF-8").replace(/^\uFEFF/, "");
+      const rows = Utilities.parseCsv(rawText);
+      const parsed = parseStockerXRows_(rows);
+      writeAccountPortfolioSnapshot_(mainSS, acct, parsed, f.getName());
+      props.setProperty(propKey, f.getId());
+      summary.push({
+        account: acct, status: "SYNCED", file: f.getName(),
+        holdings: parsed.holdings.length, txCount: parsed.txCount
+      });
+      Logger.log("Info: Synced StockerX CSV `" + f.getName() + "` -> Portfolio (" + parsed.holdings.length + " holdings, " + parsed.txCount + " txs).");
+    } catch (err) {
+      // Fail closed: do NOT overwrite Portfolio; notify primary account
+      Logger.log("Error syncing StockerX CSV `" + f.getName() + "` for " + acct + ": " + err.toString());
+      summary.push({ account: acct, status: "ERROR", file: f.getName(), error: err.toString() });
+      if (bundle.primary) {
+        const pid = getProp_(bundle.primary.lineIdProp, false);
+        if (pid) {
+          sendLineMessage(pid, "⚠️ StockerX CSV 解析失敗（" + acct + " / " + f.getName() + "），Portfolio 未覆寫：\n" + err.toString());
+        }
+      }
+    }
   }
 
-  const rawText = newestFile.getBlob().getDataAsString("UTF-8").replace(/^\uFEFF/, "");
-  const rows = Utilities.parseCsv(rawText);
-  if (!rows || rows.length < 2) {
-    Logger.log("Warn: StockerX CSV appears empty; Portfolio left untouched.");
-    return { synced: false, reason: "EMPTY_CSV" };
-  }
-  Logger.log("Info: Detected new StockerX CSV `" + newestFile.getName() + "` (" + rows.length + " rows). Parser awaiting finalized column mapping.");
-  return { synced: false, reason: "PARSER_PENDING_SCHEMA", fileId: newestFile.getId(), rows: rows.length };
+  return { synced: summary.some(x => x.status === "SYNCED"), details: summary };
+}
+
+function syncPortfolioNow() {
+  const ss = getMainSS_();
+  const bundle = loadAccountConfigs_(ss);
+  const res = syncPortfolioFromDrive_(ss, bundle);
+  Logger.log("syncPortfolioNow: " + JSON.stringify(res));
+  return res;
 }
 
 // ╔══════════════════════════════════════════════════════════════════════╗
@@ -623,10 +860,10 @@ function periodicCheckBeta() {
 
   Logger.log("今天是平日，執行每日監控任務...");
   const ss = getMainSS_();
-  syncPortfolioFromDrive_();
+  const bundle = loadAccountConfigs_(ss);
+  syncPortfolioFromDrive_(ss, bundle);
 
   const marketCtx = fetchAndPersistMarketState_(ss);
-  const bundle = loadAccountConfigs_(ss);
 
   checkEveryBeta(marketCtx, bundle);
 

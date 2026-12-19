@@ -83,7 +83,25 @@ jobs:
               throw new Error("Stale guard false-negative");
             }
 
-            console.log("GAS CI Validation PASS:", sig.date, "sigma_kf_sb=" + sig.sigma_kf_sb.toFixed(6), "sigma_dual=" + sig.sigma_dual.toFixed(6));
+            // 6. Verify StockerX 7-type CSV parser (synthetic dummy rows, ragged 10/14/15 cols, null handling)
+            const sxParsed = ctx.parseStockerXRows_([
+              ["Trade Date","Stock Symbol","Stock Name","Type","District","Currency Type","Price","Number Of Shares","Fee","Note","From Cash Currency Type","From Cash","To Cash Currency Type","To Cash","Leverage"],
+              ["01/01/2025 09:00:00","N/A","","Cash","N/A","TWD","1000000","N/A","0",""],
+              ["02/01/2025 09:00:00","N/A","","CashConvert","N/A","N/A","N/A","N/A","N/A","","TWD","300000","USD","10000"],
+              ["03/01/2025 09:00:00","QQQ","QQQ","Buy","US","USD","500","10","5","","N/A","N/A","N/A","N/A","1.0"],
+              ["04/01/2025 09:00:00","QQQ","QQQ","DividendShare","N/A","USD","N/A","2","0",""],
+              ["05/01/2025 09:00:00","QQQ","QQQ","DividendCash","N/A","USD","50","N/A","0",""],
+              ["06/01/2025 09:00:00","N/A","","Fee","N/A","TWD","-100","N/A","null",""],
+              ["07/01/2025 09:00:00","QQQ","QQQ","Sell","US","USD","520","4","2","","N/A","N/A","N/A","N/A","1.0"]
+            ]);
+            if (sxParsed.holdings.length !== 1 || sxParsed.holdings[0].shares !== 8) {
+              throw new Error("StockerX holdings mismatch: " + JSON.stringify(sxParsed));
+            }
+            if (Math.abs(sxParsed.cash.TWD - 699900) > 1e-6 || Math.abs(sxParsed.cash.USD - 7123) > 1e-6) {
+              throw new Error("StockerX cash mismatch: " + JSON.stringify(sxParsed.cash));
+            }
+
+            console.log("GAS CI Validation PASS:", sig.date, "sigma_kf_sb=" + sig.sigma_kf_sb.toFixed(6), "sigma_dual=" + sig.sigma_dual.toFixed(6), "StockerX=OK");
           '
 
   deploy-gas:
