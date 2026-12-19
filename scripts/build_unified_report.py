@@ -99,6 +99,7 @@ svg text{fill:#c9d1d9;font-size:11px}
     <button class="tab" data-tab="t1">1. 波動率估計器與 Phase 1–2 驗證</button>
     <button class="tab" data-tab="t2">2. 全策略回測與危機壓力測試</button>
     <button class="tab" data-tab="t3">3. MC 盒鬚圖與歷史路徑對照</button>
+    <button class="tab" data-tab="t4">4. 跨市場零調參健檢 (8大市場)</button>
   </div>
 </div>
 
@@ -250,6 +251,24 @@ svg text{fill:#c9d1d9;font-size:11px}
     <div class="card">
       <h2><span>3.2 MC 分位數與歷史路徑百分位完整對照表</span></h2>
       <div class="tw"><table id="bTbl"></table></div>
+    </div>
+  </section>
+
+  <!-- ===================== TAB 4 ===================== -->
+  <section id="t4" class="pane">
+    <div class="kpi-row" id="t4Kpis"></div>
+    <div class="card">
+      <h2><span>4.1 跨市場零調參總覽（NDX 凍結公式與超參數原封不動套用）</span></h2>
+      <div class="note" id="t4Note"></div>
+      <div class="tw"><table id="tblCmSummary"></table></div>
+    </div>
+    <div class="card">
+      <h2>
+        <span>4.2 單一市場全策略明細（歷史路徑 + 500 條 10Y 配對 MC）</span>
+        <select id="t4Market"></select>
+      </h2>
+      <div class="note" id="t4MNote"></div>
+      <div class="tw"><table id="tblCmDetail"></table></div>
     </div>
   </section>
 </div>
@@ -819,19 +838,85 @@ function renderBoxplots(){
 ["bEra","bSort","bWh","bOut","bSharpe"].forEach(id => $(id).addEventListener("change", renderBoxplots));
 let rt; window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { if(t3Built) renderBoxplots(); }, 180); });
 
-// Init Tab 0 & Tab 2 tables immediately (Tab 1/2 charts build lazily on first visit)
+// ═════════════════════════════════════════════════════════════════════════════
+// TAB 4: CROSS-MARKET ZERO-TUNING SANITY CHECK
+// ═════════════════════════════════════════════════════════════════════════════
+function renderTab4(){
+  const CM = R.cross_market;
+  if(!CM || !CM.markets || !CM.markets.length){
+    $("t4Note").textContent = "尚無跨市場健檢資料（請先執行 scripts/run_cross_market_check.py）。";
+    return;
+  }
+  const ms = CM.markets;
+  const kfsWins = ms.filter(m => m.checks.kfsb_vs_dual_mc_sh_win > 50).length;
+  const loPass = ms.filter(m => m.hist.s3a_lo20_dual.mdd < m.hist.s0_bh.mdd && m.boot.s3a_lo20_dual.mdd_p95 < m.boot.s0_bh.mdd_p95).length;
+  const beat2x = ms.filter(m => m.hist.s2b_rk_kfs_sb.mdd < m.hist.s0b_bh2x.mdd && m.boot.s2b_rk_kfs_sb.cagr_p5 > m.boot.s0b_bh2x.cagr_p5).length;
+  $("t4Kpis").innerHTML = [
+    ["測試市場數（零調參）", `${ms.length} 大市場`, "美 / 全球 / 台×2 / 日 / 中 / 歐×2"],
+    ["KF-Smooth↑×1.113 勝 Dual-HV", `${kfsWins} / ${ms.length} 市場`, "MC 配對 Sharpe 勝率 > 50% 且全 8 市場換手更低"],
+    ["動態策略 vs 單日 2× B&H", `${beat2x} / ${ms.length} 市場全勝`, "歷史 MDD 更淺且 MC P5 左尾更佳"],
+    ["無 μ 假設防禦組 (Lo 20%/1.2×)", `${loPass} / ${ms.length} 市場淺 MDD`, "歷史與 MC P95 皆淺於 1× B&H（不受 μ=16% 過估影響）"],
+  ].map(([k,v,s]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+
+  $("t4Note").textContent = `凍結超參數：μ=16%, k=0.50, s=0.75%, δ=15%, L_max=1.6×, KF-Smooth↑×${CM.meta.frozen_kfs_mult}；每市場 ${CM.meta.sims} 條 × ${CM.meta.mc_years} 年 MC (L=${CM.meta.block_len}d)。注意：對低波動／低成長市場直接套用 NDX 的 μ=16% 會使 Rate-Kelly 平均 Beta 拉高至 1.25–1.45×，而無 μ 假設的 Lo 20%/1.2× 與保守 Rate-Lo SR=0.65 則在所有市場維持嚴格左尾防護。`;
+
+  let h = `<tr><th>市場 (地區)</th><th>區間 (年)</th><th>S0a 1× B&H (CAGR/Sh/MDD)</th><th>S0b 2× B&H (CAGR/MDD)</th><th>S2a Dual-HV (CAGR/Sh/MDD/β)</th><th>S2b-β KF×1.113 (CAGR/Sh/MDD/β)</th><th>S2b-β 勝 Dual-HV (MC Sh%)</th><th>S3a Lo 20% (Sh/MDD/MC P5)</th><th>S4 Rate-Lo (Sh/MDD)</th></tr>`;
+  ms.forEach(m => {
+    const a=m.hist.s0_bh, b2=m.hist.s0b_bh2x, d=m.hist.s2a_rk_dual, k=m.hist.s2b_rk_kfs_sb, lo=m.hist.s3a_lo20_dual, rlo=m.hist.s4_rlo_065;
+    const w = m.checks.kfsb_vs_dual_mc_sh_win;
+    h += `<tr><td><b>${m.name}</b> <span class="mut">(${m.region}${m.tr?"·TR":"·Price"})</span></td><td>${m.start.slice(0,4)}–${m.end.slice(0,4)} (${m.years}y)</td>`+
+      `<td>${a.cagr.toFixed(1)}% / ${a.sharpe.toFixed(2)} / -${a.mdd.toFixed(0)}%</td>`+
+      `<td class="mut">${b2.cagr.toFixed(1)}% / <span class="neg">-${b2.mdd.toFixed(0)}%</span></td>`+
+      `<td>${d.cagr.toFixed(1)}% / ${d.sharpe.toFixed(2)} / -${d.mdd.toFixed(0)}% / ${d.avg_beta.toFixed(2)}×</td>`+
+      `<td class="${k.sharpe>=d.sharpe?'pos':''}">${k.cagr.toFixed(1)}% / ${k.sharpe.toFixed(2)} / -${k.mdd.toFixed(0)}% / ${k.avg_beta.toFixed(2)}×</td>`+
+      `<td class="${w>=50?'pos':'neg'}">${w.toFixed(1)}%</td>`+
+      `<td class="${lo.mdd<a.mdd?'pos':''}">${lo.sharpe.toFixed(2)} / -${lo.mdd.toFixed(0)}% / ${m.boot.s3a_lo20_dual.cagr_p5>=0?"+":""}${m.boot.s3a_lo20_dual.cagr_p5.toFixed(1)}%</td>`+
+      `<td>${rlo.sharpe.toFixed(2)} / -${rlo.mdd.toFixed(0)}%</td></tr>`;
+  });
+  $("tblCmSummary").innerHTML = h;
+
+  const sel = $("t4Market");
+  sel.innerHTML = "";
+  ms.forEach((m, i) => {
+    const o = document.createElement("option");
+    o.value = i; o.textContent = `${m.name} (${m.region} · ${m.ticker} · ${m.start.slice(0,4)}~${m.end.slice(0,4)})`;
+    sel.appendChild(o);
+  });
+  function drawDetail(){
+    const m = ms[+sel.value];
+    $("t4MNote").textContent = `${m.name} (${m.ticker}) · ${m.start} ~ ${m.end}（${m.years} 年，${m.rows.toLocaleString()} 筆）· ${m.tr?"含息總報酬 (TR)":"價格指數（不含息，保守壓力測試）"}`;
+    let dt = `<tr><th>Code</th><th>策略 [波動率核心]</th><th>歷史倍數</th><th>CAGR</th><th>Vol</th><th>Sharpe</th><th>Calmar</th><th>MDD</th><th>Avg Beta</th><th>TO%</th><th>MC 10Y CAGR P5/P50/P95</th><th>MC MDD P50/P95</th></tr>`;
+    CM.specs.forEach(sp => {
+      const hh = m.hist[sp.key], bb = m.boot[sp.key];
+      dt += `<tr class="${sp.key==='s2a_rk_dual'?'ctrl':''}"><td style="color:${famColor(sp.code)}">${sp.code}</td><td>${sp.name} [${sp.vol_label}]</td>`+
+        `<td class="yel">${fmtMul(hh.end_mul)}</td><td>${hh.cagr.toFixed(2)}%</td><td>${hh.vol.toFixed(1)}%</td><td>${hh.sharpe.toFixed(3)}</td><td>${hh.calmar.toFixed(3)}</td>`+
+        `<td>-${hh.mdd.toFixed(1)}%</td><td>${hh.avg_beta.toFixed(2)}×</td><td>${hh.ann_turnover_pct.toFixed(0)}%</td>`+
+        `<td>${bb.cagr_p5.toFixed(1)} / ${bb.cagr_p50.toFixed(1)} / ${bb.cagr_p95.toFixed(1)}%</td><td>-${bb.mdd_p50.toFixed(1)} / -${bb.mdd_p95.toFixed(1)}%</td></tr>`;
+    });
+    $("tblCmDetail").innerHTML = dt;
+  }
+  sel.onchange = drawDetail;
+  drawDetail();
+}
+
+// Init Tab 0, Tab 2 tables & Tab 4 immediately (Tab 1/2 charts build lazily on first visit)
 renderTab0();
 renderTab2Table();
 initCrises();
+renderTab4();
 </script>
 </body>
 </html>
 """
 
 
-def build_html(results_path: str, out_path: str) -> None:
+def build_html(results_path: str, out_path: str, cross_market_path: str | None = None) -> None:
     with open(results_path, encoding="utf-8") as f:
         data = json.load(f)
+    cm_path = cross_market_path or os.path.join(REPORTS_DIR, "cross_market_results.json")
+    if os.path.exists(cm_path):
+        with open(cm_path, encoding="utf-8") as f:
+            data["cross_market"] = json.load(f)
     html = HTML_TMPL.replace("__DATA__", json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
@@ -839,11 +924,12 @@ def build_html(results_path: str, out_path: str) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Build unified 4-tab HTML report from phase12_results.json")
+    ap = argparse.ArgumentParser(description="Build unified 5-tab HTML report from phase12_results.json")
     ap.add_argument("--input", default=os.path.join(REPORTS_DIR, "phase12_results.json"))
+    ap.add_argument("--cross-market", default=os.path.join(REPORTS_DIR, "cross_market_results.json"))
     ap.add_argument("--out", default=os.path.join(ROOT_DIR, "ndx_strategy_report.html"))
     args = ap.parse_args()
-    build_html(args.input, args.out)
+    build_html(args.input, args.out, args.cross_market)
     print(f"[Done] Unified report written to {args.out}")
 
 

@@ -80,13 +80,13 @@
 * [x] **Path-Consistent Execution Check (`300` paired paths, `252d` in-path warmup + `20y`):**
   * Recomputing `Dual-HV` / `KF-Smooth↑` / `KF-Fast` strictly inside each synthetic path shifts median Sharpe symmetrically by `-0.019` to `-0.024` across all three (`Dual-HV` `0.667→0.645`, `KF-Smooth↑` `0.679→0.650`, `KF-Fast` `0.709→0.685`) with **zero ranking reversal**, confirming block-stitch boundaries do not distort estimator comparisons.
 
-### 3.4 Deferred Follow-up Items (Post-Freeze — Phase 3–4, Non-Blocking for Phase 1)
-* [ ] **Cross-Market Zero-Tuning Sanity Check (9 Broad Indices):** Apply the frozen `NDX` formula and hyperparameters unchanged (**zero re-tuning**) to:
-  * **US / Global:** `S&P 500 TR` (`^SP500TR`, 1988~), `VT` (2008~)
-  * **Taiwan:** `TAIEX TR` (`IR0001.TW`, 2003~), `0050.TW` (2009~)
-  * **Japan / China / Europe:** `Nikkei 225` (`^N225`, 1965~), `Hang Seng` (`^HSI`, 1986~), `CSI 300` (`000300.SS`, 2005~), `DAX TR` (`^GDAXI`, 1987~), `Euro Stoxx 50` (`^STOXX50E`, 2007~)
-  * **Pass Criteria:** Directional consistency only — confirm left-tail improvement (higher MC P5 / shallower MDD relative to same-market Buy & Hold `1×`/`2×`) across secular bear, sideways, and low-growth regimes, not identical CAGR.
-  * **Purpose:** Rule out `NDX`-specific path luck / overfitting (e.g., Japan 1989–2012 lost decades, China secular range/bear, Europe low-growth).
+### 3.4 Deferred Follow-up Items (Completed — Phase 3–4, 2026-12-19)
+* [x] **Cross-Market Zero-Tuning Sanity Check (8 Broad Indices; `000300.SS` unavailable from yfinance):**
+  > Evidence Base: `ndx_strategy_report.html` Tab 4 (`scripts/run_cross_market_check.py`, zero re-tuning, frozen `μ=16%`, `δ=15%`, `KF-Smooth↑×1.113`, `5 bps` cost, `500` paired `10Y` MC paths, `L=126d`).
+  * **Estimator Generalization (`KF-Smooth↑ ×1.113` vs `Dual-HV`):** `KF-Smooth↑ ×1.113` beats `Dual-HV` on MC paired Sharpe in **6 / 8 markets** (`S&P 500 TR 61.8%`, `VT 79.2%`, `TAIEX TR 83.8%`, `0050.TW 90.0%`, `Nikkei 225 80.8%`, `Hang Seng 72.2%`; trails only in Europe: `DAX TR 30.8%`, `Euro Stoxx 50 37.6%`) with **lower turnover in all 8 markets**.
+  * **`KF-Fast` Non-Generalization Confirmed:** `KF-Fast` trails `KF-Smooth↑ ×1.113` on Sharpe in 6 / 8 markets at `1.7×–2.0×` turnover (`236%–433%`), confirming its NDX edge was tech V-rebound specific.
+  * **Left-Tail vs `2× B&H` (`S0b`):** Both `Dual-HV` and `KF-Smooth↑ ×1.113` beat `2× B&H` on historical MDD and MC P5 in **8 / 8 markets** (e.g., `Nikkei 2×` `-99.7%` / P5 `-17.8%`; `HSI 2×` `-95.8%` / `-23.4%`; `TAIEX 2×` `-92.4%` / `-14.1%`).
+  * **Critical `μ=16%` Calibration Caveat:** Blindly applying NDX's `μ=16%` to lower-vol (`15%`) or low-growth (`2.5%–8%`) markets inflates `Rate-Kelly` Avg Beta to `1.25×–1.45×`, causing deeper MDD than `1× B&H` in stagnant regimes (`Euro Stoxx 50`, `DAX`). In contrast, **μ-free `Lo 20%/1.2×` (`S3a`)** cuts historical & MC P95 MDD below `1× B&H` in **7 / 8 markets** (and `S4 Rate-Lo SR=0.65` beats `Nikkei 225` `1× B&H` over `59.4y`: CAGR `6.56%` vs `6.52%`, MDD `-70.0%` vs `-81.9%`). **Actionable rule:** Never deploy `Rate-Kelly` to non-NDX markets without re-anchoring `μ` to that market's realistic equity premium.
 
 ---
 
