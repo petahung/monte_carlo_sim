@@ -144,16 +144,22 @@ def load_cross_market_dataset(csv_path: str) -> Dataset:
     )
 
 
-def build_frozen_specs() -> List[StratDef]:
+# Frozen NDX Same-Beta safety multiplier (zero re-tuning!)
+FROZEN_KFS_MULT = 1.113
+MU_EST_YEARS = 6
+MU_EST_DAYS = MU_EST_YEARS * 252  # 1,512 trading days -> strictly OOS evaluation starts after this
+
+
+def build_frozen_specs(mu: float) -> List[StratDef]:
     return [
-        StratDef("s0_bh",         "S0a",   "Buy & Hold 原型 (1×)",       "bh",         "dual_hv",      "無濾波",          color="#94a3b8"),
-        StratDef("s0b_bh2x",      "S0b",   "Buy & Hold 單日2×",          "bh_2x",      "dual_hv",      "無濾波(2×)",       color="#64748b"),
-        StratDef("s2a_rk_dual",   "S2a",   "Rate-Kelly (δ=15%)",         "rate_kelly", "dual_hv",      "Dual-HV",         deadband=0.15, color="#f59e0b"),
-        StratDef("s2b_rk_kfs",    "S2b",   "Rate-Kelly (δ=15%)",         "rate_kelly", "kf_smooth",    "KF-Smooth↑(10d)", deadband=0.15, color="#22c55e"),
-        StratDef("s2b_rk_kfs_sb", "S2b-β", "Rate-Kelly 凍結同β (×1.113)","rate_kelly", "kf_smooth_sb", "KF-Smooth↑×1.113",deadband=0.15, color="#4ade80"),
-        StratDef("s2b_rk_kff",    "S2b-F", "Rate-Kelly (δ=15%)",         "rate_kelly", "kf_fast",      "KF-Fast(5d)",     deadband=0.15, color="#10b981"),
-        StratDef("s3a_lo20_dual", "S3a",   "Lo 防禦 20%/1.2× (δ=15%)",   "lo",         "dual_hv",      "Dual-HV",         deadband=0.15, vol_target=0.20, l_max=1.20, color="#818cf8"),
-        StratDef("s4_rlo_065",    "S4",    "Rate-Lo SR=0.65 (δ=15%)",    "rate_lo",    "dual_hv",      "Dual-HV",         deadband=0.15, sr_target=0.65, l_max=1.60, color="#ec4899"),
+        StratDef("s0_bh",         "S0a",   "Buy & Hold 原型 (1×)",       "bh",         "dual_hv",      "無濾波",          mu=mu, color="#94a3b8"),
+        StratDef("s0b_bh2x",      "S0b",   "Buy & Hold 單日2×",          "bh_2x",      "dual_hv",      "無濾波(2×)",       mu=mu, color="#64748b"),
+        StratDef("s2a_rk_dual",   "S2a",   "Rate-Kelly (δ=15%)",         "rate_kelly", "dual_hv",      "Dual-HV",         deadband=0.15, mu=mu, color="#f59e0b"),
+        StratDef("s2b_rk_kfs",    "S2b",   "Rate-Kelly (δ=15%)",         "rate_kelly", "kf_smooth",    "KF-Smooth↑(10d)", deadband=0.15, mu=mu, color="#22c55e"),
+        StratDef("s2b_rk_kfs_sb", "S2b-β", "Rate-Kelly 凍結同β (×1.113)","rate_kelly", "kf_smooth_sb", "KF-Smooth↑×1.113",deadband=0.15, mu=mu, color="#4ade80"),
+        StratDef("s2b_rk_kff",    "S2b-F", "Rate-Kelly (δ=15%)",         "rate_kelly", "kf_fast",      "KF-Fast(5d)",     deadband=0.15, mu=mu, color="#10b981"),
+        StratDef("s3a_lo20_dual", "S3a",   "Lo 防禦 20%/1.2× (δ=15%)",   "lo",         "dual_hv",      "Dual-HV",         deadband=0.15, vol_target=0.20, l_max=1.20, mu=mu, color="#818cf8"),
+        StratDef("s4_rlo_065",    "S4",    "Rate-Lo SR=0.65 (δ=15%)",    "rate_lo",    "dual_hv",      "Dual-HV",         deadband=0.15, sr_target=0.65, l_max=1.60, mu=mu, color="#ec4899"),
     ]
 
 
@@ -167,10 +173,10 @@ def main() -> None:
     args = ap.parse_args()
 
     t0 = time.time()
-    specs = build_frozen_specs()
+    specs_meta = build_frozen_specs(0.16)
     out_markets: List[Dict[str, Any]] = []
 
-    print(f"[Cross-Market] Zero-tuning check | Frozen KF-Smooth↑ mult={FROZEN_KFS_MULT} | MC {args.sims} paths × {args.mc_years}Y (L={args.block_len})")
+    print(f"[Cross-Market] First-{MU_EST_YEARS}Y μ calibration (strictly OOS after {MU_EST_DAYS}d) | Frozen KF×{FROZEN_KFS_MULT} | MC {args.sims} paths × {args.mc_years}Y (L={args.block_len})")
 
     for m_idx, m in enumerate(MARKETS):
         path = os.path.join(DATA_DIR, m["file"])
@@ -179,9 +185,16 @@ def main() -> None:
             continue
 
         D = load_cross_market_dataset(path)
-        if D.n <= WARMUP_DAYS + 252:
+        if D.n <= MU_EST_DAYS + 252:
             print(f"  [SKIP] {m['name']} too few rows ({D.n})")
             continue
+
+        # Strictly causal: estimate annualized arithmetic drift mu from first 6 trading years only
+        r_est = D.ndx_r[:MU_EST_DAYS]
+        mu_6y = (sum(r_est) / len(r_est)) * 252.0
+        mu_win_start, mu_win_end = D.dates[0], D.dates[MU_EST_DAYS - 1]
+        oos_start_date = D.dates[MU_EST_DAYS]
+        specs = build_frozen_specs(mu_6y)
 
         kf_smooth, _ = compute_kalman_vol(D, KFSpec("kf_smooth", "KF-Smooth↑(10d)", obs_window=10, phi=0.98, q_base=0.0005, q_crisis_mult=25.0, asym_up_only=True))
         kf_fast, _ = compute_kalman_vol(D, KFSpec("kf_fast", "KF-Fast(5d)", obs_window=5, phi=0.98, q_base=0.0040, q_crisis_mult=10.0, asym_up_only=False))
@@ -194,12 +207,14 @@ def main() -> None:
             "kf_fast": kf_fast,
         }
 
+        # Evaluate strictly OOS starting at oos_start_date (day MU_EST_DAYS)
         hist_res: Dict[str, Any] = {}
         for sp in specs:
-            h = simulate_historical(D, vol_map[sp.vol_key], sp, record_daily=False)
+            h = simulate_historical(D, vol_map[sp.vol_key], sp, start_date=oos_start_date, record_daily=False)
             hist_res[sp.key] = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in h.items()}
 
-        paths = _gen_paths(D.n, WARMUP_DAYS, args.sims, args.mc_years, args.block_len, args.seed + m_idx * 100)
+        # Sample MC paths strictly from OOS indices [MU_EST_DAYS .. D.n - 1]
+        paths = _gen_paths(D.n, MU_EST_DAYS, args.sims, args.mc_years, args.block_len, args.seed + m_idx * 100)
         payload = {
             "ndx_r": D.ndx_r, "r2l": D.ndx_2l_r, "r3l": D.ndx_3l_r,
             "rf_d": D.rf_d, "rf_ann": D.rf_ann_lag,
@@ -219,10 +234,8 @@ def main() -> None:
         h_s2a = hist_res["s2a_rk_dual"]
         h_kfsb = hist_res["s2b_rk_kfs_sb"]
         b_bh = boot_res["s0_bh"]
-        b_s2a = boot_res["s2a_rk_dual"]
         b_kfsb = boot_res["s2b_rk_kfs_sb"]
 
-        # Paired win rate: S2b-β vs S2a Dual-HV & S2b-β vs S0a
         ns = len(boot_raw["s2a_rk_dual"]["c_raw"])
         win_kfsb_vs_dual_sh = round(sum(1 for i in range(ns) if boot_raw["s2b_rk_kfs_sb"]["s_raw"][i] > boot_raw["s2a_rk_dual"]["s_raw"][i]) / ns * 100.0, 1)
         win_kfsb_vs_bh_p5 = b_kfsb["cagr_p5"] > b_bh["cagr_p5"]
@@ -231,10 +244,12 @@ def main() -> None:
 
         m_entry = {
             **m,
+            "mu_est_pct": round(mu_6y * 100.0, 2),
+            "mu_window": f"{mu_win_start} ~ {mu_win_end}",
             "start": h_bh["start_date"],
             "end": h_bh["end_date"],
             "years": round(h_bh["years"], 1),
-            "rows": D.n,
+            "rows": D.n - MU_EST_DAYS,
             "hist": hist_res,
             "boot": boot_res,
             "checks": {
@@ -247,7 +262,7 @@ def main() -> None:
         }
         out_markets.append(m_entry)
 
-        print(f"\n=== {m['name']} ({m['region']} | {m['ticker']} | {h_bh['start_date']} ~ {h_bh['end_date']}, {h_bh['years']:.1f}y) ===")
+        print(f"\n=== {m['name']} ({m['region']} | {m['ticker']} | 6Y μ={mu_6y*100:.2f}% [{mu_win_start[:4]}–{mu_win_end[:4]}] | OOS {h_bh['start_date']} ~ {h_bh['end_date']}, {h_bh['years']:.1f}y) ===")
         for sp in specs:
             hh = hist_res[sp.key]
             bb = boot_res[sp.key]
@@ -264,11 +279,13 @@ def main() -> None:
         "meta": {
             "generated_at": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
             "frozen_kfs_mult": FROZEN_KFS_MULT,
+            "mu_mode": f"first_{MU_EST_YEARS}y_arith_strict_oos",
+            "mu_est_years": MU_EST_YEARS,
             "sims": args.sims,
             "mc_years": args.mc_years,
             "block_len": args.block_len,
         },
-        "specs": [{"key": s.key, "code": s.code, "name": s.name, "vol_label": s.vol_label, "color": s.color} for s in specs],
+        "specs": [{"key": s.key, "code": s.code, "name": s.name, "vol_label": s.vol_label, "color": s.color} for s in specs_meta],
         "markets": out_markets,
     }
     with open(out_path, "w", encoding="utf-8") as f:
