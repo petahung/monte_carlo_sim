@@ -1,0 +1,57 @@
+# Google Apps Script (GAS) 部署與設定說明
+
+本目錄存放多帳戶動態 Beta 監控腳本 [`Code.gs`](./Code.gs)，完全符合 [`ARCHITECTURE_SPEC.md`](../ARCHITECTURE_SPEC.md) 的安全與零前視規範：
+
+- **零機密、零個資入庫**：所有 Token、試算表 ID、LINE User ID、Email 皆從 `PropertiesService.getScriptProperties()` 讀取，且帳戶名稱與對應屬性鍵名完全由 Google Sheets `Config` 分頁驅動（程式碼內無任何個人姓名）。
+- **單一資料來源**：每日直接從 GitHub `data/ndx_leveraged.csv` 讀取 `t-1` 收盤序列，不直接爬取 Yahoo Finance。
+- **與模擬器 0.000% 數值一致**：內建定案 Top 5 公式（含 `KF-Smooth↑×1.113`、`Dual-HV`、`Moreira-Muir`、`Rate-Lo`、`Lo 20%/1.2×`）。
+- **可選複數通報**：每個帳戶可在試算表 `Config` 分頁以逗號自由組合多條規則（例如 `beta_drift,rate_kelly_kf`），同日觸發時彙整為單一則 LINE／Email 警報。
+
+---
+
+## 1. 指令碼屬性（Script Properties）對照表
+
+| 屬性名稱 | 必要 | 說明 |
+| :--- | :---: | :--- |
+| `LineAccessToken` | 必填 | LINE Messaging API Channel Access Token |
+| `MainSheetID` | 必填 | 主控試算表 ID（內含各帳戶分頁、`Config`、`State`） |
+| `LogBetaSheetID` | 必填 | `Beta log` 紀錄試算表 ID |
+| `<Account>LineID` | 必填 | 各帳戶對應的 LINE User ID（鍵名於 `Config` 分頁 `LineIdProp` 欄指定） |
+| `<Account>SheetID` | 選填 | 各帳戶備份試算表 ID（鍵名於 `Config` 分頁 `ArchiveSheetProp` 欄指定） |
+| `AlertEmail` | 選填 | 觸發警報時同步寄信之 Email（未設定則自動略過 Email，僅發 LINE） |
+| `WidgetToken` | 選填 | `doGet()` 唯讀 Widget JSON 的查詢金鑰 `?token=...`（建議設定） |
+| `StockerXFolderID` | 選填 | Google Drive `StockerX_Imports/` 資料夾 ID（待提供 CSV 範本後啟用解析） |
+
+---
+
+## 2. `Config` 分頁（首次執行自動建立範本）
+
+首次執行 `refreshMarketState()` 或 `periodicCheckBeta()` 時，若 `MainSheetID` 尚未存在 `Config` 分頁，會自動建立通用範本列；您只需直接於 Google Sheets 內將 `Account`、`LineIdProp`、`ArchiveSheetProp` 改為自己實際的分頁與指令碼屬性名稱即可（**完全免改程式碼**）：
+
+| Account | Enabled | IsPrimary | LineIdProp | ArchiveSheetProp | Rules（可逗號複選） | mu | kelly_k | spread | l_max | deadband | mm_c | sr_target | lo_vol_target | lo_l_max | NotifyPrimaryOnAlert |
+| :--- | :---: | :---: | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Acct1` | `TRUE` | `TRUE` | `Acct1LineID` | `Acct1SheetID` | `beta_drift,rate_kelly_kf` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` | `FALSE` |
+| `Acct2` | `TRUE` | `FALSE` | `Acct2LineID` | `Acct2SheetID` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` | `TRUE` |
+| `Acct3` | `TRUE` | `FALSE` | `Acct3LineID` | `Acct3SheetID` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` | `TRUE` |
+
+### 支援的 `Rules` 代碼（可任意逗號組合）
+- `beta_drift`：原版靜態 `BetaLowerBound ~ BetaUpperBound` 檢查
+- `rate_kelly_kf`：**★ Top 1** Rate-Kelly 同β (`KF-Smooth↑×1.113`)
+- `rate_kelly_dual`：**Top 2** Rate-Kelly 原版 (`Dual-HV`)
+- `mm_kf`：**Top 3** Moreira-Muir `1/σ²` (`KF-Smooth↑×1.113`，無 `μ`、無 `r_f`)
+- `rate_lo_065`：**Top 4** Rate-Lo 防禦版 (`SR=0.65, Dual-HV`)
+- `lo_20_12`：**Top 5** Lo Dual 防禦版 (`20%/1.2×, Dual-HV`，無 `μ`、無 `r_f`)
+
+---
+
+## 3. 上線步驟
+
+1. 將 [`Code.gs`](./Code.gs) 貼入 GAS 編輯器（或透過 `clasp push` 部署）。
+2. 確認 GAS「專案設定 → 指令碼屬性」已設定所需鍵值（可另補上選配 `AlertEmail`、`WidgetToken`）。
+3. 手動執行一次 `refreshMarketState()`：自動建立 `Config` 與 `State` 分頁，再把 `Config` 中的 `Acct1`/`Acct2`/`Acct3` 與對應屬性鍵名改成您實際的分頁與 Script Property 名稱。
+4. 手動執行 `dbg_sendLineMessage()` 確認 LINE 推播與多規則評估正常。
+5. （選配）點選「部署 → 新增部署 → 網頁應用程式」啟用 `doGet()`，手機 Widget（iOS Scriptable / Android KWGT）即可呼叫：
+   ```
+   https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?account=<YourAccount>&token=<WidgetToken>
+   ```
+   回傳最小唯讀 JSON（絕不包含資產總額、股數或個資）。
