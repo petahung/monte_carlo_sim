@@ -26,38 +26,58 @@ jobs:
       - name: Install dependencies
         run: pip install yfinance pandas requests
 
-      - name: "[1/11] ^IRX 3M Treasury Rate (irx_history.csv)"
+      - name: "[1/16] ^IRX 3M Treasury Rate (irx_history.csv)"
         run: python scripts/update_irx_data.py
 
-      - name: "[2/11] ^VXN Nasdaq-100 Volatility Index (vxn_history.csv)"
+      - name: "[2/16] ^VXN Nasdaq-100 Volatility Index (vxn_history.csv)"
         run: python scripts/update_vxn_data.py
 
-      - name: "[3/11] ^SKEW CBOE SKEW Index (skew_history.csv)"
+      - name: "[3/16] ^SKEW CBOE SKEW Index (skew_history.csv)"
         run: python scripts/update_skew_data.py
 
-      - name: "[4/11] NDX Nasdaq 100 (embed index.html)"
+      - name: "[4/16] NDX Nasdaq 100 (embed index.html)"
         run: python scripts/update_data.py
 
-      - name: "[5/11] S&P500 TR"
+      - name: "[5/16] S&P500 TR"
         run: python scripts/update_ticker_data.py --ticker ^SP500TR --name "S&P500 TR" --lev2-name "2x S&P500 TR" --lev3-name "3x S&P500 TR"
 
-      - name: "[6/11] TSLA"
+      - name: "[6/16] TSLA"
         run: python scripts/update_ticker_data.py --ticker TSLA
 
-      - name: "[7/11] NVDA"
+      - name: "[7/16] NVDA"
         run: python scripts/update_ticker_data.py --ticker NVDA
 
-      - name: "[8/11] TAIEX TR"
+      - name: "[8/16] TAIEX TR"
         run: python scripts/update_ticker_data.py --ticker IR0001.TW --name "TAIEX TR" --lev2-name "2x TAIEX TR" --lev3-name "3x TAIEX TR"
 
-      - name: "[9/11] Bitcoin"
+      - name: "[9/16] Bitcoin"
         run: python scripts/update_ticker_data.py --ticker BTC-USD --name "bitcoin" --lev2-name "2x bitcoin" --lev3-name "3x bitcoin"
 
-      - name: "[10/11] VT"
+      - name: "[10/16] VT"
         run: python scripts/update_ticker_data.py --ticker VT
 
-      - name: "[11/11] 元大台50 TR"
+      - name: "[11/16] 元大台50 TR"
         run: python scripts/update_ticker_data.py --ticker 0050.TW --name "元大台50 TR" --lev2-name "2x 元大台50 TR" --lev3-name "3x 元大台50 TR" --total-return
+
+      - name: "[12/16] Nikkei 225 (^N225)"
+        continue-on-error: true
+        run: python scripts/update_ticker_data.py --ticker ^N225 --name "Nikkei 225" --lev2-name "2x Nikkei 225" --lev3-name "3x Nikkei 225"
+
+      - name: "[13/16] Hang Seng (^HSI)"
+        continue-on-error: true
+        run: python scripts/update_ticker_data.py --ticker ^HSI --name "Hang Seng" --lev2-name "2x Hang Seng" --lev3-name "3x Hang Seng"
+
+      - name: "[14/16] CSI 300 (000300.SS)"
+        continue-on-error: true
+        run: python scripts/update_ticker_data.py --ticker 000300.SS --name "CSI 300" --lev2-name "2x CSI 300" --lev3-name "3x CSI 300"
+
+      - name: "[15/16] DAX TR (^GDAXI)"
+        continue-on-error: true
+        run: python scripts/update_ticker_data.py --ticker ^GDAXI --name "DAX TR" --lev2-name "2x DAX TR" --lev3-name "3x DAX TR"
+
+      - name: "[16/16] Euro Stoxx 50 (^STOXX50E)"
+        continue-on-error: true
+        run: python scripts/update_ticker_data.py --ticker ^STOXX50E --name "Euro Stoxx 50" --lev2-name "2x Euro Stoxx 50" --lev3-name "3x Euro Stoxx 50"
 
       - name: Commit and push updated data
         run: |
