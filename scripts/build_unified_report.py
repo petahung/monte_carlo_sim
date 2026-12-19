@@ -921,9 +921,13 @@ function renderTab4(){
         ks.map(k => fmt(r[k], best)).join("") + `</tr>`;
     });
     const S = MU.summary;
-    const sFmt = k => `<td><b>${S[k].avg_sharpe.toFixed(3)}</b> / -${S[k].avg_mdd.toFixed(1)}%</td>`;
-    mt += `<tr class="ctrl"><td colspan="1">全 ${MU.markets.length} 市場等權平均</td>`+
+    const sFmt = k => {
+      const bStr = S[k].avg_beta != null ? `<br><span class="mut">β ${S[k].avg_beta.toFixed(2)}× · TO ${Math.round(S[k].avg_to_pct||0)}%</span>` : "";
+      return `<td><b>${S[k].avg_sharpe.toFixed(3)}</b> / -${S[k].avg_mdd.toFixed(1)}%${bStr}</td>`;
+    };
+    mt += `<tr class="ctrl"><td colspan="1">全 ${MU.markets.length} 市場等權平均<br><span class="mut">(單路徑 5 bps 診斷篩選)</span></td>`+
       ["bh","lo20","fixed_16","first6y","roll5y","roll10y","expand","shrink"].map(sFmt).join("") + `</tr>`;
+    mt += `<tr><td colspan="9" class="mut" style="text-align:left;font-size:11px;line-height:1.5">註：(1) NDX 之 <code>固定 16%</code> 屬事後錨定（hindsight-anchored）參考而非嚴格 OOS；(2) <code>Lo 20% 無μ</code> 採 Dual-HV 與較低槓桿上限（L_max=1.2×），曝險結構與 Rate-Kelly（KF, L_max=1.6×）不同，並列僅供無 μ 防禦基準對照；(3) 本表為單一歷史路徑 5 bps 診斷篩選，未經 MC 與 20 bps 滑價壓力測試。</td></tr>`;
     $("tblMuAb").innerHTML = mt;
   }
 }

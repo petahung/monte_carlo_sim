@@ -399,11 +399,15 @@ tr:hover td{background:var(--bg-hover)}
       <option value="5">5. 彈性再平衡（防守）</option>
       <option value="6">6. 彈性再平衡（進取）</option>
       <option value="7">7. 滑翔路徑（Glide Path）</option>
-      <optgroup label="── 波動率與利率動態調倉（Top 5）──">
-        <option value="8">8. 利率感知半凱利（Rate-Kelly）</option>
-        <option value="9">9. Moreira-Muir 1/σ² 波動率管理</option>
+      <optgroup label="── 波動率與利率動態調倉（定案 Top 5）──">
+        <option value="13">★ 1. Rate-Kelly 同β（KF-Smooth↑×1.113）</option>
+        <option value="8">2. Rate-Kelly 原版（Dual-HV）</option>
+        <option value="9">3. Moreira-Muir 1/σ²（KF-Smooth↑×1.113）</option>
+        <option value="14">4. Rate-Lo 防禦版（SR=0.65, Dual-HV）</option>
+        <option value="11">5. Lo Dual 防禦版（20% / 1.2×）</option>
+      </optgroup>
+      <optgroup label="── 其他動態波動率對照 ──">
         <option value="10">10. Lo Dual 同 Beta（28% / 1.6×）</option>
-        <option value="11">11. Lo Dual 防禦版（20% / 1.2×）</option>
         <option value="12">12. MA200 × Lo Dual（趨勢濾網）</option>
       </optgroup>
     </select>
@@ -449,6 +453,11 @@ tr:hover td{background:var(--bg-hover)}
         <label>凱利係數 k</label>
         <input type="range" id="dyn-k" min="0.20" max="1.00" step="0.05" value="0.50" oninput="document.getElementById('dyn-k-v').textContent=parseFloat(this.value).toFixed(2)">
         <span class="num" id="dyn-k-v">0.50</span>
+      </div>
+      <div id="dyn-row-sr" class="row hidden">
+        <label>目標夏普 SR</label>
+        <input type="range" id="dyn-sr" min="0.30" max="1.00" step="0.05" value="0.65" oninput="document.getElementById('dyn-sr-v').textContent=parseFloat(this.value).toFixed(2)">
+        <span class="num" id="dyn-sr-v">0.65</span>
       </div>
       <div id="dyn-row-sp" class="row hidden">
         <label>借貸利差 Spread</label>
@@ -1620,55 +1629,49 @@ tr:hover td{background:var(--bg-hover)}
       <div class="gls-section-title">動態波動率與利率調倉策略（Top 5）</div>
       <div class="gls-grid">
         <div class="gls-card">
-          <div class="gls-term">雙窗口防禦波動率 ＆ 交易死區</div>
-          <div class="gls-en">Dual-Window HV &amp; No-Trade Band (δ)</div>
-          <div class="gls-def">以上五大動態策略的共同防禦核心。以<strong>短窗（21 日）與長窗（125 日）年化歷史波動率取最大值</strong>作為風險分母，達到「快降慢升」效果：股災爆發時 21 日波動瞬間飆高立刻降倉；急彈但中期仍高波動時由 125 日波動壓住倉位，避免在假反彈中過早加槓桿。</div>
-          <div class="gls-formula">σ_dual,t-1 = max(HV_21d,t-1 , HV_125d,t-1)
-觸發條件：|w_target − w_actual| ≥ δ（預設 δ = 0.15×，即絕對 Beta 差 0.15）</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>實盤價值：</strong>嚴格使用 <code>t−1</code> 收盤數據（零前視偏誤）；搭配 <code>δ = 0.15×</code>（15 個百分點絕對曝險差，非相對比例）交易死區可將年交易次數從數百次驟降至 5～11 次，幾乎無損 Sharpe 與 CAGR。</div>
+          <div class="gls-term">波動率核心匹配法則 ＆ 交易死區</div>
+          <div class="gls-en">KF-Smooth↑×1.113 vs Dual-Window HV &amp; No-Trade Band (δ)</div>
+          <div class="gls-def">經 Phase 1–4 實證與 10 大跨市場健檢，定案核心法則為<strong>「二次方（1/σ²）配 KF-Smooth↑×1.113、一次方（1/σ）配 Dual-HV」</strong>：對數卡爾曼濾波器（<code>φ=0.98, Q=0.0005</code>，僅在波動飆升時觸發 25× 加速）大幅消除二次方策略的平方雜訊與鬼影效應；一次方策略則以 <code>max(HV21, HV125)</code> 的快降慢升包絡最穩健。</div>
+          <div class="gls-formula">σ_KF,t-1   = exp(x̂_t-1 + 0.5·P_t-1) × 1.113   (供 1/σ² 家族)
+σ_dual,t-1 = max(HV_21d,t-1 , HV_125d,t-1)     (供 1/σ 家族)
+觸發條件：|w_target − w_actual| ≥ δ（預設 δ = 0.15×）</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>實盤價值：</strong>嚴格使用 <code>t−1</code> 收盤數據（零前視偏誤）；搭配 <code>δ = 0.15×</code> 絕對 Beta 交易死區，兼顧抗滑價（5–20 bps）與極低年周轉率。</div>
         </div>
 
         <div class="gls-card">
-          <div class="gls-term">1. 利率感知不對稱半凱利（Rate-Kelly）</div>
-          <div class="gls-en">Rate-Aware Asymmetric Half-Kelly (^IRX)</div>
-          <div class="gls-def">在變異數倒數（1/σ²）凱利控管之上，直接納入每日即時無風險利率 <code>r_f</code>（美國 13 週國庫券殖利率 <code>^IRX</code>）與借貸利差 <code>spread</code>，將融資與持有現金分開定價：低利率時代敢於放大槓桿賺取超額報酬，高利率時代（如 2022–2026）自動收斂無效借貸。</div>
-          <div class="gls-formula">w_cash = k · (μ − r_f) / σ_dual²
-w_lev  = k · (μ − (r_f + spread)) / σ_dual²
+          <div class="gls-term">1. Rate-Kelly 同β（KF-Smooth↑×1.113）★ Top 1</div>
+          <div class="gls-en">Rate-Aware Asymmetric Half-Kelly + Adaptive Log-KF</div>
+          <div class="gls-def">將利率感知不對稱半凱利（<code>^IRX</code> + 借貸利差 <code>0.75%</code>）的風險分母升級為 <code>KF-Smooth↑×1.113</code>。在相同平均 Beta（1.12×）下全面超越 Dual-HV 原版：NDX 全歷史 CAGR 提升至 17.45%、Sharpe 0.694、MDD 降至 −35.8%、年周轉率再降，且在 10 大全球市場 MC 配對勝率 8/10 勝出。</div>
+          <div class="gls-formula">w_cash = k · (μ − r_f) / σ_KF²
+w_lev  = k · (μ − (r_f + spread)) / σ_KF²
 w_t = min(L_max, w_cash ≤ 1 ? w_cash : (w_lev &gt; 1 ? w_lev : 1.0))</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>預設參數：</strong>μ = 16%、k = 0.50（半凱利）、spread = 0.75%、L_max = 1.6×、δ = 0.15×（絕對 Beta 差）。當 <code>w_cash &gt; 1</code> 但 <code>w_lev ≤ 1</code> 時自動鎖定 1.0×（原型滿倉不借錢），避免為微薄利差承擔槓桿損耗。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>預設參數：</strong>μ = 16%、k = 0.50、spread = 0.75%、L_max = 1.6×、δ = 0.15×。另保留 <strong>Top 2 原版 Dual-HV</strong> 作為基準對照。</div>
         </div>
 
         <div class="gls-card">
-          <div class="gls-term">2. Moreira-Muir 1/σ² 波動率管理</div>
+          <div class="gls-term">3. Moreira-Muir 1/σ²（KF-Smooth↑×1.113）</div>
           <div class="gls-en">Volatility-Managed Portfolio (Moreira &amp; Muir, 2017)</div>
-          <div class="gls-def">發表於頂尖期刊《Journal of Finance》(2017) 的經典策略。倉位與<strong>變異數倒數（1/σ²）</strong>成正比而非標準差倒數（1/σ）：當波動率加倍時，倉位直接砍為四分之一，面對 2000／2008／2020 股災能極速退守現金，換取最淺的最大回撤與最強的蒙地卡羅 P5 保底。</div>
-          <div class="gls-formula">w_t = min(L_max, c / σ_dual,t-1²)（預設 c = 0.055, L_max = 1.6×）</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>取捨：</strong>不隨聯邦利率調整，高息期間會略微過度借貸；常數 <code>c</code> 等價於假設固定超額報酬 <code>k·(μ−r)</code>，可透過調整 <code>c</code> 直接控制長期平均 Beta。</div>
+          <div class="gls-def">《Journal of Finance》(2017) 經典變異數倒數策略，升級為 <code>KF-Smooth↑×1.113</code> 分母。<strong>完全不需要估計預期報酬 μ 或追蹤利率 r_f</strong>，避開所有期望報酬參數過擬合風險；NDX 全歷史 CAGR 15.94%、MDD −36.7%（2001–26 僅 −32.0%），是無參數家族的進取首選。</div>
+          <div class="gls-formula">w_t = min(L_max, c / σ_KF,t-1²)（預設 c = 0.055, L_max = 1.6×）</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>取捨：</strong>不隨聯邦利率調整，高息期間融資成本略高於 Rate-Kelly；但對任何市場皆無需假設 μ。</div>
         </div>
 
         <div class="gls-card">
-          <div class="gls-term">3. Andrew Lo 雙窗口同 Beta 版（28% / 1.6×）</div>
-          <div class="gls-en">Volatility Targeting — Matched-Beta Growth (Lo, 2016)</div>
-          <div class="gls-def">源自 MIT 教授 Andrew Lo 的波動率目標控管框架：以目標年化波動率除以雙窗口波動率決定曝險。將目標拉高至 28%、上限放寬至 1.6× 後，長期平均有效 Beta 約維持在 1.2×，在同等風險預算下取得<strong>最高歷史與蒙地卡羅中位數 CAGR</strong>。</div>
-          <div class="gls-formula">w_t = min(1.6, 28% / max(HV_21d, HV_125d))</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>優勢：</strong>公式極簡且不需假設資產長期期望報酬 <code>μ</code>，參數過擬合風險極低；因採 1/σ 線性縮放，MDD 略深於 1/σ² 家族但仍比靜態 1.2× 組合少跌近 40%。</div>
+          <div class="gls-term">4. Rate-Lo 防禦版（SR = 0.65, Dual-HV）</div>
+          <div class="gls-en">Rate-Aware Volatility Targeting (1/σ + ^IRX)</div>
+          <div class="gls-def">將 Andrew Lo 一次方目標波動框架引入即時利率與借貸利差：以 <code>(μ − r) / (SR · σ_dual)</code> 取代固定目標波動率。低息期允許適度槓桿、高息期自動降倉，全歷史平均 Beta 僅 0.89×、年周轉率 110%、2001–26 MDD 僅 −31.2%，且擁有全場最淺的蒙地卡羅極端尾部風險（MC MDD95 −46.8%）。</div>
+          <div class="gls-formula">w_cash = (μ − r_f) / (SR · σ_dual)
+w_lev  = (μ − (r_f + spread)) / (SR · σ_dual)
+w_t = min(1.6, w_cash ≤ 1 ? w_cash : (w_lev &gt; 1 ? w_lev : 1.0))</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>預設參數：</strong>μ = 16%、SR = 0.65、spread = 0.75%、L_max = 1.6×、δ = 0.15×。</div>
         </div>
 
         <div class="gls-card">
-          <div class="gls-term">4. Andrew Lo 雙窗口防禦版（20% / 1.2×）</div>
+          <div class="gls-term">5. Andrew Lo 雙窗口防禦版（20% / 1.2×）</div>
           <div class="gls-en">Volatility Targeting — Low-Vol Defensive (Lo, 2016)</div>
-          <div class="gls-def">收緊目標波動至 20% 並將槓桿上限壓在 1.2× 的穩健版本。平均曝險僅約 0.87×，卻能透過避開高波動崩盤段，以不到三分之二的波動率與每年約 5 次極低調倉頻率，取得接近 100% 原型指數的長期複利與<strong>全場最高 Sharpe Ratio</strong>。</div>
+          <div class="gls-def">無 μ、無利率假設的極簡穩健標竿。收緊目標波動至 20% 並將槓桿上限壓在 1.2×，平均曝險僅約 0.87×，卻能以全場最低年周轉率（86%、每年僅約 5 次調倉）與不到三分之二的波動率，取得接近 100% 原型指數的長期複利與頂尖 Sharpe Ratio（0.662）。</div>
           <div class="gls-formula">w_t = min(1.2, 20% / max(HV_21d, HV_125d))</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>適合對象：</strong>重視資產淨值平穩度、不願承受腰斬以上回撤、且希望一年只操作寥寥數次的穩健型投資人。</div>
-        </div>
-
-        <div class="gls-card">
-          <div class="gls-term">5. MA200 × Lo Dual（趨勢濾網疊加）</div>
-          <div class="gls-en">Trend Overlay × Dual-Window Volatility Targeting</div>
-          <div class="gls-def">在 Lo Dual 基礎上疊加一道 200 日簡單移動平均線（MA200）趨勢保險絲：當昨日收盤價跌破年線時，將目標曝險額外乘上熊市乘數（預設 0.5×）。專門用來防範「溫水煮青蛙式慢熊」（價格緩跌破年線但短期波動尚未急飆）。</div>
-          <div class="gls-formula">w_base = min(L_max, σ_tgt / σ_dual,t-1)
-w_t = (Close_t-1 ≥ MA200_t-1) ? w_base : w_base × 0.5</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>取捨：</strong>面對漫長空頭保護極佳，但在均線上下反覆盤整或 V 型急彈行情容易發生「雙巴（Whipsaw）」磨耗，略為拉低長期 Sharpe。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>備註：</strong>次選歷史對照策略（Lo Dual 同 Beta 28%/1.6×、MA200 × Lo Dual）仍保留於「策略選單 → 次選與歷史對照」中供隨時切換回測。</div>
         </div>
 
         <div class="gls-card">
@@ -2788,6 +2791,7 @@ function parseData(text, name) {
   // Strictly lagged (t-1 close) indicators — zero look-ahead bias, carried across block bootstrap
   const hv21Lag       = new Float64Array(N);
   const hv125Lag      = new Float64Array(N);
+  const kfSmoothSbLag = new Float64Array(N);
   const ma200AboveLag = new Uint8Array(N);
   const rfAnnLag      = new Float64Array(N);
   const synthCl       = new Float64Array(N);
@@ -2798,7 +2802,11 @@ function parseData(text, name) {
     rfAnnLag[i] = i > 0 ? rfAnn[i - 1] : rfAnn[0];
   }
   const SQRT252 = Math.sqrt(252);
-  let sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0, sumCl200 = 0;
+  let sum10 = 0, sumSq10 = 0, sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0, sumCl200 = 0;
+  // Frozen KF-Smooth↑(10d) × 1.113 state (chi2 df=9 exact log-std bias & 0.5*trigamma variance)
+  const KF_BIAS_10 = -0.05760323520651889, KF_R_10 = 0.12436255151734016;
+  const KF_PHI = 0.98, KF_Q_BASE = 0.0005, KF_Q_MULT = 25.0, KF_SB_MULT = 1.113, KF_XBAR = Math.log(0.22);
+  let kfX = KF_XBAR, kfP = 0.05;
   for (let i = 0; i < N; i++) {
     // At day i, rolling sums hold days [i-W .. i-1] strictly!
     if (i >= 21) {
@@ -2823,6 +2831,26 @@ function parseData(text, name) {
     } else {
       hv125Lag[i] = 0.20;
     }
+    // Causal KF-Smooth↑(10d) × 1.113 using strictly [i-10 .. i-1]
+    if (i < 10) {
+      kfSmoothSbLag[i] = Math.max(0.04, Math.exp(kfX + 0.5 * kfP)) * KF_SB_MULT;
+    } else {
+      const m10 = sum10 / 10;
+      const hv10 = Math.max(0.02, Math.sqrt(Math.max(0, (sumSq10 - 10 * m10 * m10) / 9)) * SQRT252);
+      const z = Math.log(hv10) - KF_BIAS_10;
+      const xPred = KF_XBAR + KF_PHI * (kfX - KF_XBAR);
+      let pPred = KF_PHI * KF_PHI * kfP + KF_Q_BASE;
+      const innov = z - xPred;
+      let S = pPred + KF_R_10;
+      if (innov > 2.0 * Math.sqrt(S)) {
+        pPred = KF_PHI * KF_PHI * kfP + KF_Q_BASE * KF_Q_MULT;
+        S = pPred + KF_R_10;
+      }
+      const K = pPred / S;
+      kfX = xPred + K * innov;
+      kfP = (1.0 - K) * pPred;
+      kfSmoothSbLag[i] = Math.max(0.04, Math.min(2.50, Math.exp(kfX + 0.5 * kfP))) * KF_SB_MULT;
+    }
     if (i >= 200) {
       ma200AboveLag[i] = synthCl[i - 1] >= (sumCl200 / 200) ? 1 : 0;
     } else {
@@ -2831,6 +2859,8 @@ function parseData(text, name) {
 
     // Update rolling sums with day i for day i+1
     const r = isFinite(ndxR[i]) ? ndxR[i] : 0;
+    sum10 += r; sumSq10 += r * r;
+    if (i >= 10) { const o = isFinite(ndxR[i - 10]) ? ndxR[i - 10] : 0; sum10 -= o; sumSq10 -= o * o; }
     sum21 += r; sumSq21 += r * r;
     if (i >= 21) { const o = ndxR[i - 21]; sum21 -= o; sumSq21 -= o * o; }
     sum125 += r; sumSq125 += r * r;
@@ -2839,7 +2869,7 @@ function parseData(text, name) {
     if (i >= 200) sumCl200 -= synthCl[i - 200];
   }
 
-  D_FULL = { N, dates, ndxR, rfD, rfAnn, rfAnnLag, ndx2lR, ndx3lR, ndxCl, hv21Lag, hv125Lag, ma200AboveLag };
+  D_FULL = { N, dates, ndxR, rfD, rfAnn, rfAnnLag, ndx2lR, ndx3lR, ndxCl, hv21Lag, hv125Lag, kfSmoothSbLag, ma200AboveLag };
 
   // Populate date filter UI
   const dp = document.getElementById('date-panel');
@@ -2863,7 +2893,7 @@ function parseData(text, name) {
 }
 
 function buildFilteredD(start, end) {
-  const { dates, ndxR, rfD, rfAnn, rfAnnLag, ndx2lR, ndx3lR, ndxCl, hv21Lag, hv125Lag, ma200AboveLag } = D_FULL;
+  const { dates, ndxR, rfD, rfAnn, rfAnnLag, ndx2lR, ndx3lR, ndxCl, hv21Lag, hv125Lag, kfSmoothSbLag, ma200AboveLag } = D_FULL;
   const N   = end - start;
   const sub = {
     N,
@@ -2877,6 +2907,7 @@ function buildFilteredD(start, end) {
     ndxCl:         ndxCl.slice(start, end),
     hv21Lag:       hv21Lag.slice(start, end),
     hv125Lag:      hv125Lag.slice(start, end),
+    kfSmoothSbLag: kfSmoothSbLag.slice(start, end),
     ma200AboveLag: ma200AboveLag.slice(start, end),
   };
 
@@ -3028,12 +3059,13 @@ function showRebalOpts(fromUser) {
   } else if (v==='7') {
     document.getElementById('ro2').classList.remove('hidden');
     document.getElementById('ro7').classList.remove('hidden');
-  } else if (['8','9','10','11','12'].includes(v)) {
+  } else if (['8','9','10','11','12','13','14'].includes(v)) {
     document.getElementById('ro-dyn').classList.remove('hidden');
     const show = (id, on) => document.getElementById(id)?.classList.toggle('hidden', !on);
-    show('dyn-row-mu', v==='8');
-    show('dyn-row-k',  v==='8');
-    show('dyn-row-sp', v==='8');
+    show('dyn-row-mu', v==='8'||v==='13'||v==='14');
+    show('dyn-row-k',  v==='8'||v==='13');
+    show('dyn-row-sr', v==='14');
+    show('dyn-row-sp', v==='8'||v==='13'||v==='14');
     show('dyn-row-c',  v==='9');
     show('dyn-row-vt', v==='10'||v==='11'||v==='12');
     show('dyn-row-bm', v==='12');
@@ -3043,9 +3075,15 @@ function showRebalOpts(fromUser) {
         const el = document.getElementById(id);
         if (el) { el.value = val; const t = document.getElementById(txtId); if (t) t.textContent = fmt(val); }
       };
-      if (v==='8') {
+      if (v==='8'||v==='13') {
         setSlider('dyn-mu',   16,    'dyn-mu-v',   x => parseFloat(x).toFixed(1)+'%');
         setSlider('dyn-k',    0.50,  'dyn-k-v',    x => parseFloat(x).toFixed(2));
+        setSlider('dyn-sp',   0.75,  'dyn-sp-v',   x => parseFloat(x).toFixed(2)+'%');
+        setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
+        setSlider('dyn-band', 15,    'dyn-band-v', x => (x/100).toFixed(2)+'×');
+      } else if (v==='14') {
+        setSlider('dyn-mu',   16,    'dyn-mu-v',   x => parseFloat(x).toFixed(1)+'%');
+        setSlider('dyn-sr',   0.65,  'dyn-sr-v',   x => parseFloat(x).toFixed(2));
         setSlider('dyn-sp',   0.75,  'dyn-sp-v',   x => parseFloat(x).toFixed(2)+'%');
         setSlider('dyn-lmax', 1.6,   'dyn-lmax-v', x => parseFloat(x).toFixed(1)+'×');
         setSlider('dyn-band', 15,    'dyn-band-v', x => (x/100).toFixed(2)+'×');
@@ -3070,11 +3108,13 @@ function showRebalOpts(fromUser) {
     }
 
     const dynDesc = {
-      '8':  '公式：w = min(L_max, k·(μ − r_f / r_borrow) / max(HV21, HV125)²)，隨日頻無風險利率自動調整槓桿與現金緩衝',
-      '9':  '公式：w = min(L_max, c / max(HV21, HV125)²)，Moreira-Muir (2017) 變異數倒數控管，遇高波動果斷降倉',
-      '10': '公式：w = min(L_max, σ_tgt / max(HV21, HV125))，雙窗口不對稱防禦，同 1.2 Beta 下追求最高複利成長',
-      '11': '公式：w = min(L_max, σ_tgt / max(HV21, HV125))，低波動防禦版，追求最高 Sharpe 與最低換手頻率',
-      '12': '公式：先算 Lo Dual 目標 Beta，若前一日收盤低於 MA200 則再乘上熊市乘數，專克慢熊行情'
+      '13': '★ 定案 #1：w = min(L_max, k·(μ − r_f/r_borrow) / σ_KF²)，採自適應對數卡爾曼濾波 (10d, ×1.113 同Beta)，全表最高 Calmar 與跨市場 8/10 勝出',
+      '8':  '定案 #2：w = min(L_max, k·(μ − r_f/r_borrow) / max(HV21, HV125)²)，零狀態機雙窗口基準',
+      '9':  '定案 #3：w = min(L_max, c / σ_KF²)，Moreira-Muir (2017) 變異數倒數控管配 KF-Smooth↑×1.113，無 μ／無利率假設',
+      '14': '定案 #4：w = min(L_max, (μ − r_f/r_borrow) / (SR · σ_dual))，利率感知一次方防禦，全表最淺 MC 左尾回撤',
+      '11': '定案 #5：w = min(L_max, σ_tgt / max(HV21, HV125))，無 μ 假設跨市場通用防禦首選，年換手僅 ~86%',
+      '10': '對照組：w = min(L_max, σ_tgt / max(HV21, HV125))，雙窗口同 Beta 成長版',
+      '12': '對照組：先算 Lo Dual 目標 Beta，若前一日收盤低於 MA200 則再乘上熊市乘數'
     };
     document.getElementById('dyn-desc').textContent = dynDesc[v] || '';
   }
@@ -3547,6 +3587,7 @@ function getParams() {
         glideEnd:     [0,1,2,3].map(i => (parseInt(document.getElementById('ge'+i).value)||0)/100),
         mu:           _nf('dyn-mu',   16)    / 100,
         kellyK:       _nf('dyn-k',    0.50),
+        srTarget:     _nf('dyn-sr',   0.65),
         borrowSpread: _nf('dyn-sp',   0.75)  / 100,
         mmC:          _nf('dyn-c',    0.055),
         volTarget:    _nf('dyn-vt',   28)    / 100,
@@ -3598,7 +3639,7 @@ function allocLabel(p) {
 }
 
 function rebalLabel(p) {
-  const { s, interval, betaThr, gainPct, downPct, mu, kellyK, mmC, volTarget, bearMult, lMax, deadband } = p.rebal;
+  const { s, interval, betaThr, gainPct, downPct, mu, kellyK, srTarget, mmC, volTarget, bearMult, lMax, deadband } = p.rebal;
   const intLabel = {21:'月', 63:'季', 126:'半年', 252:'年'}[interval] || interval+'d';
   const dStr = `δ${(deadband ?? 0.15).toFixed(2)}×`;
   return s===1 ? '不再平衡'
@@ -3608,11 +3649,13 @@ function rebalLabel(p) {
     : s===5 ? `防守↑${Math.round(gainPct*100)}%↓${Math.round(downPct*100)}%`
     : s===6 ? `進取↑${Math.round(gainPct*100)}%↓${Math.round(downPct*100)}%`
     : s===7 ? `滑翔${intLabel}`
-    : s===8 ? `Rate-Kelly(μ${Math.round((mu??0.16)*100)}%/${(lMax??1.6).toFixed(1)}×/${dStr})`
-    : s===9 ? `Moreira-Muir(c${(mmC??0.055).toFixed(3)}/${(lMax??1.6).toFixed(1)}×/${dStr})`
+    : s===8 ? `Rate-Kelly Dual(μ${Math.round((mu??0.16)*100)}%/${(lMax??1.6).toFixed(1)}×/${dStr})`
+    : s===9 ? `Moreira-Muir KF(c${(mmC??0.055).toFixed(3)}/${(lMax??1.6).toFixed(1)}×/${dStr})`
     : s===10 ? `Lo Dual(${Math.round((volTarget??0.28)*100)}%/${(lMax??1.6).toFixed(1)}×/${dStr})`
     : s===11 ? `Lo防禦(${Math.round((volTarget??0.20)*100)}%/${(lMax??1.2).toFixed(1)}×/${dStr})`
     : s===12 ? `MA200×Lo(${Math.round((volTarget??0.28)*100)}%/×${(bearMult??0.5).toFixed(1)}/${dStr})`
+    : s===13 ? `Rate-Kelly KF同β(μ${Math.round((mu??0.16)*100)}%/${(lMax??1.6).toFixed(1)}×/${dStr})`
+    : s===14 ? `Rate-Lo防禦(SR${(srTarget??0.65).toFixed(2)}/${(lMax??1.6).toFixed(1)}×/${dStr})`
     : `S${s}`;
 }
 
@@ -3746,27 +3789,30 @@ function betaToAlloc(w) {
   return [0, 3.0 - w, w - 2.0, 0];
 }
 
-// Compute causal target Beta for dynamic strategies 8..12 using strictly t-1 lagged signals
-function computeDynamicTargetBeta(rebal, hv21, hv125, ma200Above, rfAnn) {
+// Compute causal target Beta for dynamic strategies 8..14 using strictly t-1 lagged signals
+function computeDynamicTargetBeta(rebal, hv21, hv125, ma200Above, rfAnn, kfSb) {
   const sigmaDual = Math.max(hv21 || 0.20, hv125 || 0.20, 0.04);
+  const sigmaKf   = Math.max(kfSb || sigmaDual, 0.04);
   const lMax = rebal.lMax != null ? rebal.lMax : 1.60;
   const s = rebal.s;
   let w = 1.0;
 
-  if (s === 8) {
-    // 利率感知不對稱半凱利 (RATE_KELLY_ASYM)
+  if (s === 8 || s === 13) {
+    // 利率感知不對稱半凱利 (8: Dual-HV, 13: KF-Smooth↑×1.113 同Beta)
+    const sig = s === 13 ? sigmaKf : sigmaDual;
     const mu = rebal.mu != null ? rebal.mu : 0.16;
     const k  = rebal.kellyK != null ? rebal.kellyK : 0.50;
     const sp = rebal.borrowSpread != null ? rebal.borrowSpread : 0.0075;
-    const v  = sigmaDual * sigmaDual;
+    const v  = sig * sig;
     const rf = isFinite(rfAnn) ? rfAnn : 0.04;
     const wCash = Math.max(0, k * (mu - rf) / v);
     const wLev  = Math.max(0, k * (mu - (rf + sp)) / v);
     w = wCash <= 1.0 ? wCash : (wLev > 1.0 ? wLev : 1.0);
   } else if (s === 9) {
-    // Moreira-Muir 1/σ² 波動率管理
+    // Moreira-Muir 1/σ² 波動率管理（定案版配 KF-Smooth↑×1.113，無 μ／無利率假設）
+    const sig = rebal.volCore === 'dual' ? sigmaDual : sigmaKf;
     const c = rebal.mmC != null ? rebal.mmC : 0.055;
-    w = c / (sigmaDual * sigmaDual);
+    w = c / (sig * sig);
   } else if (s === 10 || s === 11) {
     // Andrew Lo 雙窗口波動率目標控管 (10: 同Beta 28%/1.6x, 11: 防禦 20%/1.2x)
     const sigT = rebal.volTarget != null ? rebal.volTarget : (s === 11 ? 0.20 : 0.28);
@@ -3777,15 +3823,25 @@ function computeDynamicTargetBeta(rebal, hv21, hv125, ma200Above, rfAnn) {
     const bm   = rebal.bearMult != null ? rebal.bearMult : 0.50;
     const base = Math.max(0, Math.min(lMax, sigT / sigmaDual));
     return ma200Above ? base : base * bm;
+  } else if (s === 14) {
+    // Rate-Lo 利率感知一次方防禦版 (SR=0.65, Dual-HV)
+    const mu = rebal.mu != null ? rebal.mu : 0.16;
+    const sr = rebal.srTarget != null ? rebal.srTarget : 0.65;
+    const sp = rebal.borrowSpread != null ? rebal.borrowSpread : 0.0075;
+    const denom = sr * sigmaDual;
+    const rf = isFinite(rfAnn) ? rfAnn : 0.04;
+    const wCash = Math.max(0, (mu - rf) / denom);
+    const wLev  = Math.max(0, (mu - (rf + sp)) / denom);
+    w = wCash <= 1.0 ? wCash : (wLev > 1.0 ? wLev : 1.0);
   }
   return Math.max(0, Math.min(lMax, w));
 }
 
 // Apply dynamic target-Beta rebalance with No-Trade Band (δ) and 5 bps one-way tx cost
-function applyDynamicRebal(rebal, v0, v1, v2, v3, hv21, hv125, ma200Above, rfAnn, isFirstDay) {
+function applyDynamicRebal(rebal, v0, v1, v2, v3, hv21, hv125, ma200Above, rfAnn, isFirstDay, kfSb) {
   const gross = v0 + v1 + v2 + v3;
   if (gross <= 1e-9) return [v0, v1, v2, v3, false, 0];
-  const wTgt = computeDynamicTargetBeta(rebal, hv21, hv125, ma200Above, rfAnn);
+  const wTgt = computeDynamicTargetBeta(rebal, hv21, hv125, ma200Above, rfAnn, kfSb);
   const curBeta = (v0*1 + v1*2 + v2*3) / gross;
   const band = rebal.deadband != null ? rebal.deadband : 0.15;
 
@@ -4017,8 +4073,11 @@ function simulateCore(p, D, onProgress) {
     let tradeCount = 0;
     let lastDynBeta = tgtBeta;
     let rHead = 0, pxHead = 0;
-    let sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0;
+    let sum10 = 0, sumSq10 = 0, sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0;
     let simPx = 1.0, sumPx = 200.0, prevRf = 0;
+    const KF_BIAS_10 = -0.05760323520651889, KF_R_10 = 0.12436255151734016;
+    const KF_PHI = 0.98, KF_Q_BASE = 0.0005, KF_Q_MULT = 25.0, KF_SB_MULT = 1.113, KF_XBAR = Math.log(0.22);
+    let kfX = KF_XBAR, kfP = 0.05, pathKfSb = Math.exp(kfX + 0.5 * kfP) * KF_SB_MULT;
 
     // Cash-flow-adjusted annual cost basis for Smart/Flexible Rebalancing (Strategies 4-6)
     let ys0=v0, ys1=v1, ys2=v2, ys3=v3;
@@ -4069,18 +4128,36 @@ function simulateCore(p, D, onProgress) {
       // Capture pre-return net equity (before dynamic rebal txCost and day's returns)
       const tvPre = v0 + v1 + v2 + v3 - initLoanBal - marginLoanBal;
 
-      // Dynamic strategies (8..12) execute BEFORE day's returns using strictly t-1 lagged path signals
+      // Dynamic strategies (8..14) execute BEFORE day's returns using strictly t-1 lagged path signals
       if (isDyn) {
         if (d === 0) {
           // Warm-up seed 200-day pre-history strictly preceding first sampled index ri (mod N wrap)
-          sum21 = 0; sumSq21 = 0; sum125 = 0; sumSq125 = 0;
-          let px = 1.0;
+          sum10 = 0; sumSq10 = 0; sum21 = 0; sumSq21 = 0; sum125 = 0; sumSq125 = 0;
+          kfX = KF_XBAR; kfP = 0.05; pathKfSb = Math.exp(kfX + 0.5 * kfP) * KF_SB_MULT;
+          let px = 1.0, w10Sum = 0, w10Sq = 0;
+          const w10Buf = new Float64Array(10);
           for (let j = 0; j < 200; j++) {
             const hi = ((ri - (200 - j)) % N + N) % N;
             const r = isFinite(ndxR[hi]) ? ndxR[hi] : 0;
             px *= (1 + r);
             if (px < 1e-12) px = 1e-12;
             bufPx[j] = px;
+            if (j >= 10) {
+              const m10w = w10Sum / 10;
+              const hv10w = Math.max(0.02, Math.sqrt(Math.max(0, (w10Sq - 10 * m10w * m10w) / 9)) * SQRT252);
+              const zw = Math.log(hv10w) - KF_BIAS_10;
+              const xp = KF_XBAR + KF_PHI * (kfX - KF_XBAR);
+              let pp = KF_PHI * KF_PHI * kfP + KF_Q_BASE;
+              const ew = zw - xp;
+              let Sw = pp + KF_R_10;
+              if (ew > 2.0 * Math.sqrt(Sw)) { pp = KF_PHI * KF_PHI * kfP + KF_Q_BASE * KF_Q_MULT; Sw = pp + KF_R_10; }
+              const Kw = pp / Sw;
+              kfX = xp + Kw * ew; kfP = (1.0 - Kw) * pp;
+              pathKfSb = Math.max(0.04, Math.min(2.50, Math.exp(kfX + 0.5 * kfP))) * KF_SB_MULT;
+            }
+            const o10 = j >= 10 ? w10Buf[j % 10] : 0;
+            w10Sum += r - o10; w10Sq += r * r - o10 * o10;
+            w10Buf[j % 10] = r;
             if (j >= 75) {
               bufR[j - 75] = r;
               sum125 += r;
@@ -4088,6 +4165,10 @@ function simulateCore(p, D, onProgress) {
               if (j >= 179) {
                 sum21 += r;
                 sumSq21 += r * r;
+              }
+              if (j >= 190) {
+                sum10 += r;
+                sumSq10 += r * r;
               }
             }
           }
@@ -4117,7 +4198,8 @@ function simulateCore(p, D, onProgress) {
           pathHv125,
           pathMa200Above,
           pathRfAnn,
-          d === 0
+          d === 0,
+          pathKfSb
         );
         v0 = dr[0]; v1 = dr[1]; v2 = dr[2]; v3 = dr[3];
         if (dr[4]) tradeCount++;
@@ -4130,8 +4212,24 @@ function simulateCore(p, D, onProgress) {
       const rf = rfD[ri];
 
       if (isDyn) {
-        // Update path-consistent rolling buffers with day d's return/price for day d+1
+        // Update path-consistent rolling buffers & KF-Smooth↑ state with day d's return/price for day d+1
         const rSafe = isFinite(rN) ? rN : 0;
+        const idx10 = rHead >= 10 ? rHead - 10 : rHead + 115;
+        const old10 = bufR[idx10];
+        sum10 += rSafe - old10;
+        sumSq10 += rSafe * rSafe - old10 * old10;
+        const m10n = sum10 / 10;
+        const hv10n = Math.max(0.02, Math.sqrt(Math.max(0, (sumSq10 - 10 * m10n * m10n) / 9)) * SQRT252);
+        const zn = Math.log(hv10n) - KF_BIAS_10;
+        const xpn = KF_XBAR + KF_PHI * (kfX - KF_XBAR);
+        let ppn = KF_PHI * KF_PHI * kfP + KF_Q_BASE;
+        const en = zn - xpn;
+        let Sn = ppn + KF_R_10;
+        if (en > 2.0 * Math.sqrt(Sn)) { ppn = KF_PHI * KF_PHI * kfP + KF_Q_BASE * KF_Q_MULT; Sn = ppn + KF_R_10; }
+        const Kn = ppn / Sn;
+        kfX = xpn + Kn * en; kfP = (1.0 - Kn) * ppn;
+        pathKfSb = Math.max(0.04, Math.min(2.50, Math.exp(kfX + 0.5 * kfP))) * KF_SB_MULT;
+
         const idx21 = rHead >= 21 ? rHead - 21 : rHead + 104;
         const old21 = bufR[idx21];
         const old125 = bufR[rHead];
@@ -4775,7 +4873,7 @@ function redrawFan() { if (fanCache) drawFan(fanCache); }
 function computeHistPaths(p, useGrossAsset, T, K) {
   if (!D) return [];
   const { alloc, years, initVal, cashReinvest, rebal, dca, wd, mg, initDebt } = p;
-  const { N, ndxR, rfD, rfAnnLag, ndx2lR, ndx3lR, hv21Lag, hv125Lag, ma200AboveLag, dates } = D;
+  const { N, ndxR, rfD, rfAnnLag, ndx2lR, ndx3lR, hv21Lag, hv125Lag, kfSmoothSbLag, ma200AboveLag, dates } = D;
   const days = years * 252;
   if (N < days) return [];
 
@@ -4805,7 +4903,8 @@ function computeHistPaths(p, useGrossAsset, T, K) {
           hv125Lag ? hv125Lag[ri] : 0.20,
           ma200AboveLag ? ma200AboveLag[ri] : 1,
           rfAnnLag ? rfAnnLag[ri] : rfD[ri]*252,
-          d === 0
+          d === 0,
+          kfSmoothSbLag ? kfSmoothSbLag[ri] : 0.22
         );
         v0 = dr[0]; v1 = dr[1]; v2 = dr[2]; v3 = dr[3]; lastDynBeta = dr[5];
       }
@@ -4945,7 +5044,7 @@ function computeHistPaths(p, useGrossAsset, T, K) {
 function runFullHistoricalBacktest(p) {
   if (!D || D.N < 10) return null;
   const { alloc, initVal, cashReinvest, rebal } = p;
-  const { N, dates, ndxR, rfD, rfAnnLag, ndx2lR, ndx3lR, hv21Lag, hv125Lag, ma200AboveLag } = D;
+  const { N, dates, ndxR, rfD, rfAnnLag, ndx2lR, ndx3lR, hv21Lag, hv125Lag, kfSmoothSbLag, ma200AboveLag } = D;
   const startIdx = N > 250 ? 125 : 0;
   const len = N - startIdx;
   const yrs = len / 252;
@@ -4972,7 +5071,8 @@ function runFullHistoricalBacktest(p) {
         hv125Lag ? hv125Lag[ri] : 0.20,
         ma200AboveLag ? ma200AboveLag[ri] : 1,
         rfAnnLag ? rfAnnLag[ri] : rfD[ri]*252,
-        i === 0
+        i === 0,
+        kfSmoothSbLag ? kfSmoothSbLag[ri] : 0.22
       );
       v0 = dr[0]; v1 = dr[1]; v2 = dr[2]; v3 = dr[3];
       if (dr[4]) tradeCount++;
@@ -5696,7 +5796,8 @@ async function doCompRun() {
 
 const STRATEGY_NAMES = [
   '', '不再平衡', '固定間隔', 'Beta閾值', '智能調整', '彈性防守', '彈性進取', '滑翔路徑',
-  '利率感知半凱利', 'Moreira-Muir 1/σ²', 'Lo Dual 同Beta', 'Lo Dual 防禦版', 'MA200×Lo Dual'
+  '利率感知半凱利 (Dual-HV)', 'Moreira-Muir 1/σ² (KF)', 'Lo Dual 同Beta', 'Lo Dual 防禦版', 'MA200×Lo Dual',
+  'Rate-Kelly 同β (KF)', 'Rate-Lo 防禦 (SR0.65)'
 ];
 
 function renderCompTable(all) {
@@ -6465,39 +6566,39 @@ function setCmpMddView(mode) {
 // ╚══════════════════════════════════════════════════════════════╝
 const CLASSIC_PRESETS = [
   {
-    key: 'rate_kelly', enabled: true, badge: '★ Top 1',
-    short: 'Rate-Kelly 半凱利 (^IRX)',
+    key: 'rate_kelly_kf', enabled: true, badge: '★ Top 1',
+    short: 'Rate-Kelly 同β (KF-Smooth↑×1.113)',
     colorDark: 'rgba(34,197,94,', colorLight: 'rgba(22,163,74,', rgb: '34,197,94',
     alloc: [1,0,0,0],
-    rebal: { s:8, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
+    rebal: { s:13, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
   },
   {
-    key: 'mm_inv_var', enabled: true, badge: 'Top 2',
-    short: 'Moreira-Muir 1/σ² (L1.6×)',
+    key: 'rate_kelly', enabled: true, badge: 'Top 2',
+    short: 'Rate-Kelly 原版 (Dual-HV, ^IRX)',
+    colorDark: 'rgba(16,185,129,', colorLight: 'rgba(5,150,105,', rgb: '16,185,129',
+    alloc: [1,0,0,0],
+    rebal: { s:8, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
+  },
+  {
+    key: 'mm_inv_var', enabled: true, badge: 'Top 3',
+    short: 'Moreira-Muir 1/σ² (KF×1.113, 無μ/無r)',
     colorDark: 'rgba(56,189,248,', colorLight: 'rgba(2,132,199,', rgb: '56,189,248',
     alloc: [1,0,0,0],
-    rebal: { s:9, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
+    rebal: { s:9, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
   },
   {
-    key: 'lo_28_16', enabled: true, badge: 'Top 3',
-    short: 'Lo Dual 同Beta (28%/1.6×)',
+    key: 'rate_lo_065', enabled: true, badge: 'Top 4',
+    short: 'Rate-Lo 防禦 (SR=0.65, Dual-HV)',
     colorDark: 'rgba(245,158,11,', colorLight: 'rgba(217,119,6,', rgb: '245,158,11',
     alloc: [1,0,0,0],
-    rebal: { s:10, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
+    rebal: { s:14, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
   },
   {
-    key: 'lo_20_12', enabled: true, badge: 'Top 4',
-    short: 'Lo Dual 防禦 (20%/1.2×)',
+    key: 'lo_20_12', enabled: true, badge: 'Top 5',
+    short: 'Lo Dual 防禦 (20%/1.2×, 無μ/無r)',
     colorDark: 'rgba(167,139,250,', colorLight: 'rgba(124,58,237,', rgb: '167,139,250',
     alloc: [1,0,0,0],
-    rebal: { s:11, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.20, bearMult:0.50, lMax:1.20, deadband:0.15 },
-  },
-  {
-    key: 'ma200_lo', enabled: true, badge: 'Top 5',
-    short: 'MA200 × Lo Dual (熊市×0.5)',
-    colorDark: 'rgba(244,114,182,', colorLight: 'rgba(219,39,119,', rgb: '244,114,182',
-    alloc: [1,0,0,0],
-    rebal: { s:12, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
+    rebal: { s:11, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.20, bearMult:0.50, lMax:1.20, deadband:0.15 },
   },
   {
     key: 'bh_100', enabled: true, badge: '基準',

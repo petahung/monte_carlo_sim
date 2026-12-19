@@ -20,6 +20,19 @@
 
 *(Note: Shallowest overall MC MDD P95 in the report is `Lo 防禦 20%/1.2× [Dual-HV]` at `-47.6%`, due to lower `L_max = 1.2x`.)*
 
+### 1.1 Frozen Production Top 5 (Approved 2026-12-19 — Deployed to `index.html`)
+> Unified Protocol: `1986-09-25 ~ 2026-12-16` (`40.0y`), `t-1` signals, `5 bps` one-way cost, `0.75%` borrow spread, `δ=15%`, `1,000` paired `20y` MC paths (`L=126d`). Structure: **3 Rate-Aware + 2 Pure-Vol (no-`μ`, no-rate)**; **3 quadratic (`1/σ²`, KF-paired) + 2 linear (`1/σ`, Dual-HV-paired)**.
+
+| Rank | Strategy [Vol Core] | Formula / Frozen Params | Hist Mul / CAGR | Sharpe / Calmar | Hist MDD (`01–26`) | Avg Beta / TO% | MC P5 / P50 CAGR | MC MDD P50 / P95 |
+| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **#1** | **`S2b-β` Rate-Kelly 同β** [`KF-Smooth↑×1.113`] | `μ=16%, k=0.50, s=0.75%, L=1.6×` | **617.2× / 17.45%** | **0.694 / 0.487** | **-35.8%** (`-35.1%`) | `1.12×` / `187%` | **9.3% / 17.8%** | `-38.0% / -53.2%` |
+| **#2** | **`S2a` Rate-Kelly 原版** [`Dual-HV`] | `μ=16%, k=0.50, s=0.75%, L=1.6×` | `489.9× / 16.77%` | `0.677 / 0.456` | `-36.7%` (`-36.7%`) | `1.12×` / `206%` | `9.2% / 17.0%` | `-37.5% / -53.7%` |
+| **#3** | **`S2m` Moreira-Muir 1/σ²** [`KF-Smooth↑×1.113`] | `c=0.055, L=1.6×` *(no `μ`, no `r_f`)* | `369.2× / 15.94%` | `0.657 / 0.435` | `-36.7%` (**`-32.0%`**) | `1.08×` / `221%` | `8.5% / 16.6%` | `-37.5% / -53.6%` |
+| **#4** | **`S4` Rate-Lo 防禦版** [`SR=0.65, Dual-HV`] | `μ=16%, SR=0.65, s=0.75%, L=1.6×` | `197.9× / 14.15%` | `0.658 / 0.371` | `-38.1%` (**`-31.2%`**) | `0.89×` / `110%` | `7.8% / 14.4%` | **`-31.8% / -46.8%`** |
+| **#5** | **`S3a` Lo 防禦版** [`20%/1.2×, Dual-HV`] | `σ_tgt=20%, L=1.2×` *(no `μ`, no `r_f`)* | `197.7× / 14.15%` | `0.662 / 0.356` | `-39.8%` (`-31.9%`) | `0.87×` / **`86%`** | `7.6% / 14.4%` | `-33.2% / -47.9%` |
+
+*(Frozen `KF-Smooth↑×1.113` spec: `obs_window=10d`, `φ=0.98`, `Q_base=0.0005`, `Q_crisis_mult=25×`, upward-only `e > 2√S` trigger, χ² log-std bias `-0.0566037` / `R=0.0587503`, causal expanding `x_bar` after 60d initialized at `ln(0.22)`, output `1.113 × exp(x_hat + 0.5·P)`.)*
+
 ---
 
 ## 2. Key Empirical Findings & Peer-Review Corrections (2026-12-17)
@@ -85,15 +98,16 @@
   > Evidence Base: `ndx_strategy_report.html` Tab 4 (`scripts/run_cross_market_check.py`, **strictly OOS after first 6 trading years `1,512d`**; frozen `k=0.50`, `s=0.75%`, `δ=15%`, `L_max=1.6×`, `KF-Smooth↑×1.113`, `5 bps` cost, `500` paired `10Y` OOS MC paths, `L=126d`). Replaced unavailable `000300.SS` with `000001.SS` (SSE Composite) and short `^STOXX50E` with `^FTSE` (1984~) + `^FCHI` (1990~).
   * **Estimator Generalization (`KF-Smooth↑ ×1.113` vs `Dual-HV`):** `KF-Smooth↑ ×1.113` beats `Dual-HV` on MC paired Sharpe in **8 / 10 global markets** (`S&P 500 TR 66.4%`, `VT 57.6%`, `TAIEX TR 85.0%`, `0050.TW 89.6%`, `Nikkei 225 85.4%`, `Hang Seng 62.0%`, `SSE Composite 84.2%`, `CAC 40 72.6%`; trails only `DAX TR 20.0%` and `FTSE 100 42.8%`).
   * **Highlight Secular-Bear / Emerging-Market Tests:** `Nikkei 225` (`54.4y` OOS, `μ_6y=11.0%`) beats `1× B&H` on all metrics (`CAGR 7.1%` vs `6.2%`, `Sh 0.24` vs `0.18`, `MDD -59.7%` vs `-81.9%`); `SSE Composite` (`22.3y` OOS, `μ_6y=5.0%`) cuts MDD `-28.1%` vs `-72.0%` at higher Sharpe (`0.24` vs `0.23`); `S&P 500 TR` (`32.9y` OOS, `μ_6y=14.2%`) beats `1× B&H` (`12.0%` vs `10.7%`, `Sh 0.56` vs `0.51`, `MDD -52.6%` vs `-55.3%`).
-* [x] **Causal $\mu$-Estimation A/B Experiment (`scripts/run_mu_ab_experiment.py`, 11 Markets = NDX + 10 Global Indices, Strictly OOS post-6Y, `KF-Smooth↑ ×1.113`):**
-  * **Pure rolling $\mu_t$ is decisively worse (empirically confirming Merton's Blur + pro-cyclical chasing):** Equal-weighted 11-market average Sharpe / MDD:
-    * `Roll 5Y`: **`0.209` / `-56.6%`** (worst; NDX degrades from `Sh 0.73 / -36%` to `0.58 / -71%`; negative Sharpe on SSE `-0.11`, FTSE `-0.15`, CAC `-0.25`)
-    * `Roll 10Y`: `0.302` / `-50.5%` (NDX `0.60 / -65%`)
-    * `Expanding`: `0.335` / `-50.9%` (NDX `0.68 / -56%`)
-    * `Bayesian Shrinkage (→ rf+6%, T₀=10Y)`: **`0.357` / `-44.8%`** (shallowest average MDD of all $\mu$ methods; NDX `0.69 / -41%`, immune to negative-window lockouts)
-    * `Fixed 16%`: **`0.372` / `-58.4%`** (strongest on NDX `0.73 / -36%`, but over-leverages stagnant price indices)
-    * `Lo 20%/1.2× (μ-free control)`: **`0.399` / `-47.4%`** (highest cross-market Sharpe without any mean-estimation error)
-  * **Actionable Design Rule:** Keep fixed `μ` for NDX; reject rolling 5Y/10Y `μ_t` permanently; for multi-market deployment use Bayesian shrinkage (`→ rf + 6%`) or `μ`-free `Lo 20%/1.2×`.
+* [x] **Causal $\mu$-Estimation A/B Diagnostic Screen (`scripts/run_mu_ab_experiment.py`, 11 Markets = NDX + 10 Global Indices, Single-Path `5 bps` OOS post-6Y, `KF-Smooth↑ ×1.113`):**
+  * **Pure rolling $\mu_t$ underperforms on single-path diagnostic across all 11 markets (consistent with Merton's Blur + pro-cyclical chasing):** Equal-weighted 11-market average `Sharpe / MDD / Avg β / Avg TO`:
+    * `Roll 5Y`: **`0.209` / `-56.6%` / `β 0.87×` / `TO 247%`** (worst Sharpe & highest turnover; NDX degrades to `0.58 / -71%`; negative Sharpe on SSE `-0.11`, FTSE `-0.15`, CAC `-0.25`)
+    * `Roll 10Y`: `0.302` / `-50.5%` / `β 0.91×` / `TO 210%` (NDX `0.60 / -65%`)
+    * `Expanding`: `0.335` / `-50.9%` / `β 1.01×` / `TO 201%` (NDX `0.68 / -56%`)
+    * `Bayesian Shrinkage (→ rf+6%, T₀=10Y)`: **`0.357` / `-44.8%` / `β 0.95×` / `TO 219%`** (shallowest average MDD of all $\mu$ methods; NDX `0.69 / -41%`, immune to negative-window lockouts)
+    * `First-6Y Static`: `0.361` / `-45.2%` / `β 0.99×` / `TO 162%` (lowest turnover among Rate-Kelly variants)
+    * `Fixed 16%` *(hindsight-anchored reference on NDX, not strictly OOS)*: `0.372` / `-58.4%` / `β 1.29×` / `TO 177%` (strongest on NDX `0.73 / -36%`, but elevates average Beta to `1.29×` and over-leverages stagnant price indices)
+    * `Lo 20%/1.2×` *($\mu$-free defensive control; note different estimator `Dual-HV` & lower cap `L_max=1.2×`)*: **`0.399` / `-47.4%` / `β 0.95×` / `TO 80%`** (highest cross-market Sharpe at less than half the turnover)
+  * **Actionable Design Rule & Open Scope:** Deprioritize rolling 5Y/10Y `μ_t` based on this single-path `5 bps` diagnostic (full MC + `20 bps` stress only required if rolling `μ_t` is ever reconsidered); keep fixed `μ=16%` for NDX production Rate-Kelly, and prefer `μ`-free `Moreira-Muir (KF)` / `Lo 20%/1.2×` or Bayesian shrinkage (`→ rf + 6%`) for multi-market deployment.
 
 ---
 
