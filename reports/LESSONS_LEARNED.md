@@ -81,9 +81,12 @@
   * Recomputing `Dual-HV` / `KF-Smooth↑` / `KF-Fast` strictly inside each synthetic path shifts median Sharpe symmetrically by `-0.019` to `-0.024` across all three (`Dual-HV` `0.667→0.645`, `KF-Smooth↑` `0.679→0.650`, `KF-Fast` `0.709→0.685`) with **zero ranking reversal**, confirming block-stitch boundaries do not distort estimator comparisons.
 
 ### 3.4 Deferred Follow-up Items (Post-Freeze — Phase 3–4, Non-Blocking for Phase 1)
-* [ ] **Cross-Market Zero-Tuning Sanity Check (`^GSPC` / `VT`):** Apply the frozen `NDX` formula and hyperparameters unchanged to `S&P 500` (`^GSPC`) and optionally broader equity indices (e.g., `VT` or long-history non-US indices) **without re-tuning**.
-  * **Pass Criteria:** Directional consistency only — confirm left-tail improvement (higher P5 / shallower MDD relative to same-market Buy & Hold and same-Beta benchmark), not identical CAGR.
-  * **Purpose:** Rule out `NDX`-specific path luck / overfitting (e.g., whether `KF-Fast` Sharpe lead persists outside tech-heavy V-shaped rebounds) and observe behavior under lower-growth or sideways regimes.
+* [ ] **Cross-Market Zero-Tuning Sanity Check (9 Broad Indices):** Apply the frozen `NDX` formula and hyperparameters unchanged (**zero re-tuning**) to:
+  * **US / Global:** `S&P 500 TR` (`^SP500TR`, 1988~), `VT` (2008~)
+  * **Taiwan:** `TAIEX TR` (`IR0001.TW`, 2003~), `0050.TW` (2009~)
+  * **Japan / China / Europe:** `Nikkei 225` (`^N225`, 1965~), `Hang Seng` (`^HSI`, 1986~), `CSI 300` (`000300.SS`, 2005~), `DAX TR` (`^GDAXI`, 1987~), `Euro Stoxx 50` (`^STOXX50E`, 2007~)
+  * **Pass Criteria:** Directional consistency only — confirm left-tail improvement (higher MC P5 / shallower MDD relative to same-market Buy & Hold `1×`/`2×`) across secular bear, sideways, and low-growth regimes, not identical CAGR.
+  * **Purpose:** Rule out `NDX`-specific path luck / overfitting (e.g., Japan 1989–2012 lost decades, China secular range/bear, Europe low-growth).
 
 ---
 
