@@ -53,11 +53,18 @@ svg text{fill:#c9d1d9;font-size:11px}
 .formula{background:#0d1117;border:1px solid #222c37;border-radius:6px;padding:6px 9px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#79c0ff;margin:6px 0;overflow-x:auto}
 .pill{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid #30363d}
 .wrap-tbl{white-space:normal}.wrap-tbl td,.wrap-tbl th{text-align:left;vertical-align:top}.wrap-tbl td:first-child{white-space:nowrap;font-weight:600}
+.head-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:4px}
+.head-row h1{margin:0}
+.nav-link{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:6px;border:1px solid var(--bd);background:var(--card2);color:var(--acc);text-decoration:none;font-size:12.5px;font-weight:600;white-space:nowrap}
+.nav-link:hover{background:#58a6ff1f;border-color:var(--acc)}
 </style>
 </head>
 <body>
 <div class="topbar">
-  <h1>NDX 動態波動率與利率調倉 — Phase 1–2 整合驗證報告</h1>
+  <div class="head-row">
+    <h1>NDX 動態波動率與利率調倉 — Phase 1–2 整合驗證報告</h1>
+    <a href="./index.html" class="nav-link" title="返回 NDX 蒙地卡羅投資組合模擬器">← 返回模擬器</a>
+  </div>
   <div class="meta" id="metaLine"></div>
   <div class="tabs">
     <button class="tab active" data-tab="t0">0. 策略總覽與說明</button>
