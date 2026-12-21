@@ -166,9 +166,20 @@ jobs:
             fs.writeFileSync("gas/.clasp.json", JSON.stringify({ scriptId: process.env.GAS_SCRIPT_ID.trim(), rootDir: "." }));
           '
           cd gas
-          npx --yes @google/clasp@2.4.2 push --force
+          set +e
+          npx --yes @google/clasp@2.4.2 push --force 2>&1 | tee /tmp/clasp_push.log
+          CLASP_RC=${PIPESTATUS[0]}
+          set -e
+          if [ "$CLASP_RC" -ne 0 ] || grep -qiE "Push failed|GaxiosError|Insufficient Permission|invalid_grant|Syntax error" /tmp/clasp_push.log; then
+            echo "::error::clasp push failed (exit=$CLASP_RC). Verify CLASPRC_JSON OAuth scopes and GAS_SCRIPT_ID."
+            exit 1
+          fi
+          if ! grep -qE "Pushed [1-9][0-9]* files?" /tmp/clasp_push.log; then
+            echo "::error::clasp push did not confirm any pushed files (expected 'Pushed N files')."
+            exit 1
+          fi
 
       - name: Clean up clasp credentials
         if: always()
         run: |
-          rm -f "$HOME/.clasprc.json" gas/.clasp.json
+          rm -f "$HOME/.clasprc.json" gas/.clasp.json /tmp/clasp_push.log
