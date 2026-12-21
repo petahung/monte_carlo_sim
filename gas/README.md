@@ -16,8 +16,8 @@
 | `LineAccessToken` | 必填 | LINE Messaging API Channel Access Token |
 | `MainSheetID` | 必填 | 主控試算表 ID（內含各帳戶分頁、`Config`、`State`） |
 | `LogBetaSheetID` | 必填 | `Beta log` 紀錄試算表 ID |
-| `<Account>LineID` | 必填 | 各帳戶對應的 LINE User ID（鍵名於 `Config` 分頁 `LineIdProp` 欄指定） |
-| `<Account>SheetID` | 選填 | 各帳戶備份試算表 ID（鍵名於 `Config` 分頁 `ArchiveSheetProp` 欄指定） |
+| `<Account>LineID` | 必填 | 各帳戶對應的 LINE User ID（自動以 `Config` A 欄 `Account` 為前綴組成，例如 `Acct1LineID`） |
+| `<Account>SheetID` | 選填 | 各帳戶備份試算表 ID（自動以 `Config` A 欄 `Account` 為前綴組成，未設則略過備份） |
 | `AlertEmail` | 選填 | 觸發警報時同步寄信之 Email（未設定則自動略過 Email，僅發 LINE） |
 | `WidgetToken` | 選填 | `doGet()` 唯讀 Widget JSON 的查詢金鑰 `?token=...`（建議設定） |
 | `StockerXFolderID` | 選填 | Google Drive `StockerX` 資料夾 ID（存放 `<Account>-YYYYMMDD.csv`） |
@@ -29,13 +29,15 @@
 
 ## 2. `Config` 分頁（首次執行自動建立範本）
 
-首次執行 `refreshMarketState()` 或 `periodicCheckBeta()` 時，若 `MainSheetID` 尚未存在 `Config` 分頁，會自動建立通用範本列；您只需直接於 Google Sheets 內將 `Account`、`LineIdProp`、`ArchiveSheetProp` 改為自己實際的分頁與指令碼屬性名稱即可（**完全免改程式碼**）：
+首次執行 `refreshMarketState()` 或 `periodicCheckBeta()` 時，若 `MainSheetID` 尚未存在 `Config` 分頁，會自動建立通用範本列；程式會**自動以 A 欄 `Account` 當作前綴**讀取 `<Account>LineID` 與 `<Account>SheetID`（完全免填重複鍵名，且表頭採欄位名稱解析，向下相容舊版含 `LineIdProp`／`ArchiveSheetProp`／`NotifyPrimaryOnAlert` 的試算表）：
 
-| Account | Enabled | IsPrimary | LineIdProp | ArchiveSheetProp | Rules（可逗號複選） | mu | kelly_k | spread | l_max | deadband | mm_c | sr_target | lo_vol_target | lo_l_max | NotifyPrimaryOnAlert |
-| :--- | :---: | :---: | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Acct1` | `TRUE` | `TRUE` | `Acct1LineID` | `Acct1SheetID` | `beta_drift,rate_kelly_kf` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` | `FALSE` |
-| `Acct2` | `TRUE` | `FALSE` | `Acct2LineID` | `Acct2SheetID` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` | `TRUE` |
-| `Acct3` | `TRUE` | `FALSE` | `Acct3LineID` | `Acct3SheetID` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` | `TRUE` |
+| Account | Enabled | IsPrimary | NotifyAlso | Rules（可逗號複選） | mu | kelly_k | spread | l_max | deadband | mm_c | sr_target | lo_vol_target | lo_l_max |
+| :--- | :---: | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Acct1` | `TRUE` | `TRUE` | | `beta_drift,rate_kelly_kf` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` |
+| `Acct2` | `TRUE` | `FALSE` | `Acct1` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` |
+| `Acct3` | `TRUE` | `FALSE` | `Acct1` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` |
+
+- **`NotifyAlso` 說明**：每個帳戶 `ACCn` 觸發狀態警報時，預設通知 `ACCn` 本身（`<ACCn>LineID`），若於 `NotifyAlso` 指定另一個帳戶 `ACCm`（亦支援逗號複選如 `Acct1,Acct2`），會同步通知 `<ACCm>LineID`（自動去重不重複推播；即使 `ACCm` 未列於 `Config` 分頁，只要 Script Properties 有 `<ACCm>LineID` 也能收訊）。
 
 ### 支援的 `Rules` 代碼（可任意逗號組合）
 - `beta_drift`：原版靜態 `BetaLowerBound ~ BetaUpperBound` 檢查
@@ -51,7 +53,7 @@
 
 1. 將 [`BetaMonitor.gs`](./BetaMonitor.gs) 貼入 GAS 編輯器（或透過 `clasp push` 部署）。
 2. 確認 GAS「專案設定 → 指令碼屬性」已設定所需鍵值（可另補上選配 `AlertEmail`、`WidgetToken`）。
-3. 手動執行一次 `refreshMarketState()`：自動建立 `Config` 與 `State` 分頁，再把 `Config` 中的 `Acct1`/`Acct2`/`Acct3` 與對應屬性鍵名改成您實際的分頁與 Script Property 名稱。
+3. 手動執行一次 `refreshMarketState()`：自動建立 `Config` 與 `State` 分頁，再把 `Config` 中的 `Account`（`Acct1`/`Acct2`/`Acct3`）與 `NotifyAlso` 改成您實際的分頁與副通知帳戶名稱即可（`<Account>LineID` 與 `<Account>SheetID` 會自動以 A 欄為前綴對應）。
 4. 手動執行 `dbg_sendLineMessage()` 確認 LINE 推播與多規則評估正常。
 5. （選配）點選「部署 → 新增部署 → 網頁應用程式」啟用 `doGet()`，手機 Widget（iOS Scriptable / Android KWGT）即可呼叫：
    ```

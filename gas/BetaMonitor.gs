@@ -30,12 +30,19 @@ const KF_CONST = Object.freeze({
 const STALE_CALENDAR_DAYS = 5; // Flag data_stale if latest CSV date is older than 5 calendar days
 
 // Generic default template rows for auto-creating the `Config` tab.
-// Users customize actual sheet tab names & Script Property key names directly in Google Sheets!
+// Script Property keys default to `<Account>LineID` and `<Account>SheetID` automatically.
+// Users customize Account names & `NotifyAlso` (comma-separated ACCm to CC on alerts) directly in Google Sheets!
+const CONFIG_HEADERS = [
+  "Account", "Enabled", "IsPrimary", "NotifyAlso", "Rules",
+  "mu", "kelly_k", "spread", "l_max", "deadband", "mm_c", "sr_target",
+  "lo_vol_target", "lo_l_max"
+];
+
 const DEFAULT_CONFIG_ROWS = [
-  // Account, Enabled, IsPrimary, LineIdProp, ArchiveSheetProp, Rules, mu, kelly_k, spread, l_max, deadband, mm_c, sr_target, lo_vol_target, lo_l_max, NotifyPrimaryOnAlert
-  ["Acct1", true,  true,  "Acct1LineID", "Acct1SheetID", "beta_drift,rate_kelly_kf", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, false],
-  ["Acct2", true,  false, "Acct2LineID", "Acct2SheetID", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, true],
-  ["Acct3", true,  false, "Acct3LineID", "Acct3SheetID", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, true]
+  // Account, Enabled, IsPrimary, NotifyAlso, Rules, mu, kelly_k, spread, l_max, deadband, mm_c, sr_target, lo_vol_target, lo_l_max
+  ["Acct1", true,  true,  "",      "beta_drift,rate_kelly_kf", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20],
+  ["Acct2", true,  false, "Acct1", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20],
+  ["Acct3", true,  false, "Acct1", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20]
 ];
 
 const RULE_LABELS = Object.freeze({
@@ -70,52 +77,99 @@ function ensureConfigSheet_(ss) {
   let sh = ss.getSheetByName("Config");
   if (!sh) {
     sh = ss.insertSheet("Config");
-    const headers = [
-      "Account", "Enabled", "IsPrimary", "LineIdProp", "ArchiveSheetProp", "Rules",
-      "mu", "kelly_k", "spread", "l_max", "deadband", "mm_c", "sr_target",
-      "lo_vol_target", "lo_l_max", "NotifyPrimaryOnAlert"
-    ];
-    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight("bold");
-    sh.getRange(2, 1, DEFAULT_CONFIG_ROWS.length, headers.length).setValues(DEFAULT_CONFIG_ROWS);
+    sh.getRange(1, 1, 1, CONFIG_HEADERS.length).setValues([CONFIG_HEADERS]).setFontWeight("bold");
+    sh.getRange(2, 1, DEFAULT_CONFIG_ROWS.length, CONFIG_HEADERS.length).setValues(DEFAULT_CONFIG_ROWS);
     sh.setFrozenRows(1);
-    Logger.log("Info: Auto-created `Config` sheet with generic template rows. Edit Account/Prop names in Sheets.");
+    Logger.log("Info: Auto-created `Config` sheet with generic template rows. Edit Account / NotifyAlso in Sheets.");
   }
   return sh;
 }
 
-function loadAccountConfigs_(ss) {
-  const sh = ensureConfigSheet_(ss);
-  const values = sh.getDataRange().getValues();
+function parseBoolCell_(val) {
+  return val === true || String(val || "").trim().toUpperCase() === "TRUE";
+}
+
+/**
+ * Pure parser for the `Config` sheet 2D grid (header-driven for seamless migration).
+ * - Automatically derives `<Account>LineID` and `<Account>SheetID` from Column A (`Account`),
+ *   while still honoring optional legacy `LineIdProp` / `ArchiveSheetProp` columns if non-empty.
+ * - Supports `NotifyAlso` (single `ACCm` or comma-separated `ACCm1,ACCm2`) and remains
+ *   backward-compatible with legacy boolean `NotifyPrimaryOnAlert`.
+ */
+function parseAccountConfigsFromValues_(values) {
   const list = [];
   const byName = {};
   let primary = null;
+  if (!values || values.length < 2) {
+    return { list: list, byName: byName, primary: primary };
+  }
+
+  const headerRow = values[0];
+  const colIdx = {};
+  for (let c = 0; c < headerRow.length; c++) {
+    const norm = String(headerRow[c] || "")
+      .trim()
+      .toLowerCase()
+      .split(/[（(]/)[0]
+      .trim()
+      .replace(/[^a-z0-9_]/g, "");
+    if (norm && colIdx[norm] === undefined) {
+      colIdx[norm] = c;
+    }
+  }
+
+  function cell_(row, keys, fallback) {
+    for (let k = 0; k < keys.length; k++) {
+      const idx = colIdx[keys[k]];
+      if (idx !== undefined && idx < row.length) return row[idx];
+    }
+    return fallback;
+  }
+
+  const hasNotifyAlsoCol =
+    colIdx["notifyalso"] !== undefined ||
+    colIdx["ccaccount"] !== undefined ||
+    colIdx["notifycc"] !== undefined;
 
   for (let i = 1; i < values.length; i++) {
     const row = values[i];
-    const name = String(row[0] || "").trim();
+    const name = String(cell_(row, ["account"], row[0]) || "").trim();
     if (!name) continue;
-    const rawRules = String(row[5] || "beta_drift");
+
+    const customLineProp = String(cell_(row, ["lineidprop"], "") || "").trim();
+    const customArchiveProp = String(cell_(row, ["archivesheetprop"], "") || "").trim();
+
+    const rawNotifyAlso = cell_(row, ["notifyalso", "ccaccount", "notifycc"], "");
+    const notifyAlsoStr = rawNotifyAlso === false ? "" : String(rawNotifyAlso || "").trim();
+    const notifyAlso = (!notifyAlsoStr || /^(false|none|-)$/i.test(notifyAlsoStr))
+      ? []
+      : notifyAlsoStr.split(/[,;+|]/).map(s => s.trim()).filter(Boolean);
+
+    const rawRules = String(cell_(row, ["rules"], "beta_drift") || "beta_drift");
     const rules = rawRules
       .split(/[,;+|]/)
       .map(s => s.trim().toLowerCase())
       .filter(Boolean);
+
     const cfg = {
       account: name,
-      enabled: row[1] === true || String(row[1]).toUpperCase() === "TRUE",
-      isPrimary: row[2] === true || String(row[2]).toUpperCase() === "TRUE",
-      lineIdProp: String(row[3] || "").trim(),
-      archiveSheetProp: String(row[4] || "").trim(),
+      enabled: parseBoolCell_(cell_(row, ["enabled"], true)),
+      isPrimary: parseBoolCell_(cell_(row, ["isprimary"], false)),
+      lineIdProp: customLineProp || (name + "LineID"),
+      archiveSheetProp: customArchiveProp || (name + "SheetID"),
+      notifyAlso: notifyAlso,
+      hasNotifyAlsoCol: hasNotifyAlsoCol,
+      notifyPrimaryOnAlert: parseBoolCell_(cell_(row, ["notifyprimaryonalert"], false)),
       rules: rules.length ? rules : ["beta_drift"],
-      mu: numOr_(row[6], 0.16),
-      kellyK: numOr_(row[7], 0.50),
-      spread: numOr_(row[8], 0.0075),
-      lMax: numOr_(row[9], 1.60),
-      deadband: numOr_(row[10], 0.15),
-      mmC: numOr_(row[11], 0.055),
-      srTarget: numOr_(row[12], 0.65),
-      loVolTarget: numOr_(row[13], 0.20),
-      loLMax: numOr_(row[14], 1.20),
-      notifyPrimaryOnAlert: row[15] === true || String(row[15]).toUpperCase() === "TRUE"
+      mu: numOr_(cell_(row, ["mu"], 0.16), 0.16),
+      kellyK: numOr_(cell_(row, ["kelly_k", "kellyk"], 0.50), 0.50),
+      spread: numOr_(cell_(row, ["spread"], 0.0075), 0.0075),
+      lMax: numOr_(cell_(row, ["l_max", "lmax"], 1.60), 1.60),
+      deadband: numOr_(cell_(row, ["deadband"], 0.15), 0.15),
+      mmC: numOr_(cell_(row, ["mm_c", "mmc"], 0.055), 0.055),
+      srTarget: numOr_(cell_(row, ["sr_target", "srtarget"], 0.65), 0.65),
+      loVolTarget: numOr_(cell_(row, ["lo_vol_target", "lovoltarget"], 0.20), 0.20),
+      loLMax: numOr_(cell_(row, ["lo_l_max", "lolmax"], 1.20), 1.20)
     };
     list.push(cfg);
     byName[name] = cfg;
@@ -123,6 +177,46 @@ function loadAccountConfigs_(ss) {
   }
   if (!primary && list.length) primary = list[0];
   return { list: list, byName: byName, primary: primary };
+}
+
+function loadAccountConfigs_(ss) {
+  const sh = ensureConfigSheet_(ss);
+  return parseAccountConfigsFromValues_(sh.getDataRange().getValues());
+}
+
+/**
+ * Resolve unique LINE recipients for an account's alert:
+ *  1) ACCn itself (`cfg.lineIdProp`, defaulting to `<ACCn>LineID`)
+ *  2) Each specified ACCm in `cfg.notifyAlso` (`<ACCm>LineID`, or its custom `lineIdProp`)
+ *  3) Legacy fallback: if `NotifyAlso` column is absent and `NotifyPrimaryOnAlert` is TRUE, CC primary
+ * Deduplicates by resolved LINE user ID so no user receives duplicate pushes.
+ */
+function resolveAlertRecipients_(cfg, bundle, propReader) {
+  const readProp = propReader || function (k) { return getProp_(k, false); };
+  const candidateAccounts = [cfg.account];
+
+  if (cfg.notifyAlso && cfg.notifyAlso.length) {
+    for (let i = 0; i < cfg.notifyAlso.length; i++) {
+      candidateAccounts.push(cfg.notifyAlso[i]);
+    }
+  } else if (!cfg.hasNotifyAlsoCol && cfg.notifyPrimaryOnAlert && !cfg.isPrimary && bundle && bundle.primary) {
+    candidateAccounts.push(bundle.primary.account);
+  }
+
+  const recipients = [];
+  const seenLineIds = {};
+  for (let i = 0; i < candidateAccounts.length; i++) {
+    const targetAcct = String(candidateAccounts[i] || "").trim();
+    if (!targetAcct) continue;
+    const targetCfg = (bundle && bundle.byName) ? bundle.byName[targetAcct] : null;
+    const propKey = targetCfg ? targetCfg.lineIdProp : (targetAcct + "LineID");
+    const lineId = String(readProp(propKey) || "").trim();
+    if (lineId && !seenLineIds[lineId]) {
+      seenLineIds[lineId] = true;
+      recipients.push({ account: targetAcct, propKey: propKey, lineId: lineId });
+    }
+  }
+  return recipients;
 }
 
 function ensureStateSheet_(ss) {
@@ -1096,14 +1190,9 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
   }
 
   const msg = lines.join("\n");
-  const userLineId = getProp_(cfg.lineIdProp, false);
-  const primaryLineId = bundle.primary ? getProp_(bundle.primary.lineIdProp, false) : "";
-
-  if (userLineId) {
-    sendLineMessage(userLineId, msg);
-  }
-  if (!cfg.isPrimary && cfg.notifyPrimaryOnAlert && primaryLineId && primaryLineId !== userLineId) {
-    sendLineMessage(primaryLineId, msg);
+  const recipients = resolveAlertRecipients_(cfg, bundle);
+  for (let i = 0; i < recipients.length; i++) {
+    sendLineMessage(recipients[i].lineId, msg);
   }
 
   const emailRecipient = getProp_("AlertEmail", false);
@@ -1114,7 +1203,10 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
     Logger.log("Info: AlertEmail Script Property not set; skipped Email alert.");
   }
 
-  Logger.log("Info: checkBetaAndNotify(" + accountName + ") sent alert for: " + triggered.map(r => r.rule).join(", "));
+  Logger.log(
+    "Info: checkBetaAndNotify(" + accountName + ") sent alert to [" +
+    recipients.map(r => r.account).join(", ") + "] for: " + triggered.map(r => r.rule).join(", ")
+  );
 }
 
 function checkEveryBeta(marketCtx, cfgBundle) {
@@ -1268,11 +1360,15 @@ function copySheetToAnotherSpreadsheet() {
 
   const bundle = loadAccountConfigs_(sourceSS);
   const cfg = bundle.byName[name];
-  if (!cfg || !cfg.archiveSheetProp) {
-    SpreadsheetApp.getActive().toast("目前分頁「" + name + "」未於 Config 設定 ArchiveSheetProp。", "略過");
+  if (!cfg) {
+    SpreadsheetApp.getActive().toast("目前分頁「" + name + "」未於 Config 登錄。", "略過");
     return;
   }
-  const targetSpreadsheetId = getProp_(cfg.archiveSheetProp, true);
+  const targetSpreadsheetId = getProp_(cfg.archiveSheetProp, false);
+  if (!targetSpreadsheetId) {
+    SpreadsheetApp.getActive().toast("指令碼屬性尚未設定「" + cfg.archiveSheetProp + "」，略過備份。", "略過");
+    return;
+  }
 
   const today = new Date();
   const baseName = Utilities.formatDate(today, Session.getScriptTimeZone(), "yyyyMMdd");
