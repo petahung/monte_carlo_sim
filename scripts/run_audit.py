@@ -9,7 +9,7 @@ from pathlib import Path
 MAX_DIFF_CHARS = 30000
 MAX_SPEC_CHARS = 12000
 RETRYABLE_CODES = {429, 500, 502, 503, 504}
-DEFAULT_FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+DEFAULT_FALLBACK_MODELS = ["gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
 
 def read_file(path: str, limit: int) -> str:
