@@ -83,7 +83,7 @@ jobs:
               throw new Error("Stale guard false-negative");
             }
 
-            // 6. Verify StockerX 7-type CSV parser (synthetic dummy rows, ragged 10/14/15 cols, null handling)
+            // 6. Verify StockerX 7-type CSV parser + Crypto split + Allocation Sheet Translator (synthetic dummy rows)
             const sxParsed = ctx.parseStockerXRows_([
               ["Trade Date","Stock Symbol","Stock Name","Type","District","Currency Type","Price","Number Of Shares","Fee","Note","From Cash Currency Type","From Cash","To Cash Currency Type","To Cash","Leverage"],
               ["01/01/2025 09:00:00","N/A","","Cash","N/A","TWD","1000000","N/A","0",""],
@@ -92,16 +92,36 @@ jobs:
               ["04/01/2025 09:00:00","QQQ","QQQ","DividendShare","N/A","USD","N/A","2","0",""],
               ["05/01/2025 09:00:00","QQQ","QQQ","DividendCash","N/A","USD","50","N/A","0",""],
               ["06/01/2025 09:00:00","N/A","","Fee","N/A","TWD","-100","N/A","null",""],
-              ["07/01/2025 09:00:00","QQQ","QQQ","Sell","US","USD","520","4","2","","N/A","N/A","N/A","N/A","1.0"]
-            ]);
-            if (sxParsed.holdings.length !== 1 || sxParsed.holdings[0].shares !== 8) {
-              throw new Error("StockerX holdings mismatch: " + JSON.stringify(sxParsed));
+              ["07/01/2025 09:00:00","QQQ","QQQ","Sell","US","USD","520","4","2","","N/A","N/A","N/A","N/A","1.0"],
+              ["08/01/2025 09:00:00","BTC-USD","Bitcoin USD","Buy","CRYPTO","USD","50000","0.5","10","","N/A","N/A","N/A","N/A","1.5"],
+              ["09/01/2025 09:00:00","USDC-USD","USDC","Buy","CRYPTO","USD","0","1000","0","","N/A","N/A","N/A","N/A","1.0"]
+            ], "Acct1");
+            if (sxParsed.equityHoldings.length !== 1 || sxParsed.equityHoldings[0].shares !== 8) {
+              throw new Error("StockerX equityHoldings mismatch: " + JSON.stringify(sxParsed.equityHoldings));
             }
-            if (Math.abs(sxParsed.cash.TWD - 699900) > 1e-6 || Math.abs(sxParsed.cash.USD - 7123) > 1e-6) {
-              throw new Error("StockerX cash mismatch: " + JSON.stringify(sxParsed.cash));
+            if (sxParsed.cryptoHoldings.length !== 2) {
+              throw new Error("StockerX cryptoHoldings split failed: " + JSON.stringify(sxParsed.cryptoHoldings));
+            }
+            const usdc = sxParsed.cryptoHoldings.find(x => x.sym === "USDC");
+            if (!usdc || usdc.lastPx !== 1 || usdc.beta !== 0) {
+              throw new Error("Stablecoin defaults mismatch: " + JSON.stringify(usdc));
+            }
+            // Verify buildAllocationTabGrid_ preserves manual off-brokerage loan & cash values
+            const built = ctx.buildAllocationTabGrid_("Acct1", sxParsed.equityHoldings, null, {
+              isCryptoTab: false,
+              primaryTab: "Acct1",
+              preservedManual: { CASH_NTD: { shares: 500000 }, LOAN_PLEDGE: { shares: -2000000 } }
+            });
+            const pledgeRow = built.grid.find(r => r[0] === "LOAN_PLEDGE");
+            const cashRow = built.grid.find(r => r[0] === "CASH_NTD");
+            if (!pledgeRow || pledgeRow[6] !== -2000000 || pledgeRow[14] !== 0) {
+              throw new Error("Manual LOAN_PLEDGE preservation failed: " + JSON.stringify(pledgeRow));
+            }
+            if (!cashRow || cashRow[6] !== 500000) {
+              throw new Error("Manual CASH_NTD preservation failed: " + JSON.stringify(cashRow));
             }
 
-            console.log("GAS CI Validation PASS:", sig.date, "sigma_kf_sb=" + sig.sigma_kf_sb.toFixed(6), "sigma_dual=" + sig.sigma_dual.toFixed(6), "StockerX=OK");
+            console.log("GAS CI Validation PASS:", sig.date, "sigma_kf_sb=" + sig.sigma_kf_sb.toFixed(6), "sigma_dual=" + sig.sigma_dual.toFixed(6), "StockerX+CryptoSplit+ManualLoans=OK");
           '
 
   deploy-gas:

@@ -429,8 +429,36 @@ function refreshMarketState() {
 }
 
 // ╔══════════════════════════════════════════════════════════════════════╗
-//   STOCKERX DRIVE SYNC (Option B — Transaction-Log Aggregator -> Portfolio)
+//   STOCKERX DRIVE SYNC & ALLOCATION SHEET TRANSLATOR (Option B)
 // ╚══════════════════════════════════════════════════════════════════════╝
+const KNOWN_ASSET_BETA = Object.freeze({
+  TQQQ: 3.0, UPRO: 3.0, SOXL: 3.0,
+  QLD: 2.0, SSO: 2.0, "00670L": 2.0, "00631L": 2.0, "00675L": 2.0, "00685L": 2.0,
+  "00720B": 0.5, "00751B": 0.5,
+  "00687B": 0.2, "00679B": 0.2,
+  "00697B": 0.1,
+  "00719B": 0.0, "00694B": 0.0, "00864B": 0.0, "00865B": 0.0, "00859B": 0.0,
+  STRC: 0.0
+});
+
+const STABLECOIN_SYMBOLS = Object.freeze({
+  USDC: true, USDT: true, BUSD: true, DAI: true, TUSD: true, FDUSD: true
+});
+
+// Manual Cash & Off-Brokerage Financing/Leverage rows (preserved across CSV re-syncs)
+const MANUAL_EQUITY_ROWS = Object.freeze([
+  { code: "CASH_NTD",      label: "台幣現金定存 (手動)",       cur: "NTD", cat: "現金" },
+  { code: "CASH_USD",      label: "美金現金定存 (手動)",       cur: "USD", cat: "現金" },
+  { code: "LOAN_MORTGAGE", label: "房貸 / 增貸 (手動填負數)",  cur: "NTD", cat: "場外負債" },
+  { code: "LOAN_PERSONAL", label: "信貸 (手動填負數)",         cur: "NTD", cat: "場外負債" },
+  { code: "LOAN_PLEDGE",   label: "股票質押借款 (手動填負數)", cur: "NTD", cat: "場外負債" }
+]);
+
+const MANUAL_CRYPTO_ROWS = Object.freeze([
+  { code: "CASH_USD",    label: "交易所閒置 USD / 穩定幣 (手動)",  cur: "USD", cat: "現金" },
+  { code: "LOAN_CRYPTO", label: "加密借貸 / 場外融資 (手動填負數)", cur: "USD", cat: "場外負債" }
+]);
+
 function sxNum_(v) {
   if (v === null || v === undefined) return 0;
   const s = String(v).trim();
@@ -439,12 +467,36 @@ function sxNum_(v) {
   return isFinite(n) ? n : 0;
 }
 
+function normStockerXSym_(rawSym) {
+  const s = String(rawSym || "").trim();
+  if (/\.TWO$/i.test(s)) return { sym: s.slice(0, -4), twFlag: "TWO" };
+  if (/\.TW$/i.test(s))  return { sym: s.slice(0, -3), twFlag: "TW" };
+  return { sym: s, twFlag: "" };
+}
+
+function isCryptoAsset_(rawSym, district) {
+  const u = String(rawSym || "").trim().toUpperCase();
+  return String(district || "").trim().toUpperCase() === "CRYPTO" || /-USD$/i.test(u) || /-USDT$/i.test(u);
+}
+
+function classifyNonCryptoAsset_(cleanSym, district, cur, lev) {
+  const u = String(cleanSym || "").toUpperCase();
+  const d = String(district || "").toUpperCase();
+  const known = KNOWN_ASSET_BETA[u];
+  if (d === "OTHERS") return { cat: "其他", beta: 0.0, order: 5 };
+  if (/^00\d+B$/i.test(u)) return { cat: "債券", beta: known != null ? known : 0.2, order: 3 };
+  if (d === "TW" || cur === "NTD") return { cat: "台股", beta: known != null ? known : Math.max(1.0, lev), order: 4 };
+  if (d === "US" || cur === "USD") return { cat: "美股", beta: known != null ? known : Math.max(1.0, lev), order: 1 };
+  return { cat: "其他", beta: known != null ? known : Math.max(1.0, lev), order: 5 };
+}
+
 /**
  * Pure-JS StockerX CSV transaction-log aggregator (supports ragged 10/14/15-col rows
  * and all 7 StockerX types: Buy, Sell, DividendShare, DividendCash, Cash, CashConvert, Fee).
- * Throws on missing required headers so callers fail closed without overwriting Portfolio.
+ * Splits active holdings into `equityHoldings` (Crypto excluded) and `cryptoHoldings`.
+ * Throws on missing required headers so callers fail closed without overwriting sheets.
  */
-function parseStockerXRows_(rows) {
+function parseStockerXRows_(rows, accountName) {
   if (!rows || rows.length < 2) {
     throw new Error("StockerX CSV is empty (rows < 2)");
   }
@@ -452,6 +504,7 @@ function parseStockerXRows_(rows) {
   const col = name => hdr.indexOf(name);
   const iDate = col("Trade Date");
   const iSym  = col("Stock Symbol");
+  const iName = col("Stock Name");
   const iType = col("Type");
   const iDist = col("District");
   const iCur  = col("Currency Type");
@@ -469,8 +522,8 @@ function parseStockerXRows_(rows) {
   }
 
   const getCell = (row, idx) => (idx >= 0 && idx < row.length) ? String(row[idx] || "").trim() : "";
-  const holdings = {}; // sym -> { symbol, district, currency, shares, cost, leverage, lastDate }
-  const cash = {};     // cur -> balance
+  const holdings = {};
+  const cash = {};
   const addCash = (cur, delta) => {
     if (!cur || /^n\/a$/i.test(cur) || !isFinite(delta)) return;
     cash[cur] = (cash[cur] || 0) + delta;
@@ -489,6 +542,7 @@ function parseStockerXRows_(rows) {
     const tradeDate = getCell(row, iDate);
     if (tradeDate) lastTradeDate = tradeDate;
     const sym  = getCell(row, iSym);
+    const name = getCell(row, iName);
     const dist = getCell(row, iDist);
     const cur  = getCell(row, iCur);
     const px   = sxNum_(getCell(row, iPx));
@@ -499,11 +553,13 @@ function parseStockerXRows_(rows) {
     if (type === "Buy") {
       if (!sym || /^n\/a$/i.test(sym) || sh <= 0) continue;
       if (!holdings[sym]) {
-        holdings[sym] = { symbol: sym, district: dist, currency: cur, shares: 0, cost: 0, leverage: lev, lastDate: tradeDate };
+        holdings[sym] = { symbol: sym, name: name || sym, district: dist, currency: cur, shares: 0, cost: 0, lastPx: px, leverage: lev, lastDate: tradeDate };
       }
       const h = holdings[sym];
       h.shares += sh;
       h.cost += px * sh + fee;
+      if (px > 0) h.lastPx = px;
+      if (name) h.name = name;
       if (dist && !/^n\/a$/i.test(dist)) h.district = dist;
       if (cur && !/^n\/a$/i.test(cur)) h.currency = cur;
       h.leverage = lev;
@@ -512,7 +568,7 @@ function parseStockerXRows_(rows) {
     } else if (type === "Sell") {
       if (!sym || /^n\/a$/i.test(sym) || sh <= 0) continue;
       if (!holdings[sym]) {
-        holdings[sym] = { symbol: sym, district: dist, currency: cur, shares: 0, cost: 0, leverage: lev, lastDate: tradeDate };
+        holdings[sym] = { symbol: sym, name: name || sym, district: dist, currency: cur, shares: 0, cost: 0, lastPx: px, leverage: lev, lastDate: tradeDate };
       }
       const h = holdings[sym];
       const prevSh = h.shares;
@@ -521,6 +577,7 @@ function parseStockerXRows_(rows) {
         h.cost = Math.max(0, h.cost * (1.0 - sellRatio));
       }
       h.shares -= sh;
+      if (px > 0) h.lastPx = px;
       if (Math.abs(h.shares) < 1e-8) {
         h.shares = 0;
         h.cost = 0;
@@ -530,13 +587,11 @@ function parseStockerXRows_(rows) {
     } else if (type === "DividendShare") {
       if (!sym || /^n\/a$/i.test(sym) || sh <= 0) continue;
       if (!holdings[sym]) {
-        holdings[sym] = { symbol: sym, district: dist, currency: cur, shares: 0, cost: 0, leverage: 1.0, lastDate: tradeDate };
+        holdings[sym] = { symbol: sym, name: name || sym, district: dist, currency: cur, shares: 0, cost: 0, lastPx: 0, leverage: 1.0, lastDate: tradeDate };
       }
       holdings[sym].shares += sh;
       holdings[sym].lastDate = tradeDate;
-    } else if (type === "DividendCash") {
-      addCash(cur, px - fee);
-    } else if (type === "Cash") {
+    } else if (type === "DividendCash" || type === "Cash") {
       addCash(cur, px - fee);
     } else if (type === "Fee") {
       addCash(cur, -Math.abs(px));
@@ -550,19 +605,65 @@ function parseStockerXRows_(rows) {
     }
   }
 
-  const activeHoldings = Object.keys(holdings)
+  const activeRaw = Object.keys(holdings)
     .map(k => holdings[k])
-    .filter(h => Math.abs(h.shares) > 1e-8)
+    .filter(h => Math.abs(h.shares) > 1e-8);
+
+  const activeHoldings = activeRaw
     .map(h => ({
       symbol: h.symbol,
+      name: h.name,
       district: h.district,
       currency: h.currency,
       shares: Number(h.shares.toFixed(6)),
       leverage: Number(h.leverage.toFixed(2)),
+      lastPx: Number(h.lastPx.toFixed(4)),
       avgCost: h.shares > 1e-8 ? Number((h.cost / h.shares).toFixed(4)) : 0,
       lastDate: h.lastDate
     }))
     .sort((a, b) => a.symbol.localeCompare(b.symbol));
+
+  const equityHoldings = [];
+  const cryptoHoldings = [];
+  for (let i = 0; i < activeHoldings.length; i++) {
+    const h = activeHoldings[i];
+    const curNorm = String(h.currency || "").toUpperCase() === "TWD" ? "NTD" : String(h.currency || "USD").toUpperCase();
+    if (isCryptoAsset_(h.symbol, h.district)) {
+      const base = h.symbol.toUpperCase().replace(/-USDT$/i, "").replace(/-USD$/i, "");
+      const isStable = !!STABLECOIN_SYMBOLS[base];
+      cryptoHoldings.push({
+        account: accountName || "",
+        sym: base,
+        rawSym: h.symbol,
+        name: accountName ? (h.name + " (" + accountName + ")") : h.name,
+        district: "CRYPTO",
+        cur: "USD",
+        shares: h.shares,
+        lastPx: isStable ? 1.0 : h.lastPx,
+        isStable: isStable,
+        beta: isStable ? 0.0 : h.leverage,
+        cat: isStable ? "穩定幣" : "加密貨幣",
+        order: isStable ? 2 : 1
+      });
+    } else {
+      const nrm = normStockerXSym_(h.symbol);
+      const cls = classifyNonCryptoAsset_(nrm.sym, h.district, curNorm, h.leverage);
+      equityHoldings.push({
+        sym: nrm.sym,
+        twFlag: nrm.twFlag,
+        name: h.name,
+        district: h.district,
+        cur: curNorm,
+        shares: h.shares,
+        lastPx: h.lastPx,
+        beta: cls.beta,
+        cat: cls.cat,
+        order: cls.order
+      });
+    }
+  }
+  equityHoldings.sort((a, b) => (a.order - b.order) || (b.beta - a.beta) || a.sym.localeCompare(b.sym));
+  cryptoHoldings.sort((a, b) => (a.order - b.order) || (b.beta - a.beta) || a.sym.localeCompare(b.sym));
 
   const cashRounded = {};
   Object.keys(cash).sort().forEach(c => {
@@ -571,86 +672,232 @@ function parseStockerXRows_(rows) {
 
   return {
     holdings: activeHoldings,
+    equityHoldings: equityHoldings,
+    cryptoHoldings: cryptoHoldings,
     cash: cashRounded,
     txCount: txCount,
     lastTradeDate: lastTradeDate
   };
 }
 
-function ensurePortfolioSheet_(ss) {
-  let sh = ss.getSheetByName("Portfolio");
-  if (!sh) {
-    sh = ss.insertSheet("Portfolio");
-    const headers = [
-      "Account", "Category", "Symbol", "District", "Currency",
-      "Shares_Or_Cash", "Leverage", "AvgCost", "LastTradeDate", "SourceFile", "SyncedAt"
-    ];
-    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight("bold");
-    sh.setFrozenRows(1);
-    Logger.log("Info: Auto-created `Portfolio` sheet.");
+/**
+ * Pure-JS translator: converts parsed StockerX holdings + manual Cash/Off-brokerage
+ * Loan rows into the 18-column `A1:R` allocation sheet grid matching 資產配置工具.
+ * Preserves existing manual cash/loan balances, custom betas, target ratios & bounds.
+ */
+function buildAllocationTabGrid_(tabName, items, manualRows, opts) {
+  const o = opts || {};
+  const isCryptoTab = !!o.isCryptoTab;
+  const mRows = manualRows || (isCryptoTab ? MANUAL_CRYPTO_ROWS : MANUAL_EQUITY_ROWS);
+  const primaryTab = o.primaryTab || tabName;
+  const isPrimaryFx = tabName === primaryTab;
+  const sourceLabel = o.sourceLabel || "StockerX CSV (Crypto分頁+手動現金/負債)";
+  const preservedManual = o.preservedManual || {};
+  const preservedHoldings = o.preservedHoldings || {};
+  const bndLo = (o.preservedBounds && isFinite(o.preservedBounds.lower)) ? o.preservedBounds.lower : (isCryptoTab ? 0.8 : 1.0);
+  const bndHi = (o.preservedBounds && isFinite(o.preservedBounds.upper)) ? o.preservedBounds.upper : (isCryptoTab ? 1.45 : 1.4);
+
+  const nItems = items.length + mRows.length;
+  const lastRow = 5 + nItems;
+  const totRow = lastRow + 1;
+  const betaRow = lastRow + 2;
+  const bndRow = lastRow + 3;
+  const manualStart = 6 + items.length;
+
+  const fxFormula = isPrimaryFx
+    ? '=GOOGLEFINANCE("currency:usdtwd")'
+    : "='" + primaryTab.replace(/'/g, "''") + "'!B3";
+
+  const grid = [
+    ["日期", "=IF(WEEKDAY(TODAY())=2,TODAY()-3,IF(WEEKDAY(TODAY())=1,TODAY()-2,TODAY()-1))",
+     "", "", "", "", "", "資料來源", sourceLabel, "", "", "", "", "", "", "", "", ""],
+    ["投入金額", 0, "(NTD)", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+    ["匯率", fxFormula, "(USD to NTD)", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+    ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+    ["代碼", "名稱", "目標比例", "當前比例", "收盤價格", "幣別", "當前股數",
+     "原幣價值", "台幣價值", "買入股數", "買入價值", "最終原幣", "最終價值",
+     "視覺化", "曝險倍數", "類別", "當前曝險", "最終曝險"]
+  ];
+
+  let r = 6;
+  for (let i = 0; i < items.length; i++) {
+    const h = items[i];
+    const sym = String(h.sym);
+    const symCell = (/^0\d+$/.test(sym)) ? ('="' + sym + '"') : sym;
+    let pxFormula;
+    if (isCryptoTab) {
+      pxFormula = h.isStable ? 1 : ('=IFERROR(GOOGLEFINANCE("CURRENCY:"&A' + r + '&"USD"),' + h.lastPx + ')');
+    } else if (String(h.district || "").toUpperCase() === "OTHERS") {
+      pxFormula = h.lastPx;
+    } else if (h.twFlag === "TW" || h.twFlag === "TWO" || h.cur === "NTD") {
+      pxFormula = '=IFERROR(GOOGLEFINANCE("TPE:"&A' + r + ',"price"),IFERROR(GOOGLEFINANCE("TPEX:"&A' + r + ',"price"),' + h.lastPx + '))';
+    } else {
+      pxFormula = '=IFERROR(GOOGLEFINANCE(A' + r + ',"price"),' + h.lastPx + ')';
+    }
+
+    const prevH = preservedHoldings[sym];
+    const targetCell = (prevH && prevH.targetRaw !== "" && prevH.targetRaw !== undefined) ? prevH.targetRaw : ("=D" + r);
+    const betaVal = (prevH && isFinite(prevH.beta)) ? prevH.beta : h.beta;
+
+    grid.push([
+      symCell, h.name, targetCell, "=I" + r + "/$I$" + totRow, pxFormula, h.cur, h.shares,
+      "=E" + r + "*G" + r, '=IF(F' + r + '="NTD",1,$B$3)*H' + r,
+      '=IFERROR(ROUND((C' + r + '*($B$2+$I$' + totRow + ')-I' + r + ')/(E' + r + '*IF(F' + r + '="NTD",1,$B$3))),0)',
+      '=E' + r + '*J' + r + '*IF(F' + r + '="NTD",1,$B$3)', "=H" + r + "+J" + r + "*E" + r, "=K" + r + "+I" + r,
+      '=SPARKLINE(MAX(0,M' + r + '),{"charttype","bar";"max",MAX($M$6:$M$' + lastRow + ')})',
+      betaVal, h.cat, "=O" + r + "*I" + r, "=M" + r + "*O" + r
+    ]);
+    r++;
   }
-  return sh;
+
+  for (let i = 0; i < mRows.length; i++) {
+    const m = mRows[i];
+    const prev = preservedManual[m.code];
+    const savedAmt = (prev && isFinite(prev.shares)) ? prev.shares : 0;
+    const savedTarget = (prev && prev.targetRaw !== "" && prev.targetRaw !== undefined) ? prev.targetRaw : ("=D" + r);
+    grid.push([
+      m.code, m.label, savedTarget, "=I" + r + "/$I$" + totRow, 1, m.cur, savedAmt,
+      "=E" + r + "*G" + r, '=IF(F' + r + '="NTD",1,$B$3)*H' + r,
+      '=IFERROR(ROUND((C' + r + '*($B$2+$I$' + totRow + ')-I' + r + ')/(E' + r + '*IF(F' + r + '="NTD",1,$B$3))),0)',
+      '=E' + r + '*J' + r + '*IF(F' + r + '="NTD",1,$B$3)', "=H" + r + "+J" + r + "*E" + r, "=K" + r + "+I" + r,
+      '=SPARKLINE(MAX(0,M' + r + '),{"charttype","bar";"max",MAX($M$6:$M$' + lastRow + ')})',
+      0, m.cat, "=O" + r + "*I" + r, "=M" + r + "*O" + r
+    ]);
+    r++;
+  }
+
+  grid.push([
+    "", "", "=SUM(C6:C" + lastRow + ")", "=SUM(D6:D" + lastRow + ")", "", "", "",
+    "淨資產(含負債)", "=SUM(I6:I" + lastRow + ")", "總變動", "=SUM(K6:K" + lastRow + ")",
+    "", "", "", "", "", "=SUM(Q6:Q" + lastRow + ")", "=SUM(R6:R" + lastRow + ")"
+  ]);
+  grid.push([
+    "", "", "", "", "", "", "",
+    "調整總資產", "=I" + totRow + "+K" + totRow, "餘額", "=$B$2-K" + totRow,
+    "", "", "", "Beta", "", "=Q" + totRow + "/$I$" + totRow, "=R" + totRow + "/$I$" + betaRow
+  ]);
+  grid.push([
+    "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+    "Beta閾值", "", bndLo, bndHi
+  ]);
+  grid.push([
+    "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+    "超出閾值", "", "=Q" + betaRow + "<Q" + bndRow, "=Q" + betaRow + ">R" + bndRow
+  ]);
+
+  return {
+    grid: grid,
+    meta: {
+      lastRow: lastRow, totRow: totRow, betaRow: betaRow, bndRow: bndRow,
+      manualStart: manualStart, manualEnd: lastRow
+    }
+  };
 }
 
-function writeAccountPortfolioSnapshot_(ss, accountName, parsed, fileName) {
-  const sh = ensurePortfolioSheet_(ss);
-  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm:ss");
-  const existing = sh.getDataRange().getValues();
-  const headers = existing[0];
-  const kept = [];
-  for (let i = 1; i < existing.length; i++) {
-    if (String(existing[i][0] || "").trim() !== accountName) {
-      kept.push(existing[i]);
+/**
+ * Snapshot existing manual Cash/Loan amounts, custom Betas, target ratios & Beta bounds
+ * from an existing translated tab before overwriting so manual entries are never lost.
+ */
+function readPreservedTabState_(sh) {
+  const preservedManual = {};
+  const preservedHoldings = {};
+  let preservedBounds = null;
+  if (!sh || sh.getLastRow() < 6) {
+    return { preservedManual: preservedManual, preservedHoldings: preservedHoldings, preservedBounds: preservedBounds };
+  }
+  const nRows = sh.getLastRow();
+  const nCols = Math.min(18, sh.getLastColumn());
+  const vals = sh.getRange(1, 1, nRows, nCols).getValues();
+  const forms = sh.getRange(1, 1, nRows, nCols).getFormulas();
+
+  for (let r = 5; r < vals.length; r++) {
+    const code = String(vals[r][0] || "").trim();
+    const oLabel = nCols >= 15 ? String(vals[r][14] || "").trim() : "";
+    if (oLabel === "Beta閾值" && nCols >= 18) {
+      const lo = Number(vals[r][16]), hi = Number(vals[r][17]);
+      if (isFinite(lo) && isFinite(hi)) preservedBounds = { lower: lo, upper: hi };
+      continue;
+    }
+    if (!code) continue;
+    const targetF = forms[r][2];
+    const targetV = vals[r][2];
+    // Preserve custom target ratio only if it isn't the default auto-tracking "=D<row>"
+    const isDefaultTarget = /^=D\d+$/i.test(String(targetF || "").trim());
+    const targetRaw = isDefaultTarget ? "" : (targetF || (typeof targetV === "number" ? targetV : ""));
+    const sharesVal = Number(vals[r][6]);
+    const betaVal = nCols >= 15 ? Number(vals[r][14]) : NaN;
+
+    if (/^(CASH_|LOAN_)/i.test(code)) {
+      preservedManual[code] = { shares: isFinite(sharesVal) ? sharesVal : 0, targetRaw: targetRaw };
+    } else {
+      preservedHoldings[code] = { beta: isFinite(betaVal) ? betaVal : NaN, targetRaw: targetRaw };
     }
   }
-
-  const added = [];
-  for (let i = 0; i < parsed.holdings.length; i++) {
-    const h = parsed.holdings[i];
-    added.push([
-      accountName, "HOLDING", h.symbol, h.district, h.currency,
-      h.shares, h.leverage, h.avgCost, h.lastDate, fileName, nowStr
-    ]);
-  }
-  const curs = Object.keys(parsed.cash);
-  for (let i = 0; i < curs.length; i++) {
-    const c = curs[i];
-    added.push([
-      accountName, "CASH", "CASH_" + c, "CASH", c,
-      parsed.cash[c], 1.0, 1.0, parsed.lastTradeDate, fileName, nowStr
-    ]);
-  }
-
-  const merged = kept.concat(added);
-  if (sh.getLastRow() > 1) {
-    sh.getRange(2, 1, sh.getLastRow() - 1, headers.length).clearContent();
-  }
-  if (merged.length) {
-    sh.getRange(2, 1, merged.length, headers.length).setValues(merged);
-  }
+  return { preservedManual: preservedManual, preservedHoldings: preservedHoldings, preservedBounds: preservedBounds };
 }
 
-function syncPortfolioFromDrive_(ss, cfgBundle) {
-  const folderId = getProp_("StockerXFolderID", false);
-  if (!folderId) {
-    Logger.log("Info: StockerXFolderID not set; skipping Drive portfolio sync.");
-    return { synced: false, reason: "NO_FOLDER_ID" };
-  }
+function writeAndFormatAllocationTab_(ss, tabName, built, isPrimary) {
+  let sh = ss.getSheetByName(tabName);
+  if (!sh) sh = ss.insertSheet(tabName);
 
-  const mainSS = ss || getMainSS_();
-  const bundle = cfgBundle || loadAccountConfigs_(mainSS);
+  const grid = built.grid;
+  const m = built.meta;
+  const clearRows = Math.max(sh.getLastRow(), grid.length + 5, 35);
+  sh.getRange(1, 1, clearRows, 18).clearContent().setBackground("#ffffff").setFontWeight("normal").setFontColor("#000000");
+  sh.getRange(1, 1, grid.length, 18).setValues(grid);
+  sh.setFrozenRows(5);
+
+  sh.getRange(5, 1, 1, 18).setBackground("#1f3b5e").setFontColor("#ffffff").setFontWeight("bold").setHorizontalAlignment("center");
+  if (m.manualEnd >= m.manualStart) {
+    sh.getRange(m.manualStart, 7, m.manualEnd - m.manualStart + 1, 1).setBackground("#fff7d9");
+  }
+  sh.getRange(m.totRow, 1, 2, 18).setBackground("#e8f2fc").setFontWeight("bold");
+  sh.getRange(1, 2).setNumberFormat("yyyy-MM-dd");
+  sh.getRange(6, 3, m.totRow - 5, 2).setNumberFormat("0.0%");
+  sh.getRange(6, 8, m.totRow - 5, 6).setNumberFormat("#,##0");
+  sh.getRange(6, 17, m.totRow - 5, 2).setNumberFormat("#,##0");
+  sh.getRange(m.betaRow, 17, 2, 2).setNumberFormat("0.00");
+  sh.autoResizeColumns(1, 18);
+
+  const prefix = isPrimary ? "" : (tabName + "_");
+  ss.setNamedRange(prefix + "sheetTime", sh.getRange(1, 2));
+  ss.setNamedRange(prefix + "CurrentBeta", sh.getRange(m.betaRow, 17));
+  ss.setNamedRange(prefix + "BetaLowerBound", sh.getRange(m.bndRow, 17));
+  ss.setNamedRange(prefix + "BetaUpperBound", sh.getRange(m.bndRow, 18));
+}
+
+function getOrCreateStockerXOutputSS_(folderId) {
   const props = PropertiesService.getScriptProperties();
+  const existingId = (props.getProperty("StockerXOutputSheetID") || "").trim();
+  if (existingId) {
+    try {
+      return SpreadsheetApp.openById(existingId);
+    } catch (e) {
+      Logger.log("Warn: Could not open StockerXOutputSheetID (" + existingId + "), creating new sheet: " + e);
+    }
+  }
+  const dateTag = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
+  const outSS = SpreadsheetApp.create("StockerX 解析資產配置表 (" + dateTag + ")");
+  outSS.setSpreadsheetLocale("zh_TW");
+  outSS.setSpreadsheetTimeZone(Session.getScriptTimeZone());
+  // Move newly created spreadsheet directly into StockerXFolderID so shared permissions apply
+  const file = DriveApp.getFileById(outSS.getId());
+  DriveApp.getFolderById(folderId).addFile(file);
+  try { DriveApp.getRootFolder().removeFile(file); } catch (_) {}
+  props.setProperty("StockerXOutputSheetID", outSS.getId());
+  Logger.log("Info: Created StockerX output sheet in Drive folder (" + outSS.getUrl() + ")");
+  return outSS;
+}
+
+function findNewestStockerXFiles_(folderId, bundle) {
   const folder = DriveApp.getFolderById(folderId);
   const filesIter = folder.getFiles();
-
-  // Match newest CSV per account by filename prefix `<Account>-...csv` or `<Account>_...csv`
   const newestByAcct = {};
   while (filesIter.hasNext()) {
     const f = filesIter.next();
     const fname = f.getName();
     if (!/\.csv$/i.test(fname)) continue;
     const ms = f.getLastUpdated().getTime();
-
     for (let i = 0; i < bundle.list.length; i++) {
       const acct = bundle.list[i].account;
       const re = new RegExp("^" + acct.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[-_.]", "i");
@@ -661,57 +908,137 @@ function syncPortfolioFromDrive_(ss, cfgBundle) {
       }
     }
   }
+  return newestByAcct;
+}
 
-  const summary = [];
+/**
+ * Full Parsing + Translation pipeline: reads StockerX CSVs from `StockerXFolderID`,
+ * outputs/updates a dedicated allocation spreadsheet (`StockerXOutputSheetID`) in Drive
+ * with Crypto separated into a dedicated `Crypto` tab and manual Cash/Off-brokerage Loan
+ * rows preserved. Never overwrites manual tabs in `MainSheetID`.
+ */
+function buildStockerXAllocationSheet(forceRebuild) {
+  const folderId = getProp_("StockerXFolderID", true);
+  const mainSS = getMainSS_();
+  const bundle = loadAccountConfigs_(mainSS);
+  const props = PropertiesService.getScriptProperties();
+  const newestByAcct = findNewestStockerXFiles_(folderId, bundle);
   const accts = Object.keys(newestByAcct);
+  if (!accts.length) {
+    Logger.log("Info: No matching `<Account>-*.csv` files in StockerXFolderID.");
+    return { updated: false, reason: "NO_MATCHING_CSV" };
+  }
+
+  // Check if any account has a new CSV (unless forceRebuild is true)
+  const changed = [];
+  for (let i = 0; i < accts.length; i++) {
+    const acct = accts[i];
+    const prevId = props.getProperty("LastTranslatedFileID_" + acct) || "";
+    if (forceRebuild || newestByAcct[acct].file.getId() !== prevId) {
+      changed.push(acct);
+    }
+  }
+  if (!changed.length) {
+    Logger.log("Info: All StockerX CSVs already translated into output sheet.");
+    return { updated: false, reason: "ALREADY_UP_TO_DATE" };
+  }
+
+  const outSS = getOrCreateStockerXOutputSS_(folderId);
+  const primaryTab = bundle.primary ? bundle.primary.account : accts[0];
+  const allCrypto = [];
+  const results = [];
+
   for (let i = 0; i < accts.length; i++) {
     const acct = accts[i];
     const f = newestByAcct[acct].file;
-    const propKey = "LastProcessedFileID_" + acct;
-    const prevId = props.getProperty(propKey) || "";
-    if (f.getId() === prevId) {
-      summary.push({ account: acct, status: "ALREADY_PROCESSED", file: f.getName() });
-      continue;
-    }
-
     try {
       const rawText = f.getBlob().getDataAsString("UTF-8").replace(/^\uFEFF/, "");
-      const rows = Utilities.parseCsv(rawText);
-      const parsed = parseStockerXRows_(rows);
-      writeAccountPortfolioSnapshot_(mainSS, acct, parsed, f.getName());
-      props.setProperty(propKey, f.getId());
-      summary.push({
-        account: acct, status: "SYNCED", file: f.getName(),
-        holdings: parsed.holdings.length, txCount: parsed.txCount
+      const parsed = parseStockerXRows_(Utilities.parseCsv(rawText), acct);
+      for (let j = 0; j < parsed.cryptoHoldings.length; j++) {
+        allCrypto.push(parsed.cryptoHoldings[j]);
+      }
+      const prev = readPreservedTabState_(outSS.getSheetByName(acct));
+      const built = buildAllocationTabGrid_(acct, parsed.equityHoldings, MANUAL_EQUITY_ROWS, {
+        isCryptoTab: false,
+        primaryTab: primaryTab,
+        sourceLabel: "StockerX: " + f.getName() + " (Crypto分頁+手動現金/負債)",
+        preservedManual: prev.preservedManual,
+        preservedHoldings: prev.preservedHoldings,
+        preservedBounds: prev.preservedBounds
       });
-      Logger.log("Info: Synced StockerX CSV `" + f.getName() + "` -> Portfolio (" + parsed.holdings.length + " holdings, " + parsed.txCount + " txs).");
+      writeAndFormatAllocationTab_(outSS, acct, built, acct === primaryTab);
+      props.setProperty("LastTranslatedFileID_" + acct, f.getId());
+      results.push({ account: acct, file: f.getName(), equity: parsed.equityHoldings.length, crypto: parsed.cryptoHoldings.length });
     } catch (err) {
-      // Fail closed: do NOT overwrite Portfolio; notify primary account
-      Logger.log("Error syncing StockerX CSV `" + f.getName() + "` for " + acct + ": " + err.toString());
-      summary.push({ account: acct, status: "ERROR", file: f.getName(), error: err.toString() });
+      Logger.log("Error translating StockerX CSV `" + f.getName() + "` for " + acct + ": " + err.toString());
+      results.push({ account: acct, file: f.getName(), error: err.toString() });
       if (bundle.primary) {
         const pid = getProp_(bundle.primary.lineIdProp, false);
         if (pid) {
-          sendLineMessage(pid, "⚠️ StockerX CSV 解析失敗（" + acct + " / " + f.getName() + "），Portfolio 未覆寫：\n" + err.toString());
+          sendLineMessage(pid, "⚠️ StockerX 轉譯試算表失敗（" + acct + " / " + f.getName() + "），既有分頁未覆寫：\n" + err.toString());
         }
       }
     }
   }
 
-  return { synced: summary.some(x => x.status === "SYNCED"), details: summary };
+  if (allCrypto.length) {
+    allCrypto.sort((a, b) => (a.order - b.order) || (b.beta - a.beta) || a.sym.localeCompare(b.sym));
+    const prevC = readPreservedTabState_(outSS.getSheetByName("Crypto"));
+    const builtC = buildAllocationTabGrid_("Crypto", allCrypto, MANUAL_CRYPTO_ROWS, {
+      isCryptoTab: true,
+      primaryTab: primaryTab,
+      sourceLabel: "StockerX Crypto 獨立分頁 (手動現金/借貸)",
+      preservedManual: prevC.preservedManual,
+      preservedHoldings: prevC.preservedHoldings,
+      preservedBounds: prevC.preservedBounds
+    });
+    writeAndFormatAllocationTab_(outSS, "Crypto", builtC, false);
+  }
+
+  // Remove default placeholder Sheet1 if present and other tabs exist
+  const defSh = outSS.getSheetByName("工作表1") || outSS.getSheetByName("Sheet1");
+  if (defSh && outSS.getSheets().length > 1) {
+    outSS.deleteSheet(defSh);
+  }
+
+  Logger.log("Info: buildStockerXAllocationSheet complete -> " + outSS.getUrl() + " | " + JSON.stringify(results));
+  return { updated: true, url: outSS.getUrl(), details: results };
+}
+
+function syncPortfolioFromDrive_(ss, cfgBundle) {
+  const folderId = getProp_("StockerXFolderID", false);
+  if (!folderId) {
+    Logger.log("Info: StockerXFolderID not set; skipping Drive StockerX translation.");
+    return { synced: false, reason: "NO_FOLDER_ID" };
+  }
+  return buildStockerXAllocationSheet(false);
 }
 
 function syncPortfolioNow() {
-  const ss = getMainSS_();
-  const bundle = loadAccountConfigs_(ss);
-  const res = syncPortfolioFromDrive_(ss, bundle);
-  Logger.log("syncPortfolioNow: " + JSON.stringify(res));
-  return res;
+  return buildStockerXAllocationSheet(true);
 }
 
 // ╔══════════════════════════════════════════════════════════════════════╗
 //   MULTI-RULE BETA CHECK & NOTIFICATIONS (LINE + Email)
 // ╚══════════════════════════════════════════════════════════════════════╝
+/**
+ * Read a named cell cleanly on either original sheet-scoped Named Ranges (`CurrentBeta`)
+ * or GAS-translated prefixed Named Ranges (`<Account>_CurrentBeta`).
+ */
+function readTabNamedValue_(ss, sh, tabName, baseName) {
+  if (!sh) return null;
+  try {
+    const prefixed = ss.getRangeByName(tabName + "_" + baseName);
+    if (prefixed && prefixed.getSheet().getName() === tabName) {
+      return prefixed.getValue();
+    }
+  } catch (_) {}
+  try {
+    return sh.getRange(baseName).getValue();
+  } catch (_) {}
+  return null;
+}
+
 function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
   const ss = getMainSS_();
   const bundle = cfgBundle || loadAccountConfigs_(ss);
@@ -727,9 +1054,9 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
     return;
   }
 
-  const actualBeta = sheet.getRange("CurrentBeta").getValue();
-  const upperLimit = sheet.getRange("BetaUpperBound").getValue();
-  const lowerLimit = sheet.getRange("BetaLowerBound").getValue();
+  const actualBeta = readTabNamedValue_(ss, sheet, accountName, "CurrentBeta");
+  const upperLimit = readTabNamedValue_(ss, sheet, accountName, "BetaUpperBound");
+  const lowerLimit = readTabNamedValue_(ss, sheet, accountName, "BetaLowerBound");
   if (typeof actualBeta !== "number" || !isFinite(actualBeta)) {
     Logger.log("Warn: CurrentBeta is not a finite number for " + accountName);
     return;
@@ -805,13 +1132,11 @@ function checkEveryBeta(marketCtx, cfgBundle) {
     const acct = enabledAccts[i].account;
     const sh = ss.getSheetByName(acct);
     if (!sh) return;
-    const b = sh.getRange("CurrentBeta").getValue();
+    const b = readTabNamedValue_(ss, sh, acct, "CurrentBeta");
     if (typeof b !== "number" || !isFinite(b)) return;
     betas.push({ account: acct, beta: b });
-    try {
-      const t = sh.getRange("sheetTime").getValue();
-      if (t) rawTime = t;
-    } catch (_) {}
+    const t = readTabNamedValue_(ss, sh, acct, "sheetTime");
+    if (t) rawTime = t;
   }
 
   const dt = rawTime instanceof Date ? rawTime : new Date(rawTime || new Date());
@@ -906,9 +1231,9 @@ function doGet(e) {
     const stale = st.data_stale === true || String(st.data_stale).toUpperCase() === "TRUE" || isDataStale_(state.date, new Date());
 
     const sh = ss.getSheetByName(account);
-    const actualBeta = sh ? Number(sh.getRange("CurrentBeta").getValue()) : NaN;
-    const lowerLimit = sh ? Number(sh.getRange("BetaLowerBound").getValue()) : NaN;
-    const upperLimit = sh ? Number(sh.getRange("BetaUpperBound").getValue()) : NaN;
+    const actualBeta = Number(readTabNamedValue_(ss, sh, account, "CurrentBeta"));
+    const lowerLimit = Number(readTabNamedValue_(ss, sh, account, "BetaLowerBound"));
+    const upperLimit = Number(readTabNamedValue_(ss, sh, account, "BetaUpperBound"));
 
     const evalRes = evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg);
     const payload = {
