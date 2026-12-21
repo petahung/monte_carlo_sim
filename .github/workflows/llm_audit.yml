@@ -53,13 +53,16 @@ jobs:
       - name: Generate PR diff (code & docs; exclude bulk CSV/report blobs)
         env:
           BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          DIFF_RANGE="${BASE_SHA:-origin/${BASE_REF}}...${HEAD_SHA:-HEAD}"
           {
             echo "=== DIFF STAT (ALL FILES) ==="
-            git diff --stat "origin/${BASE_REF}...HEAD"
+            git diff --stat "${DIFF_RANGE}"
             echo ""
             echo "=== CODE & DOCS DIFF ==="
-            git diff "origin/${BASE_REF}...HEAD" -- . ':!data/*.csv' ':!data/*.json' ':!ndx_strategy_report.html' ':!reports/archive/*.html'
+            git diff "${DIFF_RANGE}" -- . ':!data/*.csv' ':!data/*.json' ':!ndx_strategy_report.html' ':!reports/archive/*.html'
           } > pr_diff.patch
 
       - name: Run LLM Audit & Post PR Comment

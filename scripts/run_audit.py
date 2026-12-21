@@ -7,7 +7,7 @@ import urllib.request
 from pathlib import Path
 
 MAX_DIFF_CHARS = 30000
-MAX_SPEC_CHARS = 12000
+MAX_SPEC_CHARS = 40000
 RETRYABLE_CODES = {429, 500, 502, 503, 504}
 DEFAULT_FALLBACK_MODELS = ["gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
@@ -101,7 +101,7 @@ def call_gemini(prompt: str) -> str:
         max_retries = 4
         for attempt in range(max_retries):
             try:
-                with urllib.request.urlopen(req, timeout=120) as resp:
+                with urllib.request.urlopen(req, timeout=180) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 text = data["candidates"][0]["content"]["parts"][0]["text"]
                 if model != primary_model:
@@ -126,6 +126,18 @@ def call_gemini(prompt: str) -> str:
                     break
                 print(f"[{model}] Non-retryable HTTP {e.code}. Body:\n{body}")
                 raise
+            except TimeoutError as e:
+                any_transient = True
+                last_error = f"[{model}] TimeoutError: {e}"
+                if model == primary_model:
+                    fallback_reason = "回應逾時（Timeout）"
+                if attempt < 1:
+                    wait = 5 + random.uniform(0, 2)
+                    print(f"[{model}] Read timeout ({e}), retrying once in {wait:.1f}s...")
+                    time.sleep(wait)
+                    continue
+                print(f"[{model}] Timed out twice; trying next fallback model.")
+                break
             except urllib.error.URLError as e:
                 any_transient = True
                 last_error = f"[{model}] Network error: {e.reason}"
