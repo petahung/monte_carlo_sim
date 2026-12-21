@@ -21,6 +21,7 @@ description: 個人量化研究與 GitHub + GAS + StockerX 自動化執行系統
 
 ## 3. GAS 與架構安全紅線（產出或修改 `.gs` / 前端時強制執行）
 - 所有密鑰、`WEBHOOK_URL`、`WIDGET_TOKEN`、`STOCKERX_FOLDER_ID` 必須透過 `PropertiesService.getScriptProperties()` 讀取，禁止明文寫入程式碼或 Git。
+- 禁止以 `Logger.log` / `console.log` 輸出 `Script Properties` 明文值（GAS 內建執行記錄無手動刪除按鈕，搬移憑證須經 UI 單筆貼上或閱後即刪暫存檔；若誤印須立即輪換對應 Token）。
 - 單一資料源：GAS 只讀 GitHub `data/`，不重複爬取外部行情。
 - 持倉同步固定採方案 B：`StockerX` 未加密 CSV → Google Drive `StockerX_Imports/` → `syncPortfolioFromDrive_()`（須含 `FILE_ID` 去重與解析失敗防覆寫）。
 - Widget 端點 `doGet()` 僅回傳精簡狀態欄位（`date`, `target_beta`, `actual_beta`, `rebalance`, `data_stale`），不得回傳總資產金額或持股股數。
