@@ -121,15 +121,64 @@ jobs:
               throw new Error("Manual CASH_NTD preservation failed: " + JSON.stringify(cashRow));
             }
 
-            // 7. Verify simplified Config schema (<Account> prefix + NotifyAlso ACCn+ACCm routing + legacy fallback)
+            // 7. Verify multi-asset rebalance share estimator + beta_drift edge + rule priority
+            const driftOver = ctx.evaluateAccountRules_(1.50, 1.00, 1.40, sig, { rules: ["beta_drift"] });
+            const pickedDrift = ctx.pickRebalanceRule_(driftOver.rules.filter(r => r.triggered));
+            if (!pickedDrift || pickedDrift.target_beta !== 1.4) {
+              throw new Error("beta_drift edge target mismatch: " + JSON.stringify(pickedDrift));
+            }
+            const multiTrig = ctx.pickRebalanceRule_(ev.rules.filter(r => r.triggered));
+            if (!multiTrig || multiTrig.rule !== "rate_kelly_kf") {
+              throw new Error("pickRebalanceRule_ should prefer first triggered dynamic rule: " + JSON.stringify(multiTrig));
+            }
+            const mockSheetVals = [
+              ["日期", "2026-12-18"],
+              ["投入金額", 0],
+              ["匯率", 32.0],
+              [""],
+              ["代碼", "名稱", "目標比例", "當前比例", "收盤價格", "幣別", "當前股數", "原幣價值", "台幣價值", "買入股數", "買入價值", "最終原幣", "最終價值", "視覺化", "曝險倍數", "類別", "當前曝險", "最終曝險"],
+              ["QQQ",    "QQQ",    0.4, 0.4, 500, "USD", 100,   50000,   1600000, 0, 0, 0, 0, "", 1.0, "美股", 1600000, 0],
+              ["00662",  "00662",  0.2, 0.2, 80,  "NTD", 10000, 800000,  800000,  0, 0, 0, 0, "", 1.0, "台股", 800000,  0],
+              ["QLD",    "QLD",    0.2, 0.2, 100, "USD", 250,   25000,   800000,  0, 0, 0, 0, "", 2.0, "美股", 1600000, 0],
+              ["00670L", "00670L", 0.1, 0.1, 80,  "NTD", 5000,  400000,  400000,  0, 0, 0, 0, "", 2.0, "台股", 800000,  0],
+              ["00687B", "00687B", 0.075, 0.075, 30, "NTD", 10000, 300000, 300000, 0, 0, 0, 0, "", 0.2, "債券", 60000, 0],
+              ["CASH_NTD", "台幣現金", 0.025, 0.025, 1, "NTD", 100000, 100000, 100000, 0, 0, 0, 0, "", 0.0, "現金", 0, 0],
+              ["", "", 1, 1, "", "", "", "淨資產(含負債)", 4000000, "", 0, "", "", "", "", "", 4860000, 0]
+            ];
+            const snap = ctx.extractPortfolioSnapshotFromValues_(mockSheetVals, 1.215);
+            if (!snap || snap.netEquityNtd !== 4000000 || snap.holdings.length !== 6) {
+              throw new Error("Portfolio snapshot extraction failed: " + JSON.stringify(snap));
+            }
+            const upPlan = ctx.computeRebalanceTradePlan_(snap, 1.40, {});
+            if (!upPlan.ok || upPlan.trades.length !== 4 || Math.abs(upPlan.estimatedBeta - 1.40) > 0.01) {
+              throw new Error("Multi-asset increase-beta plan failed: " + JSON.stringify(upPlan));
+            }
+            const dnPlan = ctx.computeRebalanceTradePlan_(snap, 0.80, {});
+            if (!dnPlan.ok || !dnPlan.trades.length || Math.abs(dnPlan.estimatedBeta - 0.80) > 0.01) {
+              throw new Error("Multi-asset decrease-beta plan failed: " + JSON.stringify(dnPlan));
+            }
+            const pairPlan = ctx.computeRebalanceTradePlan_(snap, 1.40, { rebalAssets: ["QQQ", "QLD"] });
+            const pairSyms = pairPlan.trades.map(t => t.symbol).sort().join(",");
+            if (!pairPlan.ok || pairSyms !== "QLD,QQQ" || Math.abs(pairPlan.estimatedBeta - 1.40) > 0.01) {
+              throw new Error("Custom RebalAssets allowlist failed: " + JSON.stringify(pairPlan));
+            }
+            const fmtLines = ctx.formatRebalancePlanLines_(upPlan, multiTrig);
+            if (fmtLines.length < 4) {
+              throw new Error("formatRebalancePlanLines_ output too short: " + JSON.stringify(fmtLines));
+            }
+
+            // 8. Verify simplified Config schema (<Account> prefix + NotifyAlso ACCn+ACCm + RebalAssets + legacy fallback)
             const newBundle = ctx.parseAccountConfigsFromValues_([
-              ["Account", "Enabled", "IsPrimary", "NotifyAlso", "Rules", "mu", "kelly_k", "spread", "l_max", "deadband", "mm_c", "sr_target", "lo_vol_target", "lo_l_max"],
-              ["Acct1", true,  true,  "Observer1",    "beta_drift,rate_kelly_kf", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20],
-              ["Acct2", true,  false, "Acct1",        "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20],
-              ["Acct3", true,  false, "Acct2, Acct3", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20]
+              ["Account", "Enabled", "IsPrimary", "NotifyAlso", "Rules", "mu", "kelly_k", "spread", "l_max", "deadband", "mm_c", "sr_target", "lo_vol_target", "lo_l_max", "RebalAssets"],
+              ["Acct1", true,  true,  "Observer1",    "beta_drift,rate_kelly_kf", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, "QQQ,QLD"],
+              ["Acct2", true,  false, "Acct1",        "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, ""],
+              ["Acct3", true,  false, "Acct2, Acct3", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, ""]
             ]);
             if (newBundle.byName.Acct1.lineIdProp !== "Acct1LineID" || newBundle.byName.Acct1.archiveSheetProp !== "Acct1SheetID") {
               throw new Error("Account prefix derivation failed: " + JSON.stringify(newBundle.byName.Acct1));
+            }
+            if (newBundle.byName.Acct1.rebalAssets.join(",") !== "QQQ,QLD") {
+              throw new Error("Header-driven RebalAssets parsing failed: " + JSON.stringify(newBundle.byName.Acct1.rebalAssets));
             }
             const mockProps = {
               Acct1LineID: "U_A1",
@@ -150,21 +199,24 @@ jobs:
               throw new Error("Acct3 + Acct2 dedup routing failed: " + JSON.stringify(r3));
             }
 
-            // Legacy 16-column Config compatibility (custom override, blank fallback, NotifyPrimaryOnAlert)
+            // Legacy 17-column Config compatibility (custom override, blank fallback, NotifyPrimaryOnAlert, RebalAssets)
             const legacyBundle = ctx.parseAccountConfigsFromValues_([
-              ["Account", "Enabled", "IsPrimary", "LineIdProp", "ArchiveSheetProp", "Rules", "mu", "kelly_k", "spread", "l_max", "deadband", "mm_c", "sr_target", "lo_vol_target", "lo_l_max", "NotifyPrimaryOnAlert"],
-              ["Acct1", true, true,  "CustomA1Line", "",           "beta_drift", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, false],
-              ["Acct2", true, false, "",             "CustomA2Sh", "beta_drift", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, true]
+              ["Account", "Enabled", "IsPrimary", "LineIdProp", "ArchiveSheetProp", "Rules", "mu", "kelly_k", "spread", "l_max", "deadband", "mm_c", "sr_target", "lo_vol_target", "lo_l_max", "NotifyPrimaryOnAlert", "RebalAssets"],
+              ["Acct1", true, true,  "CustomA1Line", "",           "beta_drift", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, false, "00662,00670L"],
+              ["Acct2", true, false, "",             "CustomA2Sh", "beta_drift", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, true,  ""]
             ]);
             if (legacyBundle.byName.Acct1.lineIdProp !== "CustomA1Line" || legacyBundle.byName.Acct1.archiveSheetProp !== "Acct1SheetID") {
               throw new Error("Legacy Config override/fallback failed: " + JSON.stringify(legacyBundle.byName.Acct1));
+            }
+            if (legacyBundle.byName.Acct1.rebalAssets.join(",") !== "00662,00670L") {
+              throw new Error("Legacy RebalAssets parsing failed: " + JSON.stringify(legacyBundle.byName.Acct1.rebalAssets));
             }
             const rLeg = ctx.resolveAlertRecipients_(legacyBundle.byName.Acct2, legacyBundle, k => ({ Acct2LineID: "U_A2", CustomA1Line: "U_A1" }[k] || ""));
             if (rLeg.map(x => x.lineId).join(",") !== "U_A2,U_A1") {
               throw new Error("Legacy NotifyPrimaryOnAlert fallback failed: " + JSON.stringify(rLeg));
             }
 
-            console.log("GAS CI Validation PASS:", sig.date, "sigma_kf_sb=" + sig.sigma_kf_sb.toFixed(6), "sigma_dual=" + sig.sigma_dual.toFixed(6), "ConfigPrefix+NotifyAlso+Legacy=OK");
+            console.log("GAS CI Validation PASS:", sig.date, "sigma_kf_sb=" + sig.sigma_kf_sb.toFixed(6), "sigma_dual=" + sig.sigma_dual.toFixed(6), "StockerX+MultiAssetRebal+ConfigPrefix+NotifyAlso=OK");
           '
 
   deploy-gas:

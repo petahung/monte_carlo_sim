@@ -31,21 +31,25 @@
 
 首次執行 `refreshMarketState()` 或 `periodicCheckBeta()` 時，若 `MainSheetID` 尚未存在 `Config` 分頁，會自動建立通用範本列；程式會**自動以 A 欄 `Account` 當作前綴**讀取 `<Account>LineID` 與 `<Account>SheetID`（完全免填重複鍵名，且表頭採欄位名稱解析，向下相容舊版含 `LineIdProp`／`ArchiveSheetProp`／`NotifyPrimaryOnAlert` 的試算表）：
 
-| Account | Enabled | IsPrimary | NotifyAlso | Rules（可逗號複選） | mu | kelly_k | spread | l_max | deadband | mm_c | sr_target | lo_vol_target | lo_l_max |
-| :--- | :---: | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Acct1` | `TRUE` | `TRUE` | | `beta_drift,rate_kelly_kf` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` |
-| `Acct2` | `TRUE` | `FALSE` | `Acct1` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` |
-| `Acct3` | `TRUE` | `FALSE` | `Acct1` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` |
+| Account | Enabled | IsPrimary | NotifyAlso | Rules（可逗號複選） | mu | kelly_k | spread | l_max | deadband | mm_c | sr_target | lo_vol_target | lo_l_max | RebalAssets（選填） |
+| :--- | :---: | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `Acct1` | `TRUE` | `TRUE` | | `beta_drift,rate_kelly_kf` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` | `""` |
+| `Acct2` | `TRUE` | `FALSE` | `Acct1` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` | `""` |
+| `Acct3` | `TRUE` | `FALSE` | `Acct1` | `beta_drift` | `0.16` | `0.50` | `0.0075` | `1.60` | `0.15` | `0.055` | `0.65` | `0.20` | `1.20` | `""` |
 
 - **`NotifyAlso` 說明**：每個帳戶 `ACCn` 觸發狀態警報時，預設通知 `ACCn` 本身（`<ACCn>LineID`），若於 `NotifyAlso` 指定另一個帳戶 `ACCm`（亦支援逗號複選如 `Acct1,Acct2`），會同步通知 `<ACCm>LineID`（自動去重不重複推播；即使 `ACCm` 未列於 `Config` 分頁，只要 Script Properties 有 `<ACCm>LineID` 也能收訊）。
 
 ### 支援的 `Rules` 代碼（可任意逗號組合）
-- `beta_drift`：原版靜態 `BetaLowerBound ~ BetaUpperBound` 檢查
+- `beta_drift`：原版靜態 `BetaLowerBound ~ BetaUpperBound` 檢查（觸發時以被觸碰的邊界值作為建議股數之目標 Beta）
 - `rate_kelly_kf`：**★ Top 1** Rate-Kelly 同β (`KF-Smooth↑×1.113`)
 - `rate_kelly_dual`：**Top 2** Rate-Kelly 原版 (`Dual-HV`)
 - `mm_kf`：**Top 3** Moreira-Muir `1/σ²` (`KF-Smooth↑×1.113`，無 `μ`、無 `r_f`)
 - `rate_lo_065`：**Top 4** Rate-Lo 防禦版 (`SR=0.65, Dual-HV`)
 - `lo_20_12`：**Top 5** Lo Dual 防禦版 (`20%/1.2×, Dual-HV`，無 `μ`、無 `r_f`)
+
+### 多資產建議調倉股數試算（僅附於私人 LINE / Email 警報）
+- 觸發警報時，會以**第一條觸發的動態規則**（若僅觸發 `beta_drift`，則取被觸碰的上下限邊界值）自動計算一版建議買賣股數；`doGet()` Widget JSON 仍維持精簡，**絕不外洩資產金額或股數**。
+- `RebalAssets` 留空（或舊表尚未新增該欄）時，自動納入該帳戶所有可交易持倉（排除現金、場外負債與 `其他` 類別），依 Beta 分層（槓桿 `>1.2×`、核心 `0.8–1.2×`、防禦 `<0.8×`）按現有市值比例進行**自融資置換**，不足時才退回現金腿；若填入代碼清單（如 `QQQ,QLD,00662,00670L,00687B`）則僅限調整清單內標的。
 
 ---
 
