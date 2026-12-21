@@ -84,7 +84,7 @@ def call_gemini(prompt: str) -> str:
     }).encode("utf-8")
 
     last_error = None
-    all_transient = True
+    any_transient = False
     fallback_reason = "暫時過載"
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -111,6 +111,7 @@ def call_gemini(prompt: str) -> str:
                 body = e.read().decode("utf-8", errors="ignore")
                 last_error = f"[{model}] HTTP {e.code}: {body[:200]}"
                 if e.code in RETRYABLE_CODES:
+                    any_transient = True
                     if attempt < max_retries - 1:
                         wait = 5 * (2 ** attempt) + random.uniform(0, 2)  # ~5s -> 10s -> 20s
                         print(f"[{model}] HTTP {e.code}, retrying in {wait:.1f}s... ({body[:150]})")
@@ -119,15 +120,14 @@ def call_gemini(prompt: str) -> str:
                     print(f"[{model}] HTTP {e.code} exhausted retries; trying next fallback model.")
                     break
                 if e.code == 404:
-                    all_transient = False
                     if model == primary_model:
                         fallback_reason = "不存在或已下架（HTTP 404）"
                     print(f"[{model}] HTTP 404 (model not found/deprecated); trying next fallback model. Body:\n{body[:200]}")
                     break
-                all_transient = False
                 print(f"[{model}] Non-retryable HTTP {e.code}. Body:\n{body}")
                 raise
             except urllib.error.URLError as e:
+                any_transient = True
                 last_error = f"[{model}] Network error: {e.reason}"
                 if attempt < max_retries - 1:
                     wait = 5 * (2 ** attempt) + random.uniform(0, 2)
@@ -136,7 +136,7 @@ def call_gemini(prompt: str) -> str:
                     continue
                 break
 
-    if all_transient and os.environ.get("AUDIT_STRICT_ON_503", "").lower() != "true":
+    if any_transient and os.environ.get("AUDIT_STRICT_ON_503", "").lower() != "true":
         return (
             f"⚠️ **Gemini API 暫時過載（已嘗試模型：`{', '.join(models)}`）**\n\n"
             f"本次自動 LLM 核察因外部服務暫時不可用而略過（非程式碼錯誤）。請稍後於 Actions 重跑此檢查。\n\n"
