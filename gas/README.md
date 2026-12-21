@@ -4,7 +4,7 @@
 
 - **零機密、零個資入庫**：所有 Token、試算表 ID、LINE User ID、Email 皆從 `PropertiesService.getScriptProperties()` 讀取，且帳戶名稱與對應屬性鍵名完全由 Google Sheets `Config` 分頁驅動（程式碼內無任何個人姓名）。
 - **單一資料來源**：每日直接從 GitHub `data/ndx_leveraged.csv` 讀取 `t-1` 收盤序列，不直接爬取 Yahoo Finance。
-- **與模擬器 0.000% 數值一致**：內建定案 Top 5 公式（含 `KF-Smooth↑×1.113`、`Dual-HV`、`Moreira-Muir`、`Rate-Lo`、`Lo 20%/1.2×`）。
+- **與模擬器 0.000% 數值一致**：內建定案 Top 5 公式（含未校準 `KF-Smooth↑`、`Dual-HV`、`Moreira-Muir`、`Rate-Lo`、`Lo 20%/1.2×`；`×1.113` 僅作同β 檢核，實盤不乘事後常數）。
 - **可選複數通報**：每個帳戶可在試算表 `Config` 分頁以逗號自由組合多條規則（例如 `beta_drift,rate_kelly_kf`），同日觸發時彙整為單一則 LINE／Email 警報。
 
 ---
@@ -39,9 +39,9 @@
 
 ### 支援的 `Rules` 代碼（可任意逗號組合）
 - `beta_drift`：原版靜態 `BetaLowerBound ~ BetaUpperBound` 檢查（觸發時以被觸碰的邊界值作為建議股數之目標 Beta）
-- `rate_kelly_kf`：**★ Top 1** Rate-Kelly 同β (`KF-Smooth↑×1.113`)
+- `rate_kelly_kf`：**★ Top 1** Rate-Kelly (`KF-Smooth↑`, `k=0.50`, 無事後校準常數)
 - `rate_kelly_dual`：**Top 2** Rate-Kelly 原版 (`Dual-HV`)
-- `mm_kf`：**Top 3** Moreira-Muir `1/σ²` (`KF-Smooth↑×1.113`，無 `μ`、無 `r_f`)
+- `mm_kf`：**Top 3** Moreira-Muir `1/σ²` (`KF-Smooth↑`，無 `μ`、無 `r_f`)
 - `rate_lo_065`：**Top 4** Rate-Lo 防禦版 (`SR=0.65, Dual-HV`)
 - `lo_20_12`：**Top 5** Lo Dual 防禦版 (`20%/1.2×, Dual-HV`，無 `μ`、無 `r_f`)
 
