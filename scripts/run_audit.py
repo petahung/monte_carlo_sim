@@ -85,6 +85,7 @@ def call_gemini(prompt: str) -> str:
 
     last_error = None
     all_transient = True
+    fallback_reason = "暫時過載"
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         req = urllib.request.Request(
@@ -104,7 +105,7 @@ def call_gemini(prompt: str) -> str:
                     data = json.loads(resp.read().decode("utf-8"))
                 text = data["candidates"][0]["content"]["parts"][0]["text"]
                 if model != primary_model:
-                    text = f"> ℹ️ 主模型 `{primary_model}` 暫時過載，已自動切換備援模型 `{model}` 完成核察。\n\n{text}"
+                    text = f"> ℹ️ 主模型 `{primary_model}` {fallback_reason}，已自動切換備援模型 `{model}` 完成核察。\n\n{text}"
                 return text
             except urllib.error.HTTPError as e:
                 body = e.read().decode("utf-8", errors="ignore")
@@ -116,6 +117,12 @@ def call_gemini(prompt: str) -> str:
                         time.sleep(wait)
                         continue
                     print(f"[{model}] HTTP {e.code} exhausted retries; trying next fallback model.")
+                    break
+                if e.code == 404:
+                    all_transient = False
+                    if model == primary_model:
+                        fallback_reason = "不存在或已下架（HTTP 404）"
+                    print(f"[{model}] HTTP 404 (model not found/deprecated); trying next fallback model. Body:\n{body[:200]}")
                     break
                 all_transient = False
                 print(f"[{model}] Non-retryable HTTP {e.code}. Body:\n{body}")
