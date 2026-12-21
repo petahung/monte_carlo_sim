@@ -42,7 +42,24 @@ def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument('--rebuild', action='store_true',
                     help='Skip online fetch; rebuild from local CSVs only')
+    ap.add_argument('--repair-from', default=None,
+                    help='Force re-fetch and rebuild rows on/after YYYY-MM-DD')
     return ap.parse_args()
+
+def find_first_continuity_mismatch(df: pd.DataFrame, tol_pct: float = 0.15) -> int | None:
+    """Return first row index where Close-to-Close pct_change diverges from
+    NDX_DailyReturn by > tol_pct percentage points (signals dropped trading days)."""
+    if len(df) < 2:
+        return None
+    closes = df['NDX_Close'].astype(float).to_numpy()
+    rets   = df['NDX_DailyReturn'].astype(float).to_numpy()
+    for i in range(1, len(df)):
+        if closes[i - 1] <= 0:
+            continue
+        calc_pct = (closes[i] / closes[i - 1] - 1.0) * 100.0
+        if abs(calc_pct - rets[i]) > tol_pct:
+            return i
+    return None
 
 # ── Data fetch helpers ─────────────────────────────────────────
 
@@ -57,6 +74,8 @@ def fetch_yfinance(ticker: str, start: str, end: str) -> pd.DataFrame | None:
             return None
         df = raw[['Close']].copy()
         df.index = pd.to_datetime(df.index).tz_localize(None)
+        df = df.sort_index()
+        df = df[~df.index.duplicated(keep='last')]
         df.columns = ['Price']
         df['Return'] = df['Price'].pct_change()
         return df.dropna()
@@ -79,6 +98,8 @@ def fetch_stooq(ticker: str, start: str, end: str) -> pd.DataFrame | None:
             return None
         df = df[['Date', 'Close']].rename(columns={'Close': 'Price'}).set_index('Date')
         df.index = pd.to_datetime(df.index).tz_localize(None)
+        df = df.sort_index()
+        df = df[~df.index.duplicated(keep='last')]
         df['Return'] = df['Price'].pct_change()
         return df.dropna()
     except Exception as e:
@@ -248,8 +269,37 @@ def main():
     lever_path = os.path.join(DIR, 'ndx_leveraged.csv')
     existing   = pd.read_csv(lever_path)
     existing['Date'] = pd.to_datetime(existing['Date'])
-    last_date  = existing['Date'].iloc[-1]
-    print(f"Existing data: {existing['Date'].iloc[0].date()} ~ {last_date.date()} ({len(existing)} rows)")
+    print(f"Existing data: {existing['Date'].iloc[0].date()} ~ {existing['Date'].iloc[-1].date()} ({len(existing)} rows)")
+
+    # Detect explicit or automatic continuity repair (e.g. previously dropped trading days)
+    repair_mode   = False
+    orig_tail_len = 0
+    base_existing = existing
+
+    if args.repair_from:
+        cutoff = pd.Timestamp(args.repair_from)
+        mask   = existing['Date'] >= cutoff
+        if mask.any():
+            repair_idx = int(mask.idxmax())
+            if repair_idx < 1:
+                raise ValueError(f"--repair-from {args.repair_from} must be after the first row")
+            base_existing = existing.iloc[:repair_idx].copy()
+            repair_mode   = True
+            orig_tail_len = len(existing) - repair_idx
+            print(f"Repair mode (--repair-from {args.repair_from}): anchoring at "
+                  f"{base_existing['Date'].iloc[-1].date()} (replacing {orig_tail_len} row(s))")
+    elif not args.rebuild:
+        bad_idx = find_first_continuity_mismatch(existing)
+        if bad_idx is not None:
+            bad_date      = existing['Date'].iloc[bad_idx].date()
+            base_existing = existing.iloc[:bad_idx].copy()
+            repair_mode   = True
+            orig_tail_len = len(existing) - bad_idx
+            print(f"WARNING: Continuity mismatch detected at {bad_date} (row {bad_idx}); "
+                  f"auto-repairing from anchor {base_existing['Date'].iloc[-1].date()} "
+                  f"(replacing {orig_tail_len} row(s)) ...")
+
+    last_date = base_existing['Date'].iloc[-1]
 
     # RF anchor file
     rf_candidates = [f for f in os.listdir(DIR)
@@ -267,23 +317,34 @@ def main():
             print(f"  Manual CSVs cover up to {all_manual.index[-1].date()}, "
                   f"{len(new_prices)} new row(s) after {last_date.date()}")
     else:
-        fetch_start = (last_date + timedelta(days=1)).strftime('%Y-%m-%d')
+        # Look back 10 calendar days before last_date so pct_change() always has the
+        # true prior trading day's close and NEVER drops the first new trading day as NaN.
+        fetch_start = (last_date - timedelta(days=10)).strftime('%Y-%m-%d')
         fetch_end   = (datetime.now() + timedelta(days=1)).strftime('%Y-%m-%d')
 
-        if last_date.date() >= today:
+        if last_date.date() >= today and not repair_mode:
             print("Already up to date.")
         else:
-            print(f"Fetching ^NDX  {fetch_start} → {today} ...")
-            new_prices = fetch_yfinance('^NDX', fetch_start, fetch_end)
+            print(f"Fetching ^NDX  {fetch_start} → {today} (keeping rows > {last_date.date()}) ...")
+            fetched = fetch_yfinance('^NDX', fetch_start, fetch_end)
+            if fetched is not None and not fetched.empty:
+                new_prices = fetched[fetched.index > last_date]
             if new_prices is None or new_prices.empty:
-                print("  yfinance failed, trying Stooq ...")
-                new_prices = fetch_stooq('%5endx', fetch_start, today.strftime('%Y-%m-%d'))
-            if new_prices is None or new_prices.empty:
-                print("  Both sources failed. Checking for manual CSVs ...")
+                print("  yfinance returned no new rows, trying Stooq ...")
+                fetched = fetch_stooq('%5endx', fetch_start, today.strftime('%Y-%m-%d'))
+                if fetched is not None and not fetched.empty:
+                    new_prices = fetched[fetched.index > last_date]
+            if (new_prices is None or new_prices.empty) and not repair_mode:
+                print("  Both sources returned no new rows. Checking for manual CSVs ...")
                 all_manual = load_manual_csvs()
                 if not all_manual.empty:
                     new_prices = all_manual[all_manual.index > last_date]
                     print(f"  Found {len(new_prices)} new manual row(s).")
+            if repair_mode and (new_prices is None or len(new_prices) < orig_tail_len):
+                got = 0 if new_prices is None else len(new_prices)
+                print(f"ERROR: Repair fetch returned only {got} row(s) (< existing {orig_tail_len}); "
+                      "aborting without overwriting ndx_leveraged.csv.")
+                sys.exit(1)
             if new_prices is None or new_prices.empty:
                 print("\nNo new data available. Run with --rebuild to reprocess existing files.")
                 sys.exit(0)
@@ -336,7 +397,7 @@ def main():
             print("  Live RF fetch failed; using local irx_history.csv / last known rate.")
 
     # ── C. Build RF lookup (prefers data/irx_history.csv, legacy fallback) ──
-    last_rf = float(existing['RF_Annual_Pct'].iloc[-1])
+    last_rf = float(base_existing['RF_Annual_Pct'].iloc[-1])
     interp_rf = build_rf_lookup(
         DIR,
         current_rf_pct=current_rf,
@@ -351,7 +412,7 @@ def main():
         print(f"  RF source: last known rate ({last_rf:.4f}%/yr)")
 
     # ── D. Compute new rows ────────────────────────────────────
-    last_row  = existing.iloc[-1]
+    last_row  = base_existing.iloc[-1]
     cum_state = {
         'NDX_Indexed': float(last_row['NDX_Indexed']),
         'NDX2L':       float(last_row['NDX2L']),
@@ -362,13 +423,27 @@ def main():
     new_rows = build_rows(new_prices, interp_rf, cum_state)
     print(f"Computed {len(new_rows)} new row(s).")
 
-    # ── E. Save ndx_leveraged.csv ──────────────────────────────
-    existing_str = existing.copy()
+    # ── E. Validate & Save ndx_leveraged.csv ───────────────────
+    existing_str = base_existing.copy()
     existing_str['Date'] = existing_str['Date'].dt.strftime('%Y-%m-%d')
     updated = pd.concat(
         [existing_str, pd.DataFrame(new_rows, columns=COLS)],
         ignore_index=True,
     )
+
+    dates_list = updated['Date'].tolist()
+    if len(dates_list) != len(set(dates_list)) or any(
+        dates_list[i] <= dates_list[i - 1] for i in range(1, len(dates_list))
+    ):
+        print("ERROR: Post-build date monotonicity/uniqueness check failed; aborting save.")
+        sys.exit(1)
+    post_bad = find_first_continuity_mismatch(updated)
+    if post_bad is not None:
+        print(f"ERROR: Post-build Close-vs-Return continuity check failed at {updated['Date'].iloc[post_bad]} "
+              f"(Close={updated['NDX_Close'].iloc[post_bad]}, Ret={updated['NDX_DailyReturn'].iloc[post_bad]}); aborting save.")
+        sys.exit(1)
+    print("  Continuity & monotonicity check: PASS (0 Close-vs-Return mismatches)")
+
     updated.to_csv(lever_path, index=False)
     print(f"Saved ndx_leveraged.csv: {len(updated)} rows "
           f"(last: {new_rows[-1]['Date']})")
