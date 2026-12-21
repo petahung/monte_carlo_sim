@@ -20,7 +20,10 @@
 | `<Account>SheetID` | 選填 | 各帳戶備份試算表 ID（鍵名於 `Config` 分頁 `ArchiveSheetProp` 欄指定） |
 | `AlertEmail` | 選填 | 觸發警報時同步寄信之 Email（未設定則自動略過 Email，僅發 LINE） |
 | `WidgetToken` | 選填 | `doGet()` 唯讀 Widget JSON 的查詢金鑰 `?token=...`（建議設定） |
-| `StockerXFolderID` | 選填 | Google Drive `StockerX_Imports/` 資料夾 ID（待提供 CSV 範本後啟用解析） |
+| `StockerXFolderID` | 選填 | Google Drive `StockerX` 資料夾 ID（存放 `<Account>-YYYYMMDD.csv`） |
+| `StockerXOutputSheetID` | 選填 | 轉譯輸出之資產配置試算表 ID（未填時首次執行 `buildStockerXAllocationSheet()` 會自動於 `StockerXFolderID` 內建立並回存；絕不覆寫 `MainSheetID` 原表） |
+
+> **StockerX 轉譯規則**：`buildStockerXAllocationSheet()`／`syncPortfolioNow()` 會自動將 `District = CRYPTO` 拆分至獨立 `Crypto` 分頁，主帳戶分頁僅保留持倉股數並於底部附上**手動現金與場外負債列**（台幣／美金定存、房貸、信貸、股票質押，負債請填負數以正確計入淨資產 Beta），日後更新 CSV 重新轉譯時會自動保留您手動填入的現金／負債與 Beta 上下限。
 
 ---
 
