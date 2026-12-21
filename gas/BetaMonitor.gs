@@ -21,7 +21,7 @@ const KF_CONST = Object.freeze({
   PHI:      0.98,
   Q_BASE:   0.0005,
   Q_MULT:   25.0,
-  SB_MULT:  1.113,
+  SB_MULT:  1.0,                 // Unadjusted ex-ante KF-Smooth↑ (1.113 is evaluation-only same-Beta diagnostic)
   X_BAR:    Math.log(0.22),
   P_INIT:   0.05,
   SQRT_252: Math.sqrt(252)
@@ -40,9 +40,9 @@ const DEFAULT_CONFIG_ROWS = [
 
 const RULE_LABELS = Object.freeze({
   beta_drift:      "Beta Drift (靜態上下限)",
-  rate_kelly_kf:   "★ Rate-Kelly 同β (KF×1.113)",
+  rate_kelly_kf:   "★ Rate-Kelly (KF-Smooth↑)",
   rate_kelly_dual: "Rate-Kelly 原版 (Dual-HV)",
-  mm_kf:           "Moreira-Muir 1/σ² (KF×1.113)",
+  mm_kf:           "Moreira-Muir 1/σ² (KF-Smooth↑)",
   rate_lo_065:     "Rate-Lo 防禦 (SR=0.65)",
   lo_20_12:        "Lo Dual 防禦 (20%/1.2×)"
 });
@@ -1501,12 +1501,32 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
   const actualBeta = readTabNamedValue_(ss, sheet, accountName, "CurrentBeta");
   const upperLimit = readTabNamedValue_(ss, sheet, accountName, "BetaUpperBound");
   const lowerLimit = readTabNamedValue_(ss, sheet, accountName, "BetaLowerBound");
+  const ctx = marketCtx || fetchAndPersistMarketState_(ss);
   if (typeof actualBeta !== "number" || !isFinite(actualBeta)) {
-    Logger.log("Warn: CurrentBeta is not a finite number for " + accountName);
+    const rawStr = (actualBeta === null || actualBeta === undefined || actualBeta === "") ? "空白" : String(actualBeta);
+    Logger.log("Warn: CurrentBeta is not a finite number for " + accountName + " (raw=" + rawStr + ")");
+    const warnLines = [
+      "Hi, " + accountName + "! ⚠️",
+      "試算表「" + accountName + "」的 CurrentBeta 目前異常（讀值：" + rawStr + "），本次無法判斷是否觸發再平衡。",
+      "💡 常見原因：GOOGLEFINANCE 暫時回傳 #N/A 污染了總計列，請檢查該分頁報價公式或稍後重跑。"
+    ];
+    if (ctx && ctx.signal && ctx.targets && isFinite(ctx.targets.rate_kelly_kf)) {
+      warnLines.push("🎯 參考：今日 Top1 Rate-Kelly KF 目標 Beta 為 " + ctx.targets.rate_kelly_kf.toFixed(2) + "×（數據日 " + ctx.signal.date + "）");
+    }
+    const warnMsg = warnLines.join("\n");
+    const userLineId = getProp_(cfg.lineIdProp, false);
+    const primaryLineId = bundle.primary ? getProp_(bundle.primary.lineIdProp, false) : "";
+    if (userLineId) sendLineMessage(userLineId, warnMsg);
+    if (!cfg.isPrimary && cfg.notifyPrimaryOnAlert && primaryLineId && primaryLineId !== userLineId) {
+      sendLineMessage(primaryLineId, warnMsg);
+    }
+    const emailRecipient = getProp_("AlertEmail", false);
+    if (emailRecipient) {
+      MailApp.sendEmail(emailRecipient, "⚠️ Beta 監控異常：" + accountName + " (CurrentBeta=" + rawStr + ")", warnMsg);
+    }
     return;
   }
 
-  const ctx = marketCtx || fetchAndPersistMarketState_(ss);
   const evalRes = evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, ctx.signal, cfg);
 
   if (!evalRes.anyTriggered) {

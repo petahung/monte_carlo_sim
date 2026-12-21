@@ -400,9 +400,9 @@ tr:hover td{background:var(--bg-hover)}
       <option value="6">6. 彈性再平衡（進取）</option>
       <option value="7">7. 滑翔路徑（Glide Path）</option>
       <optgroup label="── 波動率與利率動態調倉（定案 Top 5）──">
-        <option value="13">★ 1. Rate-Kelly 同β（KF-Smooth↑×1.113）</option>
+        <option value="13">★ 1. Rate-Kelly（KF-Smooth↑）</option>
         <option value="8">2. Rate-Kelly 原版（Dual-HV）</option>
-        <option value="9">3. Moreira-Muir 1/σ²（KF-Smooth↑×1.113）</option>
+        <option value="9">3. Moreira-Muir 1/σ²（KF-Smooth↑）</option>
         <option value="14">4. Rate-Lo 防禦版（SR=0.65, Dual-HV）</option>
         <option value="11">5. Lo Dual 防禦版（20% / 1.2×）</option>
       </optgroup>
@@ -1630,28 +1630,28 @@ tr:hover td{background:var(--bg-hover)}
       <div class="gls-grid">
         <div class="gls-card">
           <div class="gls-term">波動率核心匹配法則 ＆ 交易死區</div>
-          <div class="gls-en">KF-Smooth↑×1.113 vs Dual-Window HV &amp; No-Trade Band (δ)</div>
-          <div class="gls-def">經 Phase 1–4 實證與 10 大跨市場健檢，定案核心法則為<strong>「二次方（1/σ²）配 KF-Smooth↑×1.113、一次方（1/σ）配 Dual-HV」</strong>：對數卡爾曼濾波器（<code>φ=0.98, Q=0.0005</code>，僅在波動飆升時觸發 25× 加速）大幅消除二次方策略的平方雜訊與鬼影效應；一次方策略則以 <code>max(HV21, HV125)</code> 的快降慢升包絡最穩健。</div>
-          <div class="gls-formula">σ_KF,t-1   = exp(x̂_t-1 + 0.5·P_t-1) × 1.113   (供 1/σ² 家族)
+          <div class="gls-en">KF-Smooth↑ vs Dual-Window HV &amp; No-Trade Band (δ)</div>
+          <div class="gls-def">經 Phase 1–4 實證與 10 大跨市場健檢，定案核心法則為<strong>「二次方（1/σ²）配未校準 KF-Smooth↑、一次方（1/σ）配 Dual-HV」</strong>：對數卡爾曼濾波器（<code>φ=0.98, Q=0.0005</code>，僅在波動飆升時觸發 25× 加速）大幅消除二次方策略的平方雜訊與鬼影效應，且<strong>實盤不套用事後同β 校準常數</strong>（同β 僅供研究檢核）；一次方策略則以 <code>max(HV21, HV125)</code> 的快降慢升包絡最穩健。</div>
+          <div class="gls-formula">σ_KF,t-1   = exp(x̂_t-1 + 0.5·P_t-1)         (供 1/σ² 家族，零事後校準)
 σ_dual,t-1 = max(HV_21d,t-1 , HV_125d,t-1)     (供 1/σ 家族)
 觸發條件：|w_target − w_actual| ≥ δ（預設 δ = 0.15×）</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>實盤價值：</strong>嚴格使用 <code>t−1</code> 收盤數據（零前視偏誤）；搭配 <code>δ = 0.15×</code> 絕對 Beta 交易死區，兼顧抗滑價（5–20 bps）與極低年周轉率。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>實盤價值：</strong>嚴格使用 <code>t−1</code> 收盤數據（零前視偏誤、零事後常數）；搭配 <code>δ = 0.15×</code> 絕對 Beta 交易死區，兼顧抗滑價（5–20 bps）與低年周轉率。</div>
         </div>
 
         <div class="gls-card">
-          <div class="gls-term">1. Rate-Kelly 同β（KF-Smooth↑×1.113）★ Top 1</div>
+          <div class="gls-term">1. Rate-Kelly（KF-Smooth↑）★ Top 1</div>
           <div class="gls-en">Rate-Aware Asymmetric Half-Kelly + Adaptive Log-KF</div>
-          <div class="gls-def">將利率感知不對稱半凱利（<code>^IRX</code> + 借貸利差 <code>0.75%</code>）的風險分母升級為 <code>KF-Smooth↑×1.113</code>。在相同平均 Beta（1.12×）下全面超越 Dual-HV 原版：NDX 全歷史 CAGR 提升至 17.45%、Sharpe 0.694、MDD 降至 −35.8%、年周轉率再降，且在 10 大全球市場 MC 配對勝率 8/10 勝出。</div>
+          <div class="gls-def">將利率感知不對稱半凱利（<code>^IRX</code> + 借貸利差 <code>0.75%</code>）的風險分母升級為未校準 <code>KF-Smooth↑</code>。完全不帶入事後同β 係數，直接由事前設定的 <code>k = 0.50</code> 決定風險預算（NDX 全歷史 CAGR 18.69%、Sharpe 0.700、Avg β 1.20×、MDD −44.1%）。</div>
           <div class="gls-formula">w_cash = k · (μ − r_f) / σ_KF²
 w_lev  = k · (μ − (r_f + spread)) / σ_KF²
 w_t = min(L_max, w_cash ≤ 1 ? w_cash : (w_lev &gt; 1 ? w_lev : 1.0))</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>預設參數：</strong>μ = 16%、k = 0.50、spread = 0.75%、L_max = 1.6×、δ = 0.15×。另保留 <strong>Top 2 原版 Dual-HV</strong> 作為基準對照。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>預設參數：</strong>μ = 16%、k = 0.50、spread = 0.75%、L_max = 1.6×、δ = 0.15×。另保留 <strong>Top 2 原版 Dual-HV</strong> 作為保守基準對照。</div>
         </div>
 
         <div class="gls-card">
-          <div class="gls-term">3. Moreira-Muir 1/σ²（KF-Smooth↑×1.113）</div>
+          <div class="gls-term">3. Moreira-Muir 1/σ²（KF-Smooth↑）</div>
           <div class="gls-en">Volatility-Managed Portfolio (Moreira &amp; Muir, 2017)</div>
-          <div class="gls-def">《Journal of Finance》(2017) 經典變異數倒數策略，升級為 <code>KF-Smooth↑×1.113</code> 分母。<strong>完全不需要估計預期報酬 μ 或追蹤利率 r_f</strong>，避開所有期望報酬參數過擬合風險；NDX 全歷史 CAGR 15.94%、MDD −36.7%（2001–26 僅 −32.0%），是無參數家族的進取首選。</div>
+          <div class="gls-def">《Journal of Finance》(2017) 經典變異數倒數策略，升級為未校準 <code>KF-Smooth↑</code> 分母。<strong>完全不需要估計預期報酬 μ 或追蹤利率 r_f</strong>，避開所有期望報酬參數過擬合風險，是無參數家族的進取首選。</div>
           <div class="gls-formula">w_t = min(L_max, c / σ_KF,t-1²)（預設 c = 0.055, L_max = 1.6×）</div>
           <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>取捨：</strong>不隨聯邦利率調整，高息期間融資成本略高於 Rate-Kelly；但對任何市場皆無需假設 μ。</div>
         </div>
@@ -2803,9 +2803,9 @@ function parseData(text, name) {
   }
   const SQRT252 = Math.sqrt(252);
   let sum10 = 0, sumSq10 = 0, sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0, sumCl200 = 0;
-  // Frozen KF-Smooth↑(10d) × 1.113 state (chi2 df=9 exact log-std bias & 0.5*trigamma variance)
+  // Frozen KF-Smooth↑(10d) unadjusted state (chi2 df=9 exact log-std bias & 0.5*trigamma variance; 1.113 is evaluation-only)
   const KF_BIAS_10 = -0.05760323520651889, KF_R_10 = 0.12436255151734016;
-  const KF_PHI = 0.98, KF_Q_BASE = 0.0005, KF_Q_MULT = 25.0, KF_SB_MULT = 1.113, KF_XBAR = Math.log(0.22);
+  const KF_PHI = 0.98, KF_Q_BASE = 0.0005, KF_Q_MULT = 25.0, KF_SB_MULT = 1.0, KF_XBAR = Math.log(0.22);
   let kfX = KF_XBAR, kfP = 0.05;
   for (let i = 0; i < N; i++) {
     // At day i, rolling sums hold days [i-W .. i-1] strictly!
@@ -3108,9 +3108,9 @@ function showRebalOpts(fromUser) {
     }
 
     const dynDesc = {
-      '13': '★ 定案 #1：w = min(L_max, k·(μ − r_f/r_borrow) / σ_KF²)，採自適應對數卡爾曼濾波 (10d, ×1.113 同Beta)，全表最高 Calmar 與跨市場 8/10 勝出',
+      '13': '★ 定案 #1：w = min(L_max, k·(μ − r_f/r_borrow) / σ_KF²)，採未校準自適應對數卡爾曼濾波 (10d，零事後常數，預設 k=0.50)',
       '8':  '定案 #2：w = min(L_max, k·(μ − r_f/r_borrow) / max(HV21, HV125)²)，零狀態機雙窗口基準',
-      '9':  '定案 #3：w = min(L_max, c / σ_KF²)，Moreira-Muir (2017) 變異數倒數控管配 KF-Smooth↑×1.113，無 μ／無利率假設',
+      '9':  '定案 #3：w = min(L_max, c / σ_KF²)，Moreira-Muir (2017) 變異數倒數控管配未校準 KF-Smooth↑，無 μ／無利率假設',
       '14': '定案 #4：w = min(L_max, (μ − r_f/r_borrow) / (SR · σ_dual))，利率感知一次方防禦，全表最淺 MC 左尾回撤',
       '11': '定案 #5：w = min(L_max, σ_tgt / max(HV21, HV125))，無 μ 假設跨市場通用防禦首選，年換手僅 ~86%',
       '10': '對照組：w = min(L_max, σ_tgt / max(HV21, HV125))，雙窗口同 Beta 成長版',
@@ -4076,7 +4076,7 @@ function simulateCore(p, D, onProgress) {
     let sum10 = 0, sumSq10 = 0, sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0;
     let simPx = 1.0, sumPx = 200.0, prevRf = 0;
     const KF_BIAS_10 = -0.05760323520651889, KF_R_10 = 0.12436255151734016;
-    const KF_PHI = 0.98, KF_Q_BASE = 0.0005, KF_Q_MULT = 25.0, KF_SB_MULT = 1.113, KF_XBAR = Math.log(0.22);
+    const KF_PHI = 0.98, KF_Q_BASE = 0.0005, KF_Q_MULT = 25.0, KF_SB_MULT = 1.0, KF_XBAR = Math.log(0.22);
     let kfX = KF_XBAR, kfP = 0.05, pathKfSb = Math.exp(kfX + 0.5 * kfP) * KF_SB_MULT;
 
     // Cash-flow-adjusted annual cost basis for Smart/Flexible Rebalancing (Strategies 4-6)
@@ -6567,7 +6567,7 @@ function setCmpMddView(mode) {
 const CLASSIC_PRESETS = [
   {
     key: 'rate_kelly_kf', enabled: true, badge: '★ Top 1',
-    short: 'Rate-Kelly 同β (KF-Smooth↑×1.113)',
+    short: 'Rate-Kelly (KF-Smooth↑)',
     colorDark: 'rgba(34,197,94,', colorLight: 'rgba(22,163,74,', rgb: '34,197,94',
     alloc: [1,0,0,0],
     rebal: { s:13, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
@@ -6581,7 +6581,7 @@ const CLASSIC_PRESETS = [
   },
   {
     key: 'mm_inv_var', enabled: true, badge: 'Top 3',
-    short: 'Moreira-Muir 1/σ² (KF×1.113, 無μ/無r)',
+    short: 'Moreira-Muir 1/σ² (KF-Smooth↑, 無μ/無r)',
     colorDark: 'rgba(56,189,248,', colorLight: 'rgba(2,132,199,', rgb: '56,189,248',
     alloc: [1,0,0,0],
     rebal: { s:9, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
