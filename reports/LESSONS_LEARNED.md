@@ -1,7 +1,7 @@
 # Strategy Research Lessons Learned
 
 > Purpose: Single record of frozen winning strategies, mathematical/economic attribution, rejected strategies (with DSR/PBO-honest reasons), empirical findings, and open verification gaps.
-> Last Updated: 2026-12-20
+> Last Updated: 2026-12-21
 > Companion Specs: `STRATEGY_BENCHMARK_SPEC.md`, `ARCHITECTURE_SPEC.md`
 > Evidence Base: `kalman_vs_dual_hv.html` (NDX `1986-03-26 ~ 2026-12-10`, 40.5y, `5 bps` one-way cost, `0.75%` spread, Stationary Block Bootstrap `1,200` paths × `20y`, `L = 126`)
 
@@ -132,3 +132,11 @@
 * **Portfolio Sync:** Option B — StockerX unencrypted CSV export → Google Drive (`StockerX_Imports/`) → GAS `syncPortfolioFromDrive_()` parser.
 * **Secrets & Config:** Tokens strictly isolated in GAS `Script Properties`; parameters and holdings externalized to Google Sheets (`Config`, `Portfolio`, `State`).
 * **Deployment Boundary:** GitHub remains public research/data/PWA; GAS remains private personal execution/alerts/read-only Widget JSON (`doGet()`).
+
+### 5.1 GAS & CI/CD Operational Security Lessons (2026-12-21)
+* **Never log GAS `Script Properties` via `Logger.log` / `console.log`:** Apps Script's built-in Executions log has **no manual delete button** (short-term retention until Google auto-purges; up to 30d in Cloud Logging if a standard GCP project is attached). Migrate properties via the GAS UI or a short-lived private file permanently deleted immediately; if any secret (e.g., `LineAccessToken`) is ever printed to Executions logs, reissue/rotate it immediately and clear local clipboard (`Set-Clipboard -Value $null` + `Win + V` history).
+* **`clasp@2.4.2` OAuth & silent-failure traps:**
+  * Google's granular OAuth consent screen leaves scope checkboxes unchecked by default during `clasp login` — **Select all** (specifically Apps Script project edit scope) must be checked, otherwise `clasp push` fails with `GaxiosError: Insufficient Permission`.
+  * `clasp@2.4.2 push --force` exits `0` even on `Push failed / GaxiosError`; `.github/workflows/deploy_gas.yml` must assert zero error signatures **and** a matching `Pushed [1-9][0-9]* files?` line to prevent false-green CI runs.
+  * After copying `~/.clasprc.json` into GitHub Secret `CLASPRC_JSON`, permanently delete the local file (`Remove-Item -Force`) and clear clipboard — do **not** run `clasp logout` (avoids risking server-side OAuth token revocation).
+* **Public-repo PR boundary:** `.github/workflows/reject_external_prs.yml` (`pull_request_target`, `contents: none`, zero checkout, zero secrets) auto-closes PRs from non-owner accounts or external forks.
