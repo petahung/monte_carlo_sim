@@ -21,7 +21,7 @@ const KF_CONST = Object.freeze({
   PHI:      0.98,
   Q_BASE:   0.0005,
   Q_MULT:   25.0,
-  SB_MULT:  1.113,
+  SB_MULT:  1.0,                 // Unadjusted ex-ante KF-Smooth↑ (1.113 is evaluation-only same-Beta diagnostic)
   X_BAR:    Math.log(0.22),
   P_INIT:   0.05,
   SQRT_252: Math.sqrt(252)
@@ -40,9 +40,9 @@ const DEFAULT_CONFIG_ROWS = [
 
 const RULE_LABELS = Object.freeze({
   beta_drift:      "Beta Drift (靜態上下限)",
-  rate_kelly_kf:   "★ Rate-Kelly 同β (KF×1.113)",
+  rate_kelly_kf:   "★ Rate-Kelly (KF-Smooth↑)",
   rate_kelly_dual: "Rate-Kelly 原版 (Dual-HV)",
-  mm_kf:           "Moreira-Muir 1/σ² (KF×1.113)",
+  mm_kf:           "Moreira-Muir 1/σ² (KF-Smooth↑)",
   rate_lo_065:     "Rate-Lo 防禦 (SR=0.65)",
   lo_20_12:        "Lo Dual 防禦 (20%/1.2×)"
 });
