@@ -21,7 +21,7 @@
 *(Note: Shallowest overall MC MDD P95 in the report is `Lo 防禦 20%/1.2× [Dual-HV]` at `-47.6%`, due to lower `L_max = 1.2x`.)*
 
 ### 1.1 Frozen Production Top 5 (Approved 2026-12-19 — Deployed to `index.html`)
-> Unified Protocol: `1986-09-25 ~ 2026-12-16` (`40.0y`), `t-1` signals, `5 bps` one-way cost, `0.75%` borrow spread, `δ=15%`, `1,000` paired `20y` MC paths (`L=126d`). Structure: **3 Rate-Aware + 2 Pure-Vol (no-`μ`, no-rate)**; **3 quadratic (`1/σ²`, KF-paired) + 2 linear (`1/σ`, Dual-HV-paired)**.
+> Unified Protocol: `1986-09-25 ~ 2026-12-16` (`40.2y`), `t-1` signals, `5 bps` one-way cost, `0.75%` borrow spread, `δ=15%`, `1,000` paired `20y` MC paths (`L=126d`). Structure: **3 Rate-Aware + 2 Pure-Vol (no-`μ`, no-rate)**; **3 quadratic (`1/σ²`, KF-paired) + 2 linear (`1/σ`, Dual-HV-paired)**.
 
 | Rank | Strategy [Vol Core] | Formula / Frozen Params | Hist Mul / CAGR | Sharpe / Calmar | Hist MDD (`01–26`) | Avg Beta / TO% | MC P5 / P50 CAGR | MC MDD P50 / P95 |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
