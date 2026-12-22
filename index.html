@@ -1651,9 +1651,9 @@ w_t = min(L_max, w_cash ≤ 1 ? w_cash : (w_lev &gt; 1 ? w_lev : 1.0))</div>
         <div class="gls-card">
           <div class="gls-term">3. Moreira-Muir 1/σ²（KF-Smooth↑）</div>
           <div class="gls-en">Volatility-Managed Portfolio (Moreira &amp; Muir, 2017)</div>
-          <div class="gls-def">《Journal of Finance》(2017) 經典變異數倒數策略，升級為未校準 <code>KF-Smooth↑</code> 分母。<strong>完全不需要估計預期報酬 μ 或追蹤利率 r_f</strong>，避開所有期望報酬參數過擬合風險，是無參數家族的進取首選。</div>
+          <div class="gls-def">《Journal of Finance》(2017) 經典變異數倒數策略，搭配未校準 <code>KF-Smooth↑</code> 分母。以單一固定常數 <code>c</code> 打包隱含固定的 <code>k(μ − r_f)</code> 風險預算，<strong>不追蹤動態無風險利率 r_f</strong>，介面與實作極簡。</div>
           <div class="gls-formula">w_t = min(L_max, c / σ_KF,t-1²)（預設 c = 0.055, L_max = 1.6×）</div>
-          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>取捨：</strong>不隨聯邦利率調整，高息期間融資成本略高於 Rate-Kelly；但對任何市場皆無需假設 μ。</div>
+          <div class="gls-def" style="margin-top:6px;color:var(--text-dim);font-size:0.85em"><strong>取捨：</strong>不隨聯邦利率調整，高息期間融資成本略高於 Rate-Kelly；因 <code>c</code> 已隱含固定超額報酬假設，更換市場時須依該市場風險溢酬重新設定 <code>c</code>。</div>
         </div>
 
         <div class="gls-card">
@@ -3110,7 +3110,7 @@ function showRebalOpts(fromUser) {
     const dynDesc = {
       '13': '★ 定案 #1：w = min(L_max, k·(μ − r_f/r_borrow) / σ_KF²)，採未校準自適應對數卡爾曼濾波 (10d，零事後常數，預設 k=0.50)',
       '8':  '定案 #2：w = min(L_max, k·(μ − r_f/r_borrow) / max(HV21, HV125)²)，零狀態機雙窗口基準',
-      '9':  '定案 #3：w = min(L_max, c / σ_KF²)，Moreira-Muir (2017) 變異數倒數控管配未校準 KF-Smooth↑，無 μ／無利率假設',
+      '9':  '定案 #3：w = min(L_max, c / σ_KF²)，Moreira-Muir (2017) 變異數倒數控管配未校準 KF-Smooth↑（固定常數 c 隱含 k(μ−r_f)，不追蹤動態利率）',
       '14': '定案 #4：w = min(L_max, (μ − r_f/r_borrow) / (SR · σ_dual))，利率感知一次方防禦，全表最淺 MC 左尾回撤',
       '11': '定案 #5：w = min(L_max, σ_tgt / max(HV21, HV125))，無 μ 假設跨市場通用防禦首選，年換手僅 ~86%',
       '10': '對照組：w = min(L_max, σ_tgt / max(HV21, HV125))，雙窗口同 Beta 成長版',
@@ -3809,7 +3809,7 @@ function computeDynamicTargetBeta(rebal, hv21, hv125, ma200Above, rfAnn, kfSb) {
     const wLev  = Math.max(0, k * (mu - (rf + sp)) / v);
     w = wCash <= 1.0 ? wCash : (wLev > 1.0 ? wLev : 1.0);
   } else if (s === 9) {
-    // Moreira-Muir 1/σ² 波動率管理（定案版配 KF-Smooth↑×1.113，無 μ／無利率假設）
+    // Moreira-Muir 1/σ² 波動率管理（未校準 KF-Smooth↑；固定常數 c 隱含 k(μ−r_f)，不追蹤動態利率）
     const sig = rebal.volCore === 'dual' ? sigmaDual : sigmaKf;
     const c = rebal.mmC != null ? rebal.mmC : 0.055;
     w = c / (sig * sig);
@@ -6581,7 +6581,7 @@ const CLASSIC_PRESETS = [
   },
   {
     key: 'mm_inv_var', enabled: true, badge: 'Top 3',
-    short: 'Moreira-Muir 1/σ² (KF-Smooth↑, 無μ/無r)',
+    short: 'Moreira-Muir 1/σ² (KF-Smooth↑, 固定常數c)',
     colorDark: 'rgba(56,189,248,', colorLight: 'rgba(2,132,199,', rgb: '56,189,248',
     alloc: [1,0,0,0],
     rebal: { s:9, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
