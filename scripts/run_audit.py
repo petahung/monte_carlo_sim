@@ -1,6 +1,8 @@
 import json
 import os
 import random
+import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -177,7 +179,16 @@ def post_pr_comment(body: str) -> None:
         resp.read()
 
 
+def is_audit_fail(report: str) -> bool:
+    """Return True when the LLM audit verdict line explicitly reports FAIL."""
+    return bool(re.search(r"結論[*`_\s]*[:：][*`_\s]*FAIL\b", report, re.IGNORECASE))
+
+
 if __name__ == "__main__":
     report = call_gemini(build_prompt())
     post_pr_comment(report)
     print(report)
+    if is_audit_fail(report):
+        print("\nLLM audit verdict is FAIL. Exiting with status 1.", file=sys.stderr)
+        sys.exit(1)
+
