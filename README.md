@@ -102,10 +102,10 @@ r_3x = 3 × r_ndx − 2 × r_f / 252 − er_3x / 252
 Where `r_f` is the annualized risk-free rate and `er` is the annual product expense ratio (QLD `0.95%`, TQQQ `0.88%`).
 
 > **Model Simplifications & Disclosures**
-> - **Zero borrow spread in synthetic LETFs**: Embedded financing uses pure `r_f` without an additional swap/repo spread (real leveraged ETFs pay a financing spread above `r_f`, so simulated 2×/3× returns are slightly optimistic vs real-world execution).
+> - **Borrow spread distinction**: Synthetic 2×/3× LETF return series (`v1`/`v2`) use pure `r_f` without an additional swap/repo spread (slightly optimistic vs real-world ETFs), whereas **dynamic rate-aware strategies (`Rate-Kelly` / `Rate-Lo`) explicitly apply a `0.75%` annual borrow spread (`r_borrow = r_f + 0.75%`)** when sizing leverage (`w > 1`).
 > - **Constant current expense ratio**: Current QLD (`0.95%`) / TQQQ (`0.88%`) expense ratios are backfilled across the entire 1985–present history.
 > - **Price Return vs Total Return**: Embedded NDX is Price Return (excluding ~0.6%–1.0%/yr dividends), whereas presets labeled `TR` (`S&P500 TR`, `TAIEX TR`, `0050 TR`) are Total Return.
-> - **Uniform rebalancing cost**: All rebalancing strategies (both static 2–7 and dynamic 8–12) deduct a uniform **5 bps (0.05%) one-way** transaction cost on portfolio turnover; Buy & Hold (Strategy 1) incurs zero rebalancing turnover.
+> - **Uniform rebalancing cost**: All rebalancing strategies (static 2–7 and dynamic 8–14) deduct a uniform **5 bps (0.05%) one-way** transaction cost on portfolio turnover; Buy & Hold (Strategy 1) incurs zero rebalancing turnover.
 
 ### Kelly Fraction
 The rolling optimal leverage is estimated over trailing 5/10/15/20-year windows using the continuous-time Kelly criterion on annualized arithmetic mean and sample variance of daily simple returns:
@@ -120,7 +120,7 @@ f* = (μ − r_f) / σ²
 
 ## Rebalancing Strategies
 
-The simulator provides **12 rebalancing strategies** (7 static/rule-based + 5 causal dynamic volatility/rate strategies) across 4 asset slots: 1× base index (`v0`), 2× leveraged ETF (`v1`), 3× leveraged ETF (`v2`), and cash (`v3`). Unless noted otherwise, standard rebalancing redistributes **gross asset value** (`gross = v0 + v1 + v2 + v3 = net equity + total loan balance`) according to target weights without modifying outstanding loan balances, deducting **5 bps one-way** transaction cost on turnover.
+The simulator provides **14 rebalancing strategies** (7 static/rule-based + 7 causal dynamic volatility/rate strategies: Top 5 + 2 controls) across 4 asset slots: 1× base index (`v0`), 2× leveraged ETF (`v1`), 3× leveraged ETF (`v2`), and cash (`v3`). Unless noted otherwise, standard rebalancing redistributes **gross asset value** (`gross = v0 + v1 + v2 + v3 = net equity + total loan balance`) according to target weights without modifying outstanding loan balances, deducting **5 bps one-way** transaction cost on turnover.
 
 ### Overview
 
@@ -133,7 +133,7 @@ The simulator provides **12 rebalancing strategies** (7 static/rule-based + 5 ca
 | 5 | **Flexible — Defensive** | Year-end (every 252 trading days) | Same as Strategy 4 | Moves leveraged gains to cash in up years; sells 1× index to top up leverage in down years, **preserving the cash buffer** |
 | 6 | **Flexible — Aggressive** | Year-end (every 252 trading days) | Same as Strategy 4 | Rotates leveraged gains into 1× index in up years (maintaining Beta); tops up leverage from cash at **1.5× scale** in down years |
 | 7 | **Glide Path** | Fixed interval | End-of-horizon target allocation (must sum to 100%) & rebalancing interval (same as Strategy 2) | Linearly transitions target weights from initial allocation to final allocation over time (e.g. high leverage gradually de-risked) |
-| 8–12 | **Dynamic Volatility / Rate Top 5** | Daily (`t−1` lagged signals) when `|w_target − w_actual| ≥ δ` (default absolute Beta band `δ = 0.15×`) | Strategy-specific (`μ, k, spread, c, σ_tgt, bearMult`) + `L_max`, `δ` | Causal path-consistent dual-window HV (`max(HV21, HV125)`) and/or `^IRX` / `MA200` dynamic Beta targeting (Rate-Kelly, Moreira-Muir 1/σ², Lo Dual 28%/1.6×, Lo Dual 20%/1.2×, MA200 × Lo Dual) |
+| 8–14 | **Dynamic Volatility / Rate (Top 5 + 2 Controls)** | Daily (`t−1` lagged signals) when `|w_target − w_actual| ≥ δ` (default absolute Beta band `δ = 0.15×`) | Strategy-specific (`μ, k, spread, c, SR, σ_tgt, bearMult`) + `L_max`, `δ` | Causal path-consistent unadjusted `KF-Smooth↑` (for `1/σ²` family) or dual-window HV `max(HV21, HV125)` (for `1/σ` family) with `^IRX` / `MA200` (Rate-Kelly KF & Dual-HV, Moreira-Muir 1/σ² fixed `c`, Rate-Lo, Lo Dual 20%/1.2×, plus 2 controls). See [`STRATEGY_BENCHMARK_SPEC.md`](./STRATEGY_BENCHMARK_SPEC.md) & [`reports/LESSONS_LEARNED.md`](./reports/LESSONS_LEARNED.md). |
 
 ### Strategy Details
 
