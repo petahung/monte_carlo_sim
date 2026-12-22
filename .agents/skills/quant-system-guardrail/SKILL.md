@@ -36,3 +36,16 @@ description: 個人量化研究與 GitHub + GAS + StockerX 自動化執行系統
   - 關鍵量化差距
   - 重新評估條件
 - 文件寫作紀律（Docs-as-Code）：描述規則與結論須明確量化（禁模糊形容詞）；跨檔案引用一律採章節連結，禁止重複複製已定義的規格或參數。
+
+## 6. PR Push 後自動 LLM 核察閉環（Auto-Audit & Fix Loop）
+- **適用時機**：凡透過 Agent 執行 `git push` 至 PR 分支，且變更觸及 `.github/workflows/llm_audit.yml` 監控路徑（`.py`, `.gs`, `.js`, `.html`, `.md`, `data/schemas/**`）。
+- **強制執行步驟**：
+  1. **自動等待結果**：推完後以 `gh run watch` 或輪詢 `gh pr view --comments` 等待對應 commit 的 `LLM Strategy & Code Audit` 完成，並讀取最新一則 `🤖 自動 LLM 核察報告` 留言。
+  2. **依結論分流**：
+     - `PASS`：結束閉環並回報使用者。
+     - `⚠️ Gemini API 暫時過載`（略過）：回報使用者並提示可於 GitHub Actions 重跑。
+     - `FAIL`：**嚴禁未查核即盲改**，必須先逐條比對原始檔、完整 diff 與三份 SSOT 核心 MD，將每項指摘分類為：
+       - **真缺陷（True Positive）**：立即修正程式碼／文件 → 執行對應本地確定性驗證（語法檢查、單元測試或回測驗證）→ commit 並 push 至同一 PR 分支 → 回到步驟 1 重新確認。
+       - **誤報（False Positive，如超過 `scripts/run_audit.py` 的 `MAX_DIFF_CHARS` 截斷上限或語境不足）** 或 **涉及核心門檻／權限紅線變更**：停止自動 push，整理程式碼行號與反證回報使用者裁決。
+  3. **迴圈上限（Loop Guard）**：單次任務最多自動修正並重推 **2 輪**；若第 2 輪後仍為 `FAIL`，立即停止自動修正並將剩餘問題整理給使用者決策。
+
