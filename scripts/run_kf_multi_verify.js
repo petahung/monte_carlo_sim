@@ -489,26 +489,100 @@ function runWindow(label, data, est, startDate) {
   console.log("\n[Phase 2: Backtest & 5–20 bps Stress]");
   console.log("Strategy                  | CAGR(5bp) | CAGR(20bp) | Sh(5bp) | Sh(20bp) | Calmar |  MDD   | Avgβ  | Tr/yr |  TO%");
   const retMap5 = {};
+  const retMap20 = {};
   for (const [name, sArr, rArr, mult] of configs) {
     const r5  = runBacktest(data, sArr, rArr, startIdx, endIdx, 5, mult);
     const r20 = runBacktest(data, sArr, rArr, startIdx, endIdx, 20, mult);
     retMap5[name] = r5.dailyRet;
+    retMap20[name] = r20.dailyRet;
     console.log(
       `${name.padEnd(25)} | ${(r5.cagr*100).toFixed(2).padStart(8)}% | ${(r20.cagr*100).toFixed(2).padStart(9)}% | ${r5.sharpe.toFixed(3).padStart(7)} | ${r20.sharpe.toFixed(3).padStart(8)} | ${r5.calmar.toFixed(3).padStart(6)} | ${(r5.mdd*100).toFixed(1).padStart(5)}% | ${r5.avgBeta.toFixed(2)}× | ${r5.tradesPerYr.toFixed(1).padStart(5)} | ${(r5.turnover*100).toFixed(0).padStart(4)}%`
     );
   }
 
-  // Paired MC (1,000 paths x 20y, pre-computed daily return bootstrap — note: no in-path filter recomputation)
+  // Paired MC (1,000 paths x 20y, 5bps & 20bps): report ALL 3 paired win-rates (CAGR / Sharpe / shallower MDD)
   const rfSlice = data.rfArr.slice(startIdx - 1, endIdx - 1);
-  const mc = runPairedMC(retMap5, rfSlice, 1000, 252 * 20, 126);
+  const mc5  = runPairedMC(retMap5,  rfSlice, 1000, 252 * 20, 126);
+  const mc20 = runPairedMC(retMap20, rfSlice, 1000, 252 * 20, 126);
   const kDual = "Dual-HV (k=0.50)";
   const k1d   = "1D KF raw (k=0.50)";
-  console.log("\n[Paired MC (1,000 × 20y, L=126d, 5bps, return-series bootstrap) — Win-Rate vs 1D KF raw / 1D KF 同β / Dual-HV]");
-  console.log("Strategy                  | MC P5  | MC P50 | MDD P50 | MDD P95 | WinSh vs 1DRaw | WinSh vs 1DSB | WinSh vs Dual");
+  console.log("\n[Paired MC (1,000 × 20y, L=126d, 5bps) — Full Win-Rates (CAGR / Sh / MDD) vs 1D KF raw, 1D KF 同β & Dual-HV]");
+  console.log("Strategy                  | P5/P50/P95 CAGR     | MDD P50/P95  | vs 1DRaw (C/S/M)     | vs 1DSB (C/S/M)      | vs Dual (C/S/M)");
   for (const [name] of configs) {
-    const s = mc[name];
+    const s = mc5[name];
+    const fmt3 = (b) => `${winRate(s.cagr, b.cagr).toFixed(1)}/${winRate(s.sh, b.sh).toFixed(1)}/${winRate(s.mdd, b.mdd).toFixed(1)}%`;
     console.log(
-      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1).padStart(5)}% | ${(pct(s.cagr,0.50)*100).toFixed(1).padStart(5)}% | ${(pct(s.mdd,0.50)*100).toFixed(1).padStart(6)}% | ${(pct(s.mdd,0.05)*100).toFixed(1).padStart(6)}% | ${winRate(s.sh, mc[k1d].sh).toFixed(1).padStart(13)}% | ${winRate(s.sh, mc[k1dSb].sh).toFixed(1).padStart(12)}% | ${winRate(s.sh, mc[kDual].sh).toFixed(1).padStart(12)}%`
+      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1)}/${(pct(s.cagr,0.50)*100).toFixed(1)}/${(pct(s.cagr,0.95)*100).toFixed(1)}%`.padEnd(47) +
+      ` | ${(pct(s.mdd,0.50)*100).toFixed(1)}/${(pct(s.mdd,0.05)*100).toFixed(1)}%`.padEnd(15) +
+      ` | ${fmt3(mc5[k1d]).padEnd(20)} | ${fmt3(mc5[k1dSb]).padEnd(20)} | ${fmt3(mc5[kDual])}`
+    );
+  }
+  console.log("[Paired MC 20bps Stress — Win-Rates (CAGR / Sh / MDD)]");
+  for (const [name] of configs) {
+    if (!name.includes("KF-Multi A")) continue;
+    const s = mc20[name];
+    const ref = name.includes("同β") ? mc20[k1dSb] : mc20[k1d];
+    const refLbl = name.includes("同β") ? "1DSB" : "1DRaw";
+    console.log(
+      `  ${name.padEnd(23)} | P5/P50=${(pct(s.cagr,0.05)*100).toFixed(1)}/${(pct(s.cagr,0.50)*100).toFixed(1)}% | vs ${refLbl} (C/S/M)=${winRate(s.cagr,ref.cagr).toFixed(1)}/${winRate(s.sh,ref.sh).toFixed(1)}/${winRate(s.mdd,ref.mdd).toFixed(1)}% | vs Dual (C/S/M)=${winRate(s.cagr,mc20[kDual].cagr).toFixed(1)}/${winRate(s.sh,mc20[kDual].sh).toFixed(1)}/${winRate(s.mdd,mc20[kDual].mdd).toFixed(1)}%`
+    );
+  }
+}
+
+// Strict in-path filter recomputation spot-check (200 paired paths x 20y + 252d warmup, per STRATEGY_BENCHMARK_SPEC.md §1.1)
+function runInPathSpotCheck(data, startDate, nPaths = 200, warmup = 252, evalDays = 252 * 20, blockLen = 126) {
+  const startIdx = data.dates.findIndex(d => d >= startDate);
+  const M = data.N - startIdx;
+  const totalDays = warmup + evalDays;
+  const pNewBlock = 1.0 / blockLen;
+  let seed = 20261223;
+  const rand = () => {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const keys = ["Dual-HV", "1D KF raw", "KF-Multi A"];
+  const stats = {};
+  keys.forEach(k => stats[k] = { cagr: new Float64Array(nPaths), sh: new Float64Array(nPaths), mdd: new Float64Array(nPaths) });
+
+  const synData = {
+    N: totalDays,
+    dates: new Array(totalDays).fill(""),
+    ndxR: new Float64Array(totalDays),
+    rfArr: new Float64Array(totalDays),
+    vxnArr: new Float64Array(totalDays)
+  };
+
+  for (let p = 0; p < nPaths; p++) {
+    let cur = Math.floor(rand() * M);
+    for (let t = 0; t < totalDays; t++) {
+      if (t > 0) cur = rand() < pNewBlock ? Math.floor(rand() * M) : (cur + 1) % M;
+      const src = startIdx + cur;
+      synData.ndxR[t] = data.ndxR[src];
+      synData.rfArr[t] = data.rfArr[src];
+      synData.vxnArr[t] = data.vxnArr[src];
+    }
+    const synEst = computeEstimators(synData);
+    const resMap = {
+      "Dual-HV":    runBacktest(synData, synEst.sigDual,   null,           warmup, totalDays, 5, 1.0),
+      "1D KF raw":  runBacktest(synData, synEst.sigKf1d,   null,           warmup, totalDays, 5, 1.0),
+      "KF-Multi A": runBacktest(synData, synEst.sigMultiA, synEst.rfMultiA, warmup, totalDays, 5, 1.0)
+    };
+    for (const k of keys) {
+      stats[k].cagr[p] = resMap[k].cagr;
+      stats[k].sh[p]   = resMap[k].sharpe;
+      stats[k].mdd[p]  = resMap[k].mdd;
+    }
+  }
+  console.log(`\n[Strict In-Path Filter Recomputation Check (${startDate}+, ${nPaths} paired paths × 20y + ${warmup}d warmup, 5bps)]`);
+  for (const k of keys) {
+    const s = stats[k];
+    const ref = stats["1D KF raw"];
+    const dRef = stats["Dual-HV"];
+    console.log(
+      `  ${k.padEnd(12)} | Med CAGR=${(pct(s.cagr,0.5)*100).toFixed(2)}% | Med Sh=${pct(s.sh,0.5).toFixed(3)} | Med MDD=${(pct(s.mdd,0.5)*100).toFixed(1)}% | vs 1DKF (C/S/M)=${winRate(s.cagr,ref.cagr).toFixed(1)}/${winRate(s.sh,ref.sh).toFixed(1)}/${winRate(s.mdd,ref.mdd).toFixed(1)}% | vs Dual (C/S/M)=${winRate(s.cagr,dRef.cagr).toFixed(1)}/${winRate(s.sh,dRef.sh).toFixed(1)}/${winRate(s.mdd,dRef.mdd).toFixed(1)}%`
     );
   }
 }
@@ -518,6 +592,7 @@ const est = computeEstimators(data);
 
 runWindow("WINDOW 1: FULL 3D COVERAGE (2001–2026)", data, est, "2001-01-24");
 runWindow("WINDOW 2: FULL HISTORY WITH PRE-2001 FALLBACK (1986–2026)", data, est, "1986-09-25");
+runInPathSpotCheck(data, "2001-01-24", 200);
 
 // Latest live signal snapshot (est.*[last] uses strictly <= last-1 closing data)
 const last = data.N - 1;
