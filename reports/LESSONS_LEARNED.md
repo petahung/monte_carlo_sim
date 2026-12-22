@@ -21,13 +21,13 @@
 *(Note: Shallowest overall MC MDD P95 in the report is `Lo 防禦 20%/1.2× [Dual-HV]` at `-47.6%`, due to lower `L_max = 1.2x`.)*
 
 ### 1.1 Frozen Production Top 5 (Approved 2026-12-19 — Deployed to `index.html`)
-> Unified Protocol: `1986-09-25 ~ 2026-12-16` (`40.2y`), `t-1` signals, `5 bps` one-way cost, `0.75%` borrow spread, `δ=15%`, `1,000` paired `20y` MC paths (`L=126d`). Structure: **3 Rate-Aware + 2 Pure-Vol (no-`μ`, no-rate)**; **3 quadratic (`1/σ²`, KF-paired) + 2 linear (`1/σ`, Dual-HV-paired)**.
+> Unified Protocol: `1986-09-25 ~ 2026-12-16` (`40.2y`), `t-1` signals, `5 bps` one-way cost, `0.75%` borrow spread, `δ=15%`, `1,000` paired `20y` MC paths (`L=126d`). Structure: **3 Rate-Aware + 2 Rate-Static (fixed `c` / fixed `σ_tgt`)**; **3 quadratic (`1/σ²`, KF-paired) + 2 linear (`1/σ`, Dual-HV-paired)**.
 
 | Rank | Strategy [Vol Core] | Formula / Frozen Params | Hist Mul / CAGR | Sharpe / Calmar | Hist MDD (`01–26`) | Avg Beta / TO% | MC P5 / P50 CAGR | MC MDD P50 / P95 |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **#1** | **`S2b-β` Rate-Kelly 同β** [`KF-Smooth↑×1.113`] | `μ=16%, k=0.50, s=0.75%, L=1.6×` | **617.2× / 17.45%** | **0.694 / 0.487** | **-35.8%** (`-35.1%`) | `1.12×` / `187%` | **9.3% / 17.8%** | `-38.0% / -53.2%` |
 | **#2** | **`S2a` Rate-Kelly 原版** [`Dual-HV`] | `μ=16%, k=0.50, s=0.75%, L=1.6×` | `489.9× / 16.77%` | `0.677 / 0.456` | `-36.7%` (`-36.7%`) | `1.12×` / `206%` | `9.2% / 17.0%` | `-37.5% / -53.7%` |
-| **#3** | **`S2m` Moreira-Muir 1/σ²** [`KF-Smooth↑×1.113`] | `c=0.055, L=1.6×` *(no `μ`, no `r_f`)* | `369.2× / 15.94%` | `0.657 / 0.435` | `-36.7%` (**`-32.0%`**) | `1.08×` / `221%` | `8.5% / 16.6%` | `-37.5% / -53.6%` |
+| **#3** | **`S2m` Moreira-Muir 1/σ²** [`KF-Smooth↑×1.113`] | `c=0.055, L=1.6×` *(fixed `c` ≡ implicit `k(μ−r_f)`, no dynamic `r_f`)* | `369.2× / 15.94%` | `0.657 / 0.435` | `-36.7%` (**`-32.0%`**) | `1.08×` / `221%` | `8.5% / 16.6%` | `-37.5% / -53.6%` |
 | **#4** | **`S4` Rate-Lo 防禦版** [`SR=0.65, Dual-HV`] | `μ=16%, SR=0.65, s=0.75%, L=1.6×` | `197.9× / 14.15%` | `0.658 / 0.371` | `-38.1%` (**`-31.2%`**) | `0.89×` / `110%` | `7.8% / 14.4%` | **`-31.8% / -46.8%`** |
 | **#5** | **`S3a` Lo 防禦版** [`20%/1.2×, Dual-HV`] | `σ_tgt=20%, L=1.2×` *(no `μ`, no `r_f`)* | `197.7× / 14.15%` | `0.662 / 0.356` | `-39.8%` (`-31.9%`) | `0.87×` / **`86%`** | `7.6% / 14.4%` | `-33.2% / -47.9%` |
 

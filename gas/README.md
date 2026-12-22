@@ -41,7 +41,7 @@
 - `beta_drift`：原版靜態 `BetaLowerBound ~ BetaUpperBound` 檢查（觸發時以被觸碰的邊界值作為建議股數之目標 Beta）
 - `rate_kelly_kf`：**★ Top 1** Rate-Kelly (`KF-Smooth↑`, `k=0.50`, 無事後校準常數)
 - `rate_kelly_dual`：**Top 2** Rate-Kelly 原版 (`Dual-HV`)
-- `mm_kf`：**Top 3** Moreira-Muir `1/σ²` (`KF-Smooth↑`，無 `μ`、無 `r_f`)
+- `mm_kf`：**Top 3** Moreira-Muir `1/σ²` (`KF-Smooth↑`，固定常數 `c`、不追蹤動態利率)
 - `rate_lo_065`：**Top 4** Rate-Lo 防禦版 (`SR=0.65, Dual-HV`)
 - `lo_20_12`：**Top 5** Lo Dual 防禦版 (`20%/1.2×, Dual-HV`，無 `μ`、無 `r_f`)
 
