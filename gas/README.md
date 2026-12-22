@@ -23,13 +23,13 @@
 | `StockerXFolderID` | 選填 | Google Drive `StockerX` 資料夾 ID（存放 `<Account>-YYYYMMDD.csv`） |
 | `StockerXOutputSheetID` | 選填 | 轉譯輸出之資產配置試算表 ID（未填時首次執行 `buildStockerXAllocationSheet()` 會自動於 `StockerXFolderID` 內建立並回存；絕不覆寫 `MainSheetID` 原表） |
 
-> **StockerX 轉譯規則**：`buildStockerXAllocationSheet()`／`syncPortfolioNow()` 會自動將 `District = CRYPTO` 拆分至獨立 `Crypto` 分頁，主帳戶分頁僅保留持倉股數並於底部附上**手動現金與場外負債列**（台幣／美金定存、房貸、信貸、股票質押，負債請填負數以正確計入淨資產 Beta），日後更新 CSV 重新轉譯時會自動保留您手動填入的現金／負債與 Beta 上下限。
+> **StockerX 轉譯規則**：每日排程呼叫 `syncPortfolioFromDrive_()`（手動強制重算可呼叫 `syncPortfolioNow()`／`buildStockerXAllocationSheet(true)`），以 `Script Properties` 內自動維護的 `LastTranslatedFileID_<Account>` 去重，將 `District = CRYPTO` 拆分至獨立 `Crypto` 分頁，主帳戶分頁僅保留持倉股數並於底部附上**手動現金與場外負債列**（台幣／美金定存、房貸、信貸、股票質押，負債請填負數以正確計入淨資產 Beta），日後更新 CSV 重新轉譯時會自動保留您手動填入的現金／負債與 Beta 上下限。
 
 ---
 
 ## 2. `Config` 分頁（首次執行自動建立範本）
 
-首次執行 `refreshMarketState()` 或 `periodicCheckBeta()` 時，若 `MainSheetID` 尚未存在 `Config` 分頁，會自動建立通用範本列；程式會**自動以 A 欄 `Account` 當作前綴**讀取 `<Account>LineID` 與 `<Account>SheetID`（完全免填重複鍵名，且表頭採欄位名稱解析，向下相容舊版含 `LineIdProp`／`ArchiveSheetProp`／`NotifyPrimaryOnAlert` 的試算表）：
+首次執行 `refreshMarketState()` 或 `periodicCheckBeta()` 時，若 `MainSheetID` 尚未存在 `Config` 分頁，會自動建立通用範本列；程式會**自動以 A 欄 `Account` 當作前綴**讀取 `<Account>LineID` 與 `<Account>SheetID`（完全免填重複鍵名，且表頭採欄位名稱解析，向下相容舊版含 `LineIdProp`／`ArchiveSheetProp`／`NotifyPrimaryOnAlert` 的試算表；下表預設策略參數以 [`reports/LESSONS_LEARNED.md` §1.1](../reports/LESSONS_LEARNED.md#11-frozen-benchmark-top-5-evaluation-baseline--approved-2026-12-19-same-beta-reference) 為 SSOT）：
 
 | Account | Enabled | IsPrimary | NotifyAlso | Rules（可逗號複選） | mu | kelly_k | spread | l_max | deadband | mm_c | sr_target | lo_vol_target | lo_l_max | RebalAssets（選填） |
 | :--- | :---: | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |

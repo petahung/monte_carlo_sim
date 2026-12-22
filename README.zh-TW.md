@@ -13,7 +13,7 @@
 
 - **Bootstrap 抽樣** — 支援固定長度區塊（Moving Block, MBB，預設 L=126d）、平穩隨機區塊（Stationary Bootstrap, Politis & Romano）、逐日（i.i.d.）與完整曆年拼接之年度區塊抽樣，涵蓋 1985 年至今的歷史 NDX 資料
 - **槓桿 ETF 模擬** — 合成 NDX 2× 與 3× 每日複利序列，內含借貸成本（`(L − 1) × r_f`）與現行內扣費用率
-- **12 種再平衡策略** — 7 種靜態／規則策略（不再平衡、固定間隔、Beta 閾值、智能調整、彈性防守／進取、滑翔路徑）＋ 5 種動態波動率與利率調倉策略（Rate-Kelly、Moreira-Muir 1/σ²、Lo Dual 28%/1.6×、Lo Dual 20%/1.2×、MA200 × Lo Dual），所有調倉統一計入單邊 5 bps 換手交易成本
+- **14 種再平衡策略** — 7 種靜態／規則策略（不再平衡、固定間隔、Beta 閾值、智能調整、彈性防守／進取、滑翔路徑）＋ 7 種動態波動率與利率調倉策略（定案 Top 5：Rate-Kelly KF 與 Dual-HV、Moreira-Muir 1/σ²、Rate-Lo、Lo Dual 20%/1.2×；另含 2 組對照：Lo Dual 28%/1.6×、MA200 × Lo Dual），所有調倉統一計入單邊 5 bps 換手交易成本
 - **定期投入（DCA）** — 支援每月／每季／每年定期定額投入
 - **定期取款** — 支援固定比例（%/年）與固定金額（元/期）提領模式
 - **質押取款（Margin Loan）** — 依各資產 LTV 進行每月借款提領，並模擬精確追繳與強制平倉
@@ -44,20 +44,36 @@ start index.html       # Windows
 
 ```
 index.html                          主模擬器（獨立單檔）
+ndx_strategy_report.html            Phase 1–4 量化研究綜合報告
+STRATEGY_BENCHMARK_SPEC.md          量化研究憲法與晉升門檻規格
+ARCHITECTURE_SPEC.md                GitHub + GAS + StockerX + Widget 架構規格
 
-Nasdaq 100 Historical Data (*.csv)  NDX 每日價格與報酬歷史資料（匯出自 Investing.com）
-QLD.csv                             ProShares Ultra QQQ（2×）歷史資料
-TQQQ.csv                            ProShares UltraPro QQQ（3×）歷史資料
-ndx_leveraged.csv                   合成 NDX 2× / 3× 序列（1985 年至今）
-ndx_leveraged_1999.csv              合成序列（1999 年起）
-compare_NDX2L_vs_QLD.csv            合成 2× 與實際 QLD 對照資料
-compare_NDX3L_vs_TQQQ.csv           合成 3× 與實際 TQQQ 對照資料
-美元貨幣市場基金利率趨勢.csv           美元貨幣市場基金／無風險利率歷史資料
+data/
+  ndx_leveraged.csv                 合成 NDX 2× / 3× 序列（1985 年至今；單一資料源）
+  irx_history.csv                   ^IRX（13 週美債）無風險利率歷史資料
+  vxn_history.csv                   ^VXN（NDX 隱含波動率）歷史資料
+  *_leveraged.csv                   跨市場與預載指數之合成槓桿序列
+  QLD.csv / TQQQ.csv                實際 QLD（2×）與 TQQQ（3×）歷史資料
+  presets.json                      前端預載標的設定檔
 
-build_leveraged_etf.py              由原始 NDX CSV 產生 ndx_leveraged.csv
-build_leveraged_etf.ps1             PowerShell 執行腳本
-compare_leverage.ps1                比對合成槓桿序列與實際 QLD / TQQQ 績效
-download_etf.ps1                    從 Yahoo Finance 下載 QLD / TQQQ 資料
+scripts/
+  update_data.py                    更新 data/ 內 NDX / ETF / ^IRX / ^VXN 資料
+  build_leveraged_etf.py            由原始 CSV 重建合成槓桿序列
+  run_phase12_verify.py             Phase 1–2 回測、同β 校準與成本壓力測試
+  run_cross_market_check.py         Phase 3 跨市場樣本外驗證
+  run_audit.py                      PR 自動 LLM 核察腳本
+
+gas/
+  BetaMonitor.gs                    Google Apps Script 每日監控、推播與 doGet()
+  README.md                         GAS 指令碼屬性、Config 與 CI/CD 部署指南
+
+reports/
+  LESSONS_LEARNED.md                定案 Top 5、實證紀錄與剔除策略清單
+
+.github/workflows/
+  update_data.yml                   每日排程自動更新 data/ 市場資料
+  deploy_gas.yml                    GAS V8 測試與 clasp CI/CD 自動部署
+  llm_audit.yml                     PR 策略與程式碼自動核察
 ```
 
 ---
@@ -66,26 +82,27 @@ download_etf.ps1                    從 Yahoo Finance 下載 QLD / TQQQ 資料
 
 | 資料集 | 來源 |
 |--------|------|
-| NDX 每日價格 | [Investing.com](https://www.investing.com/indices/nasdaq-100-historical-data) |
-| QLD / TQQQ | Yahoo Finance（透過 `download_etf.ps1` 下載） |
-| USD M2 貨幣供給 | [FRED M2SL](https://fred.stlouisfed.org/series/M2SL)（年度資料手動更新） |
-| 無風險利率 | 美元貨幣市場基金利率（內嵌於 `index.html`） |
+| NDX／跨市場指數、QLD / TQQQ、`^IRX`、`^VXN` | Yahoo Finance（透過 `.github/workflows/update_data.yml` 與 `scripts/update_data.py` 每日自動更新至 `data/`） |
+| NDX 早期歷史資料（1985 年起） | [Investing.com](https://www.investing.com/indices/nasdaq-100-historical-data)（由 `scripts/build_leveraged_etf.py` 合併） |
+| USD M2 貨幣供給 | [FRED M2SL](https://fred.stlouisfed.org/series/M2SL)（年度資料內嵌於 `index.html`） |
+| 無風險利率 | `data/irx_history.csv`（`^IRX`，搭配早期美元貨幣市場基金利率補齊） |
 
 ---
 
-## 重建槓桿 ETF 資料
+## 更新與重建市場資料
 
-新增 NDX 歷史 CSV 匯出檔後，可重新產生合成槓桿序列：
+`data/` 內的每日市場資料由 GitHub Actions（`.github/workflows/update_data.yml`）自動排程更新。如需在本機手動更新或重建合成槓桿序列：
 
 ```powershell
-# PowerShell
-.\build_leveraged_etf.ps1
+# PowerShell（本機完整更新）
+.\update_all.ps1
 
 # 或直接執行 Python
-python build_leveraged_etf.py
+python scripts/update_data.py
+python scripts/build_leveraged_etf.py
 ```
 
-腳本會合併所有 `Nasdaq 100 Historical Data*.csv` 檔案、依日期去重，並以每日複利（扣除借貸成本與費用率）輸出含合成 2× / 3× 欄位的 `ndx_leveraged.csv`。
+`scripts/build_leveraged_etf.py` 會合併原始 NDX CSV 檔案、依日期去重，並以每日複利（扣除借貸成本與費用率）輸出含合成 2× / 3× 欄位的 `data/ndx_leveraged.csv`。
 
 ---
 
