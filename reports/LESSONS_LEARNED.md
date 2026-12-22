@@ -1,7 +1,7 @@
 # Strategy Research Lessons Learned
 
 > Purpose: Single record of frozen winning strategies, mathematical/economic attribution, rejected strategies (with DSR/PBO-honest reasons), empirical findings, and open verification gaps.
-> Last Updated: 2026-12-21
+> Last Updated: 2026-12-22
 > Companion Specs: `STRATEGY_BENCHMARK_SPEC.md`, `ARCHITECTURE_SPEC.md`
 > Evidence Base: `kalman_vs_dual_hv.html` (NDX `1986-03-26 ~ 2026-12-10`, 40.5y, `5 bps` one-way cost, `0.75%` spread, Stationary Block Bootstrap `1,200` paths × `20y`, `L = 126`)
 
@@ -107,7 +107,22 @@
     * `First-6Y Static`: `0.361` / `-45.2%` / `β 0.99×` / `TO 162%` (lowest turnover among Rate-Kelly variants)
     * `Fixed 16%` *(hindsight-anchored reference on NDX, not strictly OOS)*: `0.372` / `-58.4%` / `β 1.29×` / `TO 177%` (strongest on NDX `0.73 / -36%`, but elevates average Beta to `1.29×` and over-leverages stagnant price indices)
     * `Lo 20%/1.2×` *($\mu$-free defensive control; note different estimator `Dual-HV` & lower cap `L_max=1.2×`)*: **`0.399` / `-47.4%` / `β 0.95×` / `TO 80%`** (highest cross-market Sharpe at less than half the turnover)
-  * **Actionable Design Rule & Open Scope:** Deprioritize rolling 5Y/10Y `μ_t` based on this single-path `5 bps` diagnostic (full MC + `20 bps` stress only required if rolling `μ_t` is ever reconsidered); keep fixed `μ=16%` for NDX production Rate-Kelly, and prefer `μ`-free `Moreira-Muir (KF)` / `Lo 20%/1.2×` or Bayesian shrinkage (`→ rf + 6%`) for multi-market deployment.
+  * **Actionable Design Rule & Open Scope:** Deprioritize rolling 5Y/10Y `μ_t` based on this single-path `5 bps` diagnostic (full MC + `20 bps` stress only required if rolling `μ_t` is ever reconsidered); keep fixed `μ=16%` for NDX production Rate-Kelly, and prefer `μ`-free `Lo 20%/1.2×`, fixed-`c` `Moreira-Muir (KF)`, or Bayesian shrinkage (`→ rf + 6%`) for multi-market deployment.
+
+### 3.5 Pre-Registered Research Backlog (2026-12-22 — Pending Execution)
+* [ ] **Track A — Full-Strategy Parameter Sensitivity & Misspecification Stress Test (4-Batch Plan, Top 5 + Phase 1–2 Candidates):**
+  > Scope: Include all Top 5 (with unadjusted ex-ante `KF raw, k=0.50`), Phase 1–2 dynamic candidates (`Lo 28%/1.6×`, `MA200×Lo`, `KF-Fast`, `VXN-EMA5`), and traditional controls (`100% B&H`, `Beta Drift`, `433`). Run via local batched script (`--batch 1|2|3|4`) to keep token usage minimal.
+  * **Batch 1 (Core Forecast/Risk Assumptions):** Sweep each strategy's primary assumption by ±25%–±50% (`μ ∈ 8%–20%`, `c ∈ 0.035–0.075`, `SR ∈ 0.50–0.80`, `σ_tgt ∈ 15%–30%`, `Beta Drift ±thr`, `433 ↑/↓`) to distinguish flat plateaus from fragile cliffs.
+  * **Batch 2 (Trigger Thresholds & Whipsaw Friction):** Sweep deadband `δ ∈ {0.05, 0.10, 0.15, 0.20, 0.25, 0.30}` and `MA200`/control trigger bands under both `5 bps` and `20 bps` one-way costs to quantify whipsaw turnover vs. MDD protection.
+  * **Batch 3 (Estimator & Filter Internals):** Sweep `KF raw` (`φ ∈ {0.95, 0.98, 0.99}`, `Q_base`, `Q_mult`, `X_BAR = ln(0.22)` vs. causal expanding mean), `Dual-HV` windows (`{10,21,30} × {63,125,250}`), `MA` lengths (`100–250d`), and `VXN-EMA` smoothing (`1–10d`).
+  * **Batch 4 (Severe Misspecification Stress & Top 5 Re-Audit):** Test wrong default assumptions (`μ=16%`, `c=0.055`) during secular-bear/lost-decade regimes (`NDX 2000–2012`, `Nikkei 225`, `FTSE 100`, `SSE Composite`) vs. `1× B&H` and `Lo Dual`; formally re-audit Top 5 ranking (specifically unadjusted `KF raw k=0.50` vs. `Dual-HV`).
+* [ ] **Track B — Multi-Observation State-Space Kalman Filter `KF-Multi` (`HV10 + VXN + IRX`, Pre-Registered):**
+  * **Model Spec (Strictly `t-1`, Zero Look-Ahead, Zero Ex-Post Constants):**
+    * 3D Observation vector: $\mathbf{z}_t = [\ln(\text{HV}_{10,t-1}) - \text{BIAS}_{10},\ \ln(\text{VXN}_{t-1}),\ r_{f,t-1}]^T$.
+    * 3D Latent state: $\mathbf{s}_t = [x_t\ (\ln\sigma_t),\ b_t\ (\text{time-varying } \ln\text{VRP}),\ r_t\ (\text{smoothed } r_{f,t})]^T$, with $H = [[1,0,0],[1,1,0],[0,0,1]]$.
+    * **Missing-Data Handling:** Prior to `2001-01-23` (when `^VXN` is unavailable in `data/vxn_history.csv`), dynamically drop row 2 of $H$ and update cleanly with `[HV10, IRX]`; seamlessly switch to full 3D from `2001-01-23` onward.
+    * **Variants:** **Variant A** (pure state filtering feeding $\hat{\sigma}_t, \hat{r}_t$ to Rate-Kelly) vs. **Variant B** (adds upward `IRX` rate-shock coupling to volatility process noise $Q_x$).
+  * **Promotion Gates (Required before adding to `index.html` & `gas/BetaMonitor.gs`):** Evaluate on `2001–2026` (full 3D) and `1986–2026` (full history) against 1D `KF raw (k=0.50)`, `Dual-HV`, and `VXN-EMA5` across Forward-21d QLIKE, raw + Same-Beta matched Sharpe/Calmar/MDD, `5–20 bps` slippage stress, and paired MC win-rate.
 
 ---
 
