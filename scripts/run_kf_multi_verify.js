@@ -517,14 +517,15 @@ function runWindow(label, data, est, startDate) {
       ` | ${fmt3(mc5[k1d]).padEnd(20)} | ${fmt3(mc5[k1dSb]).padEnd(20)} | ${fmt3(mc5[kDual])}`
     );
   }
-  console.log("[Paired MC 20bps Stress — Win-Rates (CAGR / Sh / MDD)]");
+  console.log("\n[Paired MC (1,000 × 20y, L=126d, 20bps Stress) — Full Win-Rates (CAGR / Sh / MDD) vs 1D KF raw, 1D KF 同β & Dual-HV]");
+  console.log("Strategy                  | P5/P50/P95 CAGR     | MDD P50/P95  | vs 1DRaw (C/S/M)     | vs 1DSB (C/S/M)      | vs Dual (C/S/M)");
   for (const [name] of configs) {
-    if (!name.includes("KF-Multi A")) continue;
     const s = mc20[name];
-    const ref = name.includes("同β") ? mc20[k1dSb] : mc20[k1d];
-    const refLbl = name.includes("同β") ? "1DSB" : "1DRaw";
+    const fmt3 = (b) => `${winRate(s.cagr, b.cagr).toFixed(1)}/${winRate(s.sh, b.sh).toFixed(1)}/${winRate(s.mdd, b.mdd).toFixed(1)}%`;
     console.log(
-      `  ${name.padEnd(23)} | P5/P50=${(pct(s.cagr,0.05)*100).toFixed(1)}/${(pct(s.cagr,0.50)*100).toFixed(1)}% | vs ${refLbl} (C/S/M)=${winRate(s.cagr,ref.cagr).toFixed(1)}/${winRate(s.sh,ref.sh).toFixed(1)}/${winRate(s.mdd,ref.mdd).toFixed(1)}% | vs Dual (C/S/M)=${winRate(s.cagr,mc20[kDual].cagr).toFixed(1)}/${winRate(s.sh,mc20[kDual].sh).toFixed(1)}/${winRate(s.mdd,mc20[kDual].mdd).toFixed(1)}%`
+      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1)}/${(pct(s.cagr,0.50)*100).toFixed(1)}/${(pct(s.cagr,0.95)*100).toFixed(1)}%`.padEnd(47) +
+      ` | ${(pct(s.mdd,0.50)*100).toFixed(1)}/${(pct(s.mdd,0.05)*100).toFixed(1)}%`.padEnd(15) +
+      ` | ${fmt3(mc20[k1d]).padEnd(20)} | ${fmt3(mc20[k1dSb]).padEnd(20)} | ${fmt3(mc20[kDual])}`
     );
   }
 }
@@ -547,6 +548,8 @@ function runInPathSpotCheck(data, startDate, nPaths = 200, warmup = 252, evalDay
   const stats = {};
   keys.forEach(k => stats[k] = { cagr: new Float64Array(nPaths), sh: new Float64Array(nPaths), mdd: new Float64Array(nPaths) });
 
+  // Note: computeEstimators() enables 3D VXN updates strictly from numeric vxnArr values
+  // (`isFinite(vxnPrev) && vxnPrev > 0.02` in stepMulti), never from data.dates.
   const synData = {
     N: totalDays,
     dates: new Array(totalDays).fill(""),
@@ -557,12 +560,17 @@ function runInPathSpotCheck(data, startDate, nPaths = 200, warmup = 252, evalDay
 
   for (let p = 0; p < nPaths; p++) {
     let cur = Math.floor(rand() * M);
+    let validVxnCount = 0;
     for (let t = 0; t < totalDays; t++) {
       if (t > 0) cur = rand() < pNewBlock ? Math.floor(rand() * M) : (cur + 1) % M;
       const src = startIdx + cur;
       synData.ndxR[t] = data.ndxR[src];
       synData.rfArr[t] = data.rfArr[src];
       synData.vxnArr[t] = data.vxnArr[src];
+      if (isFinite(synData.vxnArr[t]) && synData.vxnArr[t] > 0.02) validVxnCount++;
+    }
+    if (p === 0 && validVxnCount < evalDays * 0.95) {
+      throw new Error(`In-path spot-check expected 3D VXN coverage >=95%, got ${validVxnCount}/${totalDays}`);
     }
     const synEst = computeEstimators(synData);
     const resMap = {
