@@ -6568,6 +6568,9 @@ const CLASSIC_PRESETS = [
   {
     key: 'rate_kelly_kf', enabled: true, badge: '★ Top 1',
     short: 'Rate-Kelly (KF-Smooth↑)',
+    metaParams: '需預判 μ=16%｜k=0.50、利差 0.75%、L_max=1.6×、δ=0.15',
+    metaTracks: '未校準 σ_KF（NDX 10d 卡爾曼濾波）+ ^IRX 動態利率',
+    metaGuards: '防高息融資倒掛、防 1/σ² 雜訊與窗口鬼影、δ=0.15 防來回反覆 rebal、零事後校準常數',
     colorDark: 'rgba(34,197,94,', colorLight: 'rgba(22,163,74,', rgb: '34,197,94',
     alloc: [1,0,0,0],
     rebal: { s:13, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
@@ -6575,6 +6578,9 @@ const CLASSIC_PRESETS = [
   {
     key: 'rate_kelly', enabled: true, badge: 'Top 2',
     short: 'Rate-Kelly 原版 (Dual-HV, ^IRX)',
+    metaParams: '需預判 μ=16%｜k=0.50、利差 0.75%、L_max=1.6×、δ=0.15',
+    metaTracks: 'Dual-HV max(HV21, HV125) + ^IRX 動態利率',
+    metaGuards: '防高息融資侵蝕、雙窗口快降慢升防急跌扛槓桿、δ=0.15 防來回反覆 rebal',
     colorDark: 'rgba(16,185,129,', colorLight: 'rgba(5,150,105,', rgb: '16,185,129',
     alloc: [1,0,0,0],
     rebal: { s:8, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
@@ -6582,6 +6588,9 @@ const CLASSIC_PRESETS = [
   {
     key: 'mm_inv_var', enabled: true, badge: 'Top 3',
     short: 'Moreira-Muir 1/σ² (KF-Smooth↑, 固定常數c)',
+    metaParams: '固定常數 c=0.055（隱含固定 k(μ−r_f)）｜L_max=1.6×、δ=0.15',
+    metaTracks: '未校準 σ_KF（NDX 波動率，不追蹤動態利率）',
+    metaGuards: 'KF 平滑防 1/σ² 雜訊洗刷、δ=0.15 防來回 rebal；不防高息期融資成本上升',
     colorDark: 'rgba(56,189,248,', colorLight: 'rgba(2,132,199,', rgb: '56,189,248',
     alloc: [1,0,0,0],
     rebal: { s:9, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
@@ -6589,6 +6598,9 @@ const CLASSIC_PRESETS = [
   {
     key: 'rate_lo_065', enabled: true, badge: 'Top 4',
     short: 'Rate-Lo 防禦 (SR=0.65, Dual-HV)',
+    metaParams: '需預判 μ=16%｜SR=0.65、利差 0.75%、L_max=1.6×、δ=0.15',
+    metaTracks: 'Dual-HV max(HV21, HV125) + ^IRX 動態利率',
+    metaGuards: '1/σ 一次方防極端急跌過度砍倉、防高息融資倒掛、δ=0.15 防來回反覆 rebal',
     colorDark: 'rgba(245,158,11,', colorLight: 'rgba(217,119,6,', rgb: '245,158,11',
     alloc: [1,0,0,0],
     rebal: { s:14, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.28, bearMult:0.50, lMax:1.60, deadband:0.15 },
@@ -6596,6 +6608,9 @@ const CLASSIC_PRESETS = [
   {
     key: 'lo_20_12', enabled: true, badge: 'Top 5',
     short: 'Lo Dual 防禦 (20%/1.2×, 無μ/無r)',
+    metaParams: '不猜報酬 μ｜僅設風險預算 σ_tgt=20%、L_max=1.2×、δ=0.15',
+    metaTracks: 'Dual-HV max(HV21, HV125)（僅追蹤市場波動）',
+    metaGuards: '防 μ 預判失誤與跨市場失效、雙窗口防急跌、δ=0.15 防來回 rebal（年僅 ~5 次）',
     colorDark: 'rgba(167,139,250,', colorLight: 'rgba(124,58,237,', rgb: '167,139,250',
     alloc: [1,0,0,0],
     rebal: { s:11, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0], mu:0.16, kellyK:0.50, srTarget:0.65, borrowSpread:0.0075, mmC:0.055, volTarget:0.20, bearMult:0.50, lMax:1.20, deadband:0.15 },
@@ -6603,6 +6618,9 @@ const CLASSIC_PRESETS = [
   {
     key: 'bh_100', enabled: true, badge: '基準',
     short: '100% 原型 (Buy & Hold)',
+    metaParams: '唯一真正零預置參數',
+    metaTracks: '無（完全不追蹤、不動作）',
+    metaGuards: '防一切擇時失誤與交易滑價摩擦；但不防深回撤',
     colorDark: 'rgba(148,163,184,', colorLight: 'rgba(71,85,105,', rgb: '148,163,184',
     alloc: [1,0,0,0],
     rebal: { s:1, interval:252, betaThr:0.3, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0] },
@@ -6610,6 +6628,9 @@ const CLASSIC_PRESETS = [
   {
     key: 'b12_drift', enabled: true, badge: '對照',
     short: 'B1.2 Beta Drift (±0.05)',
+    metaParams: '不猜報酬｜固定目標 β=1.2×、偏離閾值 ±0.05',
+    metaTracks: '帳面實際 Beta 漂移（不追蹤波動率與利率）',
+    metaGuards: '防多頭槓桿無限放大或縮水；但極端波動期不主動降槓桿',
     colorDark: 'rgba(251,113,133,', colorLight: 'rgba(225,29,72,', rgb: '251,113,133',
     alloc: [0.8,0.2,0,0],
     rebal: { s:3, interval:252, betaThr:0.05, gainPct:0.4, downPct:0.02, glideEnd:[1,0,0,0] },
@@ -6617,6 +6638,9 @@ const CLASSIC_PRESETS = [
   {
     key: 'smart_433', enabled: true, badge: '對照',
     short: '433 聰明再平衡 (↑30%/↓2%)',
+    metaParams: '不猜報酬｜固定配比 40/30/30、漲跌觸發 ↑30% / ↓2%',
+    metaTracks: '年初以來帳面損益%（不追蹤波動率與利率）',
+    metaGuards: '防大漲過熱不減碼、保留 30% 現金防跌深無彈藥；不防高波動急跌',
     colorDark: 'rgba(45,212,191,', colorLight: 'rgba(13,148,136,', rgb: '45,212,191',
     alloc: [0.4,0.3,0,0.3],
     rebal: { s:4, interval:252, betaThr:0.3, gainPct:0.30, downPct:0.02, glideEnd:[1,0,0,0] },
@@ -6759,6 +6783,9 @@ function renderClassicTable(all) {
 
   const METRICS = [
     { n:'定位',                fn:x=>x.preset.badge },
+    { n:'需預判／設定參數',     fn:x=>x.preset.metaParams || '—', wrap:true },
+    { n:'追蹤訊號',            fn:x=>x.preset.metaTracks || '—', wrap:true },
+    { n:'防範錯誤／機制',       fn:x=>x.preset.metaGuards || '—', wrap:true },
     { n:'歷史 CAGR',           fn:x=>x.hist ? fp(x.hist.cagr, 2) : '—' },
     { n:'歷史 Sharpe',         fn:x=>x.hist ? f2(x.hist.sharpe, 3) : '—' },
     { n:'歷史 Calmar',         fn:x=>x.hist ? f2(x.hist.calmar, 3) : '—' },
@@ -6782,11 +6809,14 @@ function renderClassicTable(all) {
   let html = `<div class="tbl-wrap" style="margin-bottom:12px"><table>
     <thead><tr><th style="white-space:nowrap">指標</th>${all.map(x=>`<th style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:rgb(${x.preset.rgb});margin-right:4px"></span>${_escHtml(x.preset.short)}</th>`).join('')}</tr></thead><tbody>`;
   for (const m of METRICS) {
-    html += `<tr><td style="white-space:nowrap">${m.n}</td>`;
+    html += `<tr><td style="white-space:nowrap;vertical-align:top">${m.n}</td>`;
     for (const x of all) {
       const v = m.fn(x);
       const cls = m.cls ? m.cls(x) : '';
-      html += `<td class="${cls}" style="white-space:nowrap">${v}</td>`;
+      const st = m.wrap
+        ? 'white-space:normal;min-width:150px;max-width:210px;font-size:0.82em;line-height:1.4;vertical-align:top;text-align:left'
+        : 'white-space:nowrap';
+      html += `<td class="${cls}" style="${st}">${m.wrap ? _escHtml(v) : v}</td>`;
     }
     html += '</tr>';
   }
