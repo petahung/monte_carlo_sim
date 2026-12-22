@@ -59,7 +59,10 @@
 2. 確認 GAS「專案設定 → 指令碼屬性」已設定所需鍵值（可另補上選配 `AlertEmail`、`WidgetToken`）。
 3. 手動執行一次 `refreshMarketState()`：自動建立 `Config` 與 `State` 分頁，再把 `Config` 中的 `Account`（`Acct1`/`Acct2`/`Acct3`）與 `NotifyAlso` 改成您實際的分頁與副通知帳戶名稱即可（`<Account>LineID` 與 `<Account>SheetID` 會自動以 A 欄為前綴對應）。
 4. 手動執行 `dbg_sendLineMessage()` 確認 LINE 推播與多規則評估正常。
-5. （選配）點選「部署 → 新增部署 → 網頁應用程式」啟用 `doGet()`，手機 Widget（iOS Scriptable / Android KWGT）即可呼叫：
+5. **設定時間驅動觸發條件（僅需 1 個）**：於 GAS 左側「觸發條件 → 新增觸發條件」設定函式 `periodicCheckBeta`（部署作業 `Head`、活動來源 `時間驅動`、類型 `日計時器`、失敗通知 `立即通知我`；程式內已自動略過週六與週日）。
+   - **建議時段（`Asia/Taipei`）**：GitHub Actions `Daily Data Update` 於台灣時間 `09:00`（UTC `01:00`）更新 `data/ndx_leveraged.csv`。選 **`上午 10 點至 11 點`** 可於台股盤中當日執行；選 **`下午 7 點至 8 點`** 則台股已收盤、`GOOGLEFINANCE` 報價最穩定，且位於美股開盤（夏令 `21:30`／冬令 `22:30`）前 1.5–3.5 小時，方便當晚美股掛單與台股隔日開盤執行。
+   - **勿重複建觸發器**：`refreshMarketState`、`syncPortfolioNow`、`checkEveryBeta`、`checkBetaAndNotify` 皆已由 `periodicCheckBeta` 串接，單獨排程會導致重複推播；`doGet` 走網頁應用程式部署，不需觸發條件。
+6. （選配）點選「部署 → 新增部署 → 網頁應用程式」啟用 `doGet()`，手機 Widget（iOS Scriptable / Android KWGT）即可呼叫：
    ```
    https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?account=<YourAccount>&token=<WidgetToken>
    ```
