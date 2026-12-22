@@ -167,7 +167,56 @@ jobs:
               throw new Error("formatRebalancePlanLines_ output too short: " + JSON.stringify(fmtLines));
             }
 
-            console.log("GAS CI Validation PASS:", sig.date, "sigma_kf_sb=" + sig.sigma_kf_sb.toFixed(6), "sigma_dual=" + sig.sigma_dual.toFixed(6), "StockerX+MultiAssetRebal=OK");
+            // 8. Verify simplified Config schema (<Account> prefix + NotifyAlso ACCn+ACCm + RebalAssets + legacy fallback)
+            const newBundle = ctx.parseAccountConfigsFromValues_([
+              ["Account", "Enabled", "IsPrimary", "NotifyAlso", "Rules", "mu", "kelly_k", "spread", "l_max", "deadband", "mm_c", "sr_target", "lo_vol_target", "lo_l_max", "RebalAssets"],
+              ["Acct1", true,  true,  "Observer1",    "beta_drift,rate_kelly_kf", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, "QQQ,QLD"],
+              ["Acct2", true,  false, "Acct1",        "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, ""],
+              ["Acct3", true,  false, "Acct2, Acct3", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, ""]
+            ]);
+            if (newBundle.byName.Acct1.lineIdProp !== "Acct1LineID" || newBundle.byName.Acct1.archiveSheetProp !== "Acct1SheetID") {
+              throw new Error("Account prefix derivation failed: " + JSON.stringify(newBundle.byName.Acct1));
+            }
+            if (newBundle.byName.Acct1.rebalAssets.join(",") !== "QQQ,QLD") {
+              throw new Error("Header-driven RebalAssets parsing failed: " + JSON.stringify(newBundle.byName.Acct1.rebalAssets));
+            }
+            const mockProps = {
+              Acct1LineID: "U_A1",
+              Acct2LineID: "U_A2",
+              Acct3LineID: "U_A3",
+              Observer1LineID: "U_OBS"
+            };
+            const r1 = ctx.resolveAlertRecipients_(newBundle.byName.Acct1, newBundle, k => mockProps[k] || "");
+            const r2 = ctx.resolveAlertRecipients_(newBundle.byName.Acct2, newBundle, k => mockProps[k] || "");
+            const r3 = ctx.resolveAlertRecipients_(newBundle.byName.Acct3, newBundle, k => mockProps[k] || "");
+            if (r1.map(x => x.lineId).join(",") !== "U_A1,U_OBS") {
+              throw new Error("Acct1 + external Observer1 routing failed: " + JSON.stringify(r1));
+            }
+            if (r2.map(x => x.lineId).join(",") !== "U_A2,U_A1") {
+              throw new Error("Acct2 + Acct1 routing failed: " + JSON.stringify(r2));
+            }
+            if (r3.map(x => x.lineId).join(",") !== "U_A3,U_A2") {
+              throw new Error("Acct3 + Acct2 dedup routing failed: " + JSON.stringify(r3));
+            }
+
+            // Legacy 17-column Config compatibility (custom override, blank fallback, NotifyPrimaryOnAlert, RebalAssets)
+            const legacyBundle = ctx.parseAccountConfigsFromValues_([
+              ["Account", "Enabled", "IsPrimary", "LineIdProp", "ArchiveSheetProp", "Rules", "mu", "kelly_k", "spread", "l_max", "deadband", "mm_c", "sr_target", "lo_vol_target", "lo_l_max", "NotifyPrimaryOnAlert", "RebalAssets"],
+              ["Acct1", true, true,  "CustomA1Line", "",           "beta_drift", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, false, "00662,00670L"],
+              ["Acct2", true, false, "",             "CustomA2Sh", "beta_drift", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, true,  ""]
+            ]);
+            if (legacyBundle.byName.Acct1.lineIdProp !== "CustomA1Line" || legacyBundle.byName.Acct1.archiveSheetProp !== "Acct1SheetID") {
+              throw new Error("Legacy Config override/fallback failed: " + JSON.stringify(legacyBundle.byName.Acct1));
+            }
+            if (legacyBundle.byName.Acct1.rebalAssets.join(",") !== "00662,00670L") {
+              throw new Error("Legacy RebalAssets parsing failed: " + JSON.stringify(legacyBundle.byName.Acct1.rebalAssets));
+            }
+            const rLeg = ctx.resolveAlertRecipients_(legacyBundle.byName.Acct2, legacyBundle, k => ({ Acct2LineID: "U_A2", CustomA1Line: "U_A1" }[k] || ""));
+            if (rLeg.map(x => x.lineId).join(",") !== "U_A2,U_A1") {
+              throw new Error("Legacy NotifyPrimaryOnAlert fallback failed: " + JSON.stringify(rLeg));
+            }
+
+            console.log("GAS CI Validation PASS:", sig.date, "sigma_kf_sb=" + sig.sigma_kf_sb.toFixed(6), "sigma_dual=" + sig.sigma_dual.toFixed(6), "StockerX+MultiAssetRebal+ConfigPrefix+NotifyAlso=OK");
           '
 
   deploy-gas:
