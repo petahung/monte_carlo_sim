@@ -98,17 +98,46 @@ function matInv(M) {
   ];
 }
 
+// ── 2b. Exact Digamma / Trigamma Self-Check (χ² df=9 for W=10) ───────────
+function digamma(x) {
+  let r = 0;
+  while (x < 12) { r -= 1 / x; x += 1; }
+  const inv = 1 / x, inv2 = inv * inv;
+  return r + Math.log(x) - 0.5 * inv - inv2 * (1 / 12 - inv2 * (1 / 120 - inv2 / 252));
+}
+function trigamma(x) {
+  let r = 0;
+  while (x < 12) { r += 1 / (x * x); x += 1; }
+  const inv = 1 / x, inv2 = inv * inv;
+  return r + inv + 0.5 * inv2 + inv * inv2 * (1 / 6 - inv2 * (1 / 30 - inv2 / 42));
+}
+
 // ── 3. Causal Volatility & Rate Estimators (t-1 -> day t) ────────────────
 function computeEstimators(data) {
   const { N, ndxR, rfArr, vxnArr } = data;
   const SQRT252 = Math.sqrt(252);
-  const BIAS_10 = -0.05760323520651889;
-  const R_10 = 0.12436255151734016;
+  // Exact χ²(df=9) log-std bias & variance:
+  //   E[ln(HV_10)]   = ln(σ) + 0.5 * (ψ(4.5) - ln(4.5))  = -0.05760323520651889
+  //   Var[ln(HV_10)] = 0.25 * ψ₁(4.5)                    =  0.06218127575867008
+  // Note: Frozen production 1D KF-Smooth↑ (index.html & gas/BetaMonitor.gs) uses
+  //   R_10_PROD = 0.5 * ψ₁(4.5) = 0.12436255151734016 (2× smoother Q/R ratio).
+  // We keep R_10_PROD for the 1D KF production baseline (0.000% parity) and use
+  // the mathematically exact R_10_EXACT for 3D KF-Multi so R_10 / R_VXN is exact (4.15×).
+  const BIAS_10    = -0.05760323520651889;
+  const R_10_PROD  =  0.12436255151734016; // 0.50 * ψ₁(4.5) — frozen 1D KF parity
+  const R_10_EXACT =  0.06218127575867008; // 0.25 * ψ₁(4.5) — exact Var[ln(HV_10)]
   const PHI = 0.98, Q_BASE = 0.0005, Q_MULT = 25.0, X_BAR = Math.log(0.22);
+
+  // Runtime self-check of χ² constants
+  const chkBias = 0.5 * (digamma(4.5) - Math.log(4.5));
+  const chkR    = 0.25 * trigamma(4.5);
+  if (Math.abs(chkBias - BIAS_10) > 1e-10 || Math.abs(chkR - R_10_EXACT) > 1e-10) {
+    throw new Error(`χ² constant mismatch: BIAS=${chkBias}, R_EXACT=${chkR}`);
+  }
 
   const sigDual = new Float64Array(N);
   const sigKf1d = new Float64Array(N);
-  const sigVxnEma5 = new Float64Array(N);
+  const sigVxnEma5Hybrid = new Float64Array(N);
   const sigMultiA = new Float64Array(N);
   const rfMultiA = new Float64Array(N);
   const sigMultiB = new Float64Array(N);
@@ -119,15 +148,15 @@ function computeEstimators(data) {
   let sum10 = 0, sumSq10 = 0, sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0;
   let hv21 = 0.20, hv125 = 0.20;
 
-  // 1D KF state
+  // 1D KF state (frozen production spec: R_10_PROD)
   let kfX = X_BAR, kfP = 0.05;
   let kf1dVal = Math.exp(kfX + 0.5 * kfP);
 
-  // VXN-EMA5 state
+  // VXN-EMA5-Hybrid state
   let vxnEma = NaN;
   const alphaEma5 = 2.0 / (5 + 1);
 
-  // 3D KF-Multi state factory (Variant A & Variant B)
+  // 3D KF-Multi state factory (Variant A & Variant B, using exact R_10_EXACT)
   function initMulti() {
     return {
       // s = [x = ln(sigma), b = ln(VRP), r = rf]
@@ -148,7 +177,7 @@ function computeEstimators(data) {
   const B_BAR = 0.12;
   const Q_B = 0.00005;   // slowly time-varying VRP
   const Q_R = 0.000002;  // smooth random walk for T-bill rate
-  const R_VXN = 0.015;   // VXN log-vol observation variance (much cleaner than 10d HV)
+  const R_VXN = 0.015;   // VXN log-vol observation variance (R_10_EXACT / R_VXN ≈ 4.15×)
   const R_RF = 0.000001; // ^IRX observation variance
 
   const F = [
@@ -185,8 +214,8 @@ function computeEstimators(data) {
       ? [[1, 0, 0], [1, 1, 0], [0, 0, 1]]
       : [[1, 0, 0], [0, 0, 1]];
     const R = hasVxn
-      ? [[R_10, 0, 0], [0, R_VXN, 0], [0, 0, R_RF]]
-      : [[R_10, 0], [0, R_RF]];
+      ? [[R_10_EXACT, 0, 0], [0, R_VXN, 0], [0, 0, R_RF]]
+      : [[R_10_EXACT, 0], [0, R_RF]];
     const z = hasVxn ? [zHv, zVxn, zRf] : [zHv, zRf];
 
     // Check upward-only crisis innovation on HV or VXN
@@ -203,7 +232,7 @@ function computeEstimators(data) {
       S = matAdd(matMul(matMul(H, Ppred), HT), R);
     }
 
-    // 3. Update (Joseph form / standard K)
+    // 3. Update (True Joseph stabilized form: (I-KH) P_pred (I-KH)^T + K R K^T)
     const Sinv = matInv(S);
     const K = matMul(matMul(Ppred, HT), Sinv); // 3 x m
     const innov = hasVxn
@@ -216,7 +245,12 @@ function computeEstimators(data) {
     }
     const I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
     const IKH = matSub(I3, matMul(K, H));
-    const Pnew = matMul(IKH, Ppred);
+    const Pjoseph = matAdd(
+      matMul(matMul(IKH, Ppred), matT(IKH)),
+      matMul(matMul(K, R), matT(K))
+    );
+    // Enforce exact symmetry against floating-point drift
+    const Pnew = Pjoseph.map((row, i) => row.map((v, j) => 0.5 * (v + Pjoseph[j][i])));
 
     st.s = sNew;
     st.P = Pnew;
@@ -244,22 +278,22 @@ function computeEstimators(data) {
       const m10 = sum10 / 10;
       const hv10 = Math.max(0.02, Math.sqrt(Math.max(0, (sumSq10 - 10 * m10 * m10) / 9)) * SQRT252);
 
-      // 1D KF-Smooth↑
+      // 1D KF-Smooth↑ (frozen production parity: R_10_PROD)
       const z = Math.log(hv10) - BIAS_10;
       const xPred = X_BAR + PHI * (kfX - X_BAR);
       let pPred = PHI * PHI * kfP + Q_BASE;
       const innov = z - xPred;
-      let S = pPred + R_10;
+      let S = pPred + R_10_PROD;
       if (innov > 2.0 * Math.sqrt(S)) {
         pPred = PHI * PHI * kfP + Q_BASE * Q_MULT;
-        S = pPred + R_10;
+        S = pPred + R_10_PROD;
       }
       const K = pPred / S;
       kfX = xPred + K * innov;
       kfP = (1.0 - K) * pPred;
       kf1dVal = Math.max(0.04, Math.min(2.50, Math.exp(kfX + 0.5 * kfP)));
 
-      // 3D KF-Multi A & B
+      // 3D KF-Multi A & B (exact R_10_EXACT)
       const vxnPrev = vxnArr[i - 1];
       const rfPrev = rfArr[i - 1];
       const rateShockUp = (i >= 22) && ((rfArr[i - 1] - rfArr[i - 22]) > 0.005); // +50 bps in 21d
@@ -269,7 +303,7 @@ function computeEstimators(data) {
 
     sigDual[i] = dual;
     sigKf1d[i] = kf1dVal;
-    sigVxnEma5[i] = isFinite(vxnEma) ? Math.max(vxnEma, dual) : dual;
+    sigVxnEma5Hybrid[i] = isFinite(vxnEma) ? Math.max(vxnEma, dual) : dual;
     sigMultiA[i] = mA.sig;
     rfMultiA[i] = mA.rf;
     sigMultiB[i] = mB.sig;
@@ -286,7 +320,7 @@ function computeEstimators(data) {
     if (i >= 125) { const o = ndxR[i - 125]; sum125 -= o; sumSq125 -= o * o; }
   }
 
-  return { sigDual, sigKf1d, sigVxnEma5, sigMultiA, rfMultiA, sigMultiB, rfMultiB, vrpMultiA };
+  return { sigDual, sigKf1d, sigVxnEma5Hybrid, sigMultiA, rfMultiA, sigMultiB, rfMultiB, vrpMultiA };
 }
 
 // ── 4. Forward-21d QLIKE & Daily Jump ────────────────────────────────────
@@ -452,11 +486,11 @@ function runWindow(label, data, est, startDate) {
   console.log("\n[Phase 1: Volatility Estimator Quality (Strictly t-1)]");
   console.log("Estimator        | AvgVol | Jump(bps) | Fwd-21d QLIKE (↓)");
   const estList = [
-    ["Dual-HV",    est.sigDual],
-    ["1D KF raw",  est.sigKf1d],
-    ["VXN-EMA5",   est.sigVxnEma5],
-    ["KF-Multi A", est.sigMultiA],
-    ["KF-Multi B", est.sigMultiB]
+    ["Dual-HV",          est.sigDual],
+    ["1D KF raw",        est.sigKf1d],
+    ["VXN-EMA5-Hybrid",  est.sigVxnEma5Hybrid],
+    ["KF-Multi A",       est.sigMultiA],
+    ["KF-Multi B",       est.sigMultiB]
   ];
   for (const [name, arr] of estList) {
     const q = evalVolQuality(data.ndxR, arr, startIdx, endIdx);
@@ -471,16 +505,17 @@ function runWindow(label, data, est, startDate) {
   const multA  = solveSameBetaMult(data, est.sigMultiA, est.rfMultiA, startIdx, endIdx, tgtBeta);
   const multB  = solveSameBetaMult(data, est.sigMultiB, est.rfMultiB, startIdx, endIdx, tgtBeta);
 
+  const k1dSbName = `1D KF 同β (×${mult1d.toFixed(3)})`;
   const configs = [
-    ["100% NDX (B&H)",          null,           null,         1.0],
-    ["Dual-HV (k=0.50)",        est.sigDual,    null,         1.0],
-    ["VXN-EMA5 (k=0.50)",       est.sigVxnEma5, null,         1.0],
-    ["1D KF raw (k=0.50)",      est.sigKf1d,    null,         1.0],
-    ["KF-Multi A raw (k=0.50)", est.sigMultiA,  est.rfMultiA, 1.0],
-    ["KF-Multi B raw (k=0.50)", est.sigMultiB,  est.rfMultiB, 1.0],
-    [`1D KF 同β (×${mult1d.toFixed(3)})`,     est.sigKf1d,    null,         mult1d],
-    [`KF-Multi A 同β (×${multA.toFixed(3)})`, est.sigMultiA,  est.rfMultiA, multA],
-    [`KF-Multi B 同β (×${multB.toFixed(3)})`, est.sigMultiB,  est.rfMultiB, multB]
+    ["100% NDX (B&H)",                null,                 null,         1.0],
+    ["Dual-HV (k=0.50)",              est.sigDual,          null,         1.0],
+    ["VXN-EMA5-Hybrid (k=0.50)",      est.sigVxnEma5Hybrid, null,         1.0],
+    ["1D KF raw (k=0.50)",            est.sigKf1d,          null,         1.0],
+    ["KF-Multi A raw (k=0.50)",       est.sigMultiA,        est.rfMultiA, 1.0],
+    ["KF-Multi B raw (k=0.50)",       est.sigMultiB,        est.rfMultiB, 1.0],
+    [k1dSbName,                       est.sigKf1d,          null,         mult1d],
+    [`KF-Multi A 同β (×${multA.toFixed(3)})`, est.sigMultiA, est.rfMultiA, multA],
+    [`KF-Multi B 同β (×${multB.toFixed(3)})`, est.sigMultiB, est.rfMultiB, multB]
   ];
 
   console.log("\n[Phase 2: Backtest & 5–20 bps Stress]");
@@ -495,17 +530,17 @@ function runWindow(label, data, est, startDate) {
     );
   }
 
-  // Paired MC (1,000 paths x 20y)
+  // Paired MC (1,000 paths x 20y; pre-computed daily returns fast screen — see LESSONS_LEARNED §3.3 for in-path audit)
   const rfSlice = data.rfArr.slice(startIdx - 1, endIdx - 1);
   const mc = runPairedMC(retMap5, rfSlice, 1000, 252 * 20, 126);
   const kDual = "Dual-HV (k=0.50)";
   const k1d   = "1D KF raw (k=0.50)";
-  console.log("\n[Paired MC (1,000 × 20y, L=126d, 5bps) — Win-Rate vs 1D KF raw & vs Dual-HV]");
-  console.log("Strategy                  | MC P5  | MC P50 | MDD P50 | MDD P95 | WinSh vs 1DKF | WinSh vs Dual | WinMDD vs 1DKF");
+  console.log("\n[Paired MC (1,000 × 20y, L=126d, 5bps; pre-computed return screen) — vs 1D KF raw, 1D KF 同β & Dual-HV]");
+  console.log("Strategy                  | MC P5  | MC P50 | MDD P50 | MDD P95 | WinSh vs raw | WinSh vs 1D同β | WinSh vs Dual | WinMDD vs 1D同β");
   for (const [name] of configs) {
     const s = mc[name];
     console.log(
-      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1).padStart(5)}% | ${(pct(s.cagr,0.50)*100).toFixed(1).padStart(5)}% | ${(pct(s.mdd,0.50)*100).toFixed(1).padStart(6)}% | ${(pct(s.mdd,0.05)*100).toFixed(1).padStart(6)}% | ${winRate(s.sh, mc[k1d].sh).toFixed(1).padStart(12)}% | ${winRate(s.sh, mc[kDual].sh).toFixed(1).padStart(12)}% | ${winRate(s.mdd, mc[k1d].mdd).toFixed(1).padStart(13)}%`
+      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1).padStart(5)}% | ${(pct(s.cagr,0.50)*100).toFixed(1).padStart(5)}% | ${(pct(s.mdd,0.50)*100).toFixed(1).padStart(6)}% | ${(pct(s.mdd,0.05)*100).toFixed(1).padStart(6)}% | ${winRate(s.sh, mc[k1d].sh).toFixed(1).padStart(11)}% | ${winRate(s.sh, mc[k1dSbName].sh).toFixed(1).padStart(13)}% | ${winRate(s.sh, mc[kDual].sh).toFixed(1).padStart(12)}% | ${winRate(s.mdd, mc[k1dSbName].mdd).toFixed(1).padStart(14)}%`
     );
   }
 }
@@ -516,19 +551,21 @@ const est = computeEstimators(data);
 runWindow("WINDOW 1: FULL 3D COVERAGE (2001–2026)", data, est, "2001-01-24");
 runWindow("WINDOW 2: FULL HISTORY WITH PRE-2001 FALLBACK (1986–2026)", data, est, "1986-09-25");
 
-// Latest live signal snapshot
+// Latest live signal snapshot (strictly t-1 aligned: inputs from obs_close_date = last-1, signal active for signal_for_date = last)
 const last = data.N - 1;
-console.log("\n[Latest Signal Snapshot (" + data.dates[last] + ")]");
+const obs = last - 1;
+console.log(`\n[Latest Causal Signal Snapshot (signal_for=${data.dates[last]}, obs_close=${data.dates[obs]})]`);
 console.log(JSON.stringify({
-  date: data.dates[last],
-  rf_ann_pct: +(data.rfArr[last] * 100).toFixed(2),
-  vxn_pct: +(data.vxnArr[last] * 100).toFixed(2),
+  signal_for_date: data.dates[last],
+  obs_close_date: data.dates[obs],
+  rf_ann_pct: +(data.rfArr[obs] * 100).toFixed(2),
+  vxn_pct: +(data.vxnArr[obs] * 100).toFixed(2),
   dual_hv_pct: +(est.sigDual[last] * 100).toFixed(2),
   kf_1d_raw_pct: +(est.sigKf1d[last] * 100).toFixed(2),
   kf_multi_a_pct: +(est.sigMultiA[last] * 100).toFixed(2),
   kf_multi_a_vrp_ratio: +est.vrpMultiA[last].toFixed(3),
   kf_multi_b_pct: +(est.sigMultiB[last] * 100).toFixed(2),
-  target_beta_1d_raw: +rateKellyTarget(est.sigKf1d[last], data.rfArr[last], 1.0).toFixed(3),
+  target_beta_1d_raw: +rateKellyTarget(est.sigKf1d[last], data.rfArr[obs], 1.0).toFixed(3),
   target_beta_multi_a: +rateKellyTarget(est.sigMultiA[last], est.rfMultiA[last], 1.0).toFixed(3),
   target_beta_multi_b: +rateKellyTarget(est.sigMultiB[last], est.rfMultiB[last], 1.0).toFixed(3)
 }, null, 2));
