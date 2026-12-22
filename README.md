@@ -13,7 +13,7 @@ A single-file, client-side Monte Carlo simulator for Nasdaq-100 (NDX) portfolios
 
 - **Bootstrap sampling** — Moving Block Bootstrap (MBB, default L=126d), Stationary Bootstrap (Politis & Romano), daily (i.i.d.), and whole-calendar-year Annual Block resampling from historical NDX data (1985–present)
 - **Leveraged ETFs** — synthetic NDX 2× and 3× with daily compounding, embedded borrowing cost (`(L − 1) × r_f`), and current product expense ratio
-- **12 rebalancing strategies** — 7 static/rule-based (none, fixed interval, beta threshold, smart, defensive/aggressive flexible, glide path) + 5 causal dynamic volatility/rate strategies (Rate-Kelly, Moreira-Muir 1/σ², Lo Dual 28%/1.6×, Lo Dual 20%/1.2×, MA200 × Lo Dual), all with uniform 5 bps one-way turnover cost
+- **14 rebalancing strategies** — 7 static/rule-based (none, fixed interval, beta threshold, smart, defensive/aggressive flexible, glide path) + 7 causal dynamic volatility/rate strategies (Top 5: Rate-Kelly KF & Dual-HV, Moreira-Muir 1/σ², Rate-Lo, Lo Dual 20%/1.2×; plus 2 controls: Lo Dual 28%/1.6×, MA200 × Lo Dual), all with uniform 5 bps one-way turnover cost
 - **DCA** — periodic investment at monthly / quarterly / annual intervals
 - **Withdrawals** — fixed-rate (% p.a.) or fixed-amount periodic withdrawals
 - **Margin loan** — LTV-based monthly withdrawals with exact margin call liquidation
@@ -44,20 +44,36 @@ start index.html       # Windows
 
 ```
 index.html                          Main simulator (self-contained)
+ndx_strategy_report.html            Unified Phase 1–4 quantitative research report
+STRATEGY_BENCHMARK_SPEC.md          Quantitative research constitution & promotion gates
+ARCHITECTURE_SPEC.md                GitHub + GAS + StockerX + Widget architecture spec
 
-Nasdaq 100 Historical Data (*.csv)  NDX daily price & return data (Investing.com export)
-QLD.csv                             ProShares Ultra QQQ (2×) historical data
-TQQQ.csv                            ProShares UltraPro QQQ (3×) historical data
-ndx_leveraged.csv                   Synthetic NDX 2× / 3× series (1985–present)
-ndx_leveraged_1999.csv              Synthetic series starting 1999
-compare_NDX2L_vs_QLD.csv            Synthetic vs actual QLD comparison
-compare_NDX3L_vs_TQQQ.csv           Synthetic vs actual TQQQ comparison
-美元貨幣市場基金利率趨勢.csv           USD money market / risk-free rate history
+data/
+  ndx_leveraged.csv                 Synthetic NDX 2× / 3× series (1985–present; SSOT)
+  irx_history.csv                   ^IRX (13-week T-bill) risk-free rate history
+  vxn_history.csv                   ^VXN (NDX implied volatility) history
+  *_leveraged.csv                   Cross-market & preset index leveraged series
+  QLD.csv / TQQQ.csv                Actual QLD (2×) & TQQQ (3×) historical data
+  presets.json                      Frontend asset preset metadata
 
-build_leveraged_etf.py              Builds ndx_leveraged.csv from raw NDX CSVs
-build_leveraged_etf.ps1             PowerShell wrapper for build script
-compare_leverage.ps1                Compares synthetic ETF series against actual QLD/TQQQ
-download_etf.ps1                    Downloads QLD / TQQQ data from Yahoo Finance
+scripts/
+  update_data.py                    Updates NDX / ETF / ^IRX / ^VXN series in data/
+  build_leveraged_etf.py            Rebuilds synthetic leveraged series from raw CSVs
+  run_phase12_verify.py             Phase 1–2 backtest, Same-Beta & cost-stress suite
+  run_cross_market_check.py         Phase 3 cross-market OOS verification
+  run_audit.py                      Automated PR LLM audit runner
+
+gas/
+  BetaMonitor.gs                    Google Apps Script daily monitor, alerts & doGet()
+  README.md                         GAS Script Properties, Config & CI/CD setup guide
+
+reports/
+  LESSONS_LEARNED.md                Frozen Top 5, empirical findings & rejected log
+
+.github/workflows/
+  update_data.yml                   Daily scheduled market data refresh into data/
+  deploy_gas.yml                    GAS V8 parity tests + clasp CI/CD deployment
+  llm_audit.yml                     Automated PR strategy & code audit
 ```
 
 ---
@@ -66,26 +82,27 @@ download_etf.ps1                    Downloads QLD / TQQQ data from Yahoo Finance
 
 | Dataset | Source |
 |---------|--------|
-| NDX daily prices | [Investing.com](https://www.investing.com/indices/nasdaq-100-historical-data) |
-| QLD / TQQQ | Yahoo Finance (via `download_etf.ps1`) |
-| USD M2 supply | [FRED M2SL](https://fred.stlouisfed.org/series/M2SL) (hardcoded annual, updated manually) |
-| Risk-free rate | USD money market fund rate (embedded in `index.html`) |
+| NDX / global indices, QLD / TQQQ, `^IRX`, `^VXN` | Yahoo Finance (daily automated refresh via `.github/workflows/update_data.yml` & `scripts/update_data.py` into `data/`) |
+| Historical NDX backfill (1985–) | [Investing.com](https://www.investing.com/indices/nasdaq-100-historical-data) (merged via `scripts/build_leveraged_etf.py`) |
+| USD M2 supply | [FRED M2SL](https://fred.stlouisfed.org/series/M2SL) (annual series embedded in `index.html`) |
+| Risk-free rate | `data/irx_history.csv` (`^IRX`, with pre-history money market backfill) |
 
 ---
 
-## Rebuilding Leveraged ETF Data
+## Updating & Rebuilding Market Data
 
-When new NDX CSV exports are added, regenerate the synthetic series:
+Daily market data in `data/` is refreshed automatically via GitHub Actions (`.github/workflows/update_data.yml`). To update locally or rebuild synthetic leveraged series:
 
 ```powershell
-# PowerShell
-.\build_leveraged_etf.ps1
+# PowerShell (full local update)
+.\update_all.ps1
 
-# or Python directly
-python build_leveraged_etf.py
+# Or Python directly
+python scripts/update_data.py
+python scripts/build_leveraged_etf.py
 ```
 
-The script merges all `Nasdaq 100 Historical Data*.csv` files, deduplicates by date, and outputs `ndx_leveraged.csv` with synthetic 2× / 3× columns using daily compounding (expense ratio and borrowing cost applied).
+`scripts/build_leveraged_etf.py` merges raw NDX CSVs, deduplicates by date, and outputs `data/ndx_leveraged.csv` with synthetic 2× / 3× columns using daily compounding (expense ratio and borrowing cost applied).
 
 ---
 
