@@ -80,6 +80,7 @@ function matInv(M) {
   const n = M.length;
   if (n === 2) {
     const det = M[0][0] * M[1][1] - M[0][1] * M[1][0];
+    if (Math.abs(det) < 1e-18) throw new Error("Singular 2x2 matrix in matInv");
     return [
       [ M[1][1] / det, -M[0][1] / det],
       [-M[1][0] / det,  M[0][0] / det]
@@ -91,6 +92,7 @@ function matInv(M) {
   const D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
   const G = b * f - c * e, H = -(a * f - c * d), I = a * e - b * d;
   const det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-18) throw new Error("Singular 3x3 matrix in matInv");
   return [
     [A / det, D / det, G / det],
     [B / det, E / det, H / det],
@@ -102,8 +104,8 @@ function matInv(M) {
 function computeEstimators(data) {
   const { N, ndxR, rfArr, vxnArr } = data;
   const SQRT252 = Math.sqrt(252);
-  const BIAS_10 = -0.05760323520651889;
-  const R_10 = 0.12436255151734016;
+  const BIAS_10 = -0.05760323520651889; // Exact 0.5 * (digamma(4.5) - ln(4.5))
+  const R_10 = 0.06218127575867008;     // Exact Var[ln(HV10)] = 0.25 * trigamma(4.5)
   const PHI = 0.98, Q_BASE = 0.0005, Q_MULT = 25.0, X_BAR = Math.log(0.22);
 
   const sigDual = new Float64Array(N);
@@ -203,7 +205,7 @@ function computeEstimators(data) {
       S = matAdd(matMul(matMul(H, Ppred), HT), R);
     }
 
-    // 3. Update (Joseph form / standard K)
+    // 3. Update (True Joseph form for symmetric PSD guarantees)
     const Sinv = matInv(S);
     const K = matMul(matMul(Ppred, HT), Sinv); // 3 x m
     const innov = hasVxn
@@ -216,7 +218,7 @@ function computeEstimators(data) {
     }
     const I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
     const IKH = matSub(I3, matMul(K, H));
-    const Pnew = matMul(IKH, Ppred);
+    const Pnew = matAdd(matMul(matMul(IKH, Ppred), matT(IKH)), matMul(matMul(K, R), matT(K)));
 
     st.s = sNew;
     st.P = Pnew;
@@ -452,11 +454,11 @@ function runWindow(label, data, est, startDate) {
   console.log("\n[Phase 1: Volatility Estimator Quality (Strictly t-1)]");
   console.log("Estimator        | AvgVol | Jump(bps) | Fwd-21d QLIKE (↓)");
   const estList = [
-    ["Dual-HV",    est.sigDual],
-    ["1D KF raw",  est.sigKf1d],
-    ["VXN-EMA5",   est.sigVxnEma5],
-    ["KF-Multi A", est.sigMultiA],
-    ["KF-Multi B", est.sigMultiB]
+    ["Dual-HV",         est.sigDual],
+    ["1D KF raw",       est.sigKf1d],
+    ["VXN-EMA5-Hybrid", est.sigVxnEma5],
+    ["KF-Multi A",      est.sigMultiA],
+    ["KF-Multi B",      est.sigMultiB]
   ];
   for (const [name, arr] of estList) {
     const q = evalVolQuality(data.ndxR, arr, startIdx, endIdx);
@@ -471,14 +473,15 @@ function runWindow(label, data, est, startDate) {
   const multA  = solveSameBetaMult(data, est.sigMultiA, est.rfMultiA, startIdx, endIdx, tgtBeta);
   const multB  = solveSameBetaMult(data, est.sigMultiB, est.rfMultiB, startIdx, endIdx, tgtBeta);
 
+  const k1dSb = `1D KF 同β (×${mult1d.toFixed(3)})`;
   const configs = [
-    ["100% NDX (B&H)",          null,           null,         1.0],
-    ["Dual-HV (k=0.50)",        est.sigDual,    null,         1.0],
-    ["VXN-EMA5 (k=0.50)",       est.sigVxnEma5, null,         1.0],
-    ["1D KF raw (k=0.50)",      est.sigKf1d,    null,         1.0],
-    ["KF-Multi A raw (k=0.50)", est.sigMultiA,  est.rfMultiA, 1.0],
-    ["KF-Multi B raw (k=0.50)", est.sigMultiB,  est.rfMultiB, 1.0],
-    [`1D KF 同β (×${mult1d.toFixed(3)})`,     est.sigKf1d,    null,         mult1d],
+    ["100% NDX (B&H)",             null,           null,         1.0],
+    ["Dual-HV (k=0.50)",           est.sigDual,    null,         1.0],
+    ["VXN-EMA5-Hybrid (k=0.50)",   est.sigVxnEma5, null,         1.0],
+    ["1D KF raw (k=0.50)",         est.sigKf1d,    null,         1.0],
+    ["KF-Multi A raw (k=0.50)",    est.sigMultiA,  est.rfMultiA, 1.0],
+    ["KF-Multi B raw (k=0.50)",    est.sigMultiB,  est.rfMultiB, 1.0],
+    [k1dSb,                        est.sigKf1d,    null,         mult1d],
     [`KF-Multi A 同β (×${multA.toFixed(3)})`, est.sigMultiA,  est.rfMultiA, multA],
     [`KF-Multi B 同β (×${multB.toFixed(3)})`, est.sigMultiB,  est.rfMultiB, multB]
   ];
@@ -486,26 +489,108 @@ function runWindow(label, data, est, startDate) {
   console.log("\n[Phase 2: Backtest & 5–20 bps Stress]");
   console.log("Strategy                  | CAGR(5bp) | CAGR(20bp) | Sh(5bp) | Sh(20bp) | Calmar |  MDD   | Avgβ  | Tr/yr |  TO%");
   const retMap5 = {};
+  const retMap20 = {};
   for (const [name, sArr, rArr, mult] of configs) {
     const r5  = runBacktest(data, sArr, rArr, startIdx, endIdx, 5, mult);
     const r20 = runBacktest(data, sArr, rArr, startIdx, endIdx, 20, mult);
     retMap5[name] = r5.dailyRet;
+    retMap20[name] = r20.dailyRet;
     console.log(
       `${name.padEnd(25)} | ${(r5.cagr*100).toFixed(2).padStart(8)}% | ${(r20.cagr*100).toFixed(2).padStart(9)}% | ${r5.sharpe.toFixed(3).padStart(7)} | ${r20.sharpe.toFixed(3).padStart(8)} | ${r5.calmar.toFixed(3).padStart(6)} | ${(r5.mdd*100).toFixed(1).padStart(5)}% | ${r5.avgBeta.toFixed(2)}× | ${r5.tradesPerYr.toFixed(1).padStart(5)} | ${(r5.turnover*100).toFixed(0).padStart(4)}%`
     );
   }
 
-  // Paired MC (1,000 paths x 20y)
+  // Paired MC (1,000 paths x 20y, 5bps & 20bps): report ALL 3 paired win-rates (CAGR / Sharpe / shallower MDD)
   const rfSlice = data.rfArr.slice(startIdx - 1, endIdx - 1);
-  const mc = runPairedMC(retMap5, rfSlice, 1000, 252 * 20, 126);
+  const mc5  = runPairedMC(retMap5,  rfSlice, 1000, 252 * 20, 126);
+  const mc20 = runPairedMC(retMap20, rfSlice, 1000, 252 * 20, 126);
   const kDual = "Dual-HV (k=0.50)";
   const k1d   = "1D KF raw (k=0.50)";
-  console.log("\n[Paired MC (1,000 × 20y, L=126d, 5bps) — Win-Rate vs 1D KF raw & vs Dual-HV]");
-  console.log("Strategy                  | MC P5  | MC P50 | MDD P50 | MDD P95 | WinSh vs 1DKF | WinSh vs Dual | WinMDD vs 1DKF");
+  console.log("\n[Paired MC (1,000 × 20y, L=126d, 5bps) — Full Win-Rates (CAGR / Sh / MDD) vs 1D KF raw, 1D KF 同β & Dual-HV]");
+  console.log("Strategy                  | P5/P50/P95 CAGR     | MDD P50/P95  | vs 1DRaw (C/S/M)     | vs 1DSB (C/S/M)      | vs Dual (C/S/M)");
   for (const [name] of configs) {
-    const s = mc[name];
+    const s = mc5[name];
+    const fmt3 = (b) => `${winRate(s.cagr, b.cagr).toFixed(1)}/${winRate(s.sh, b.sh).toFixed(1)}/${winRate(s.mdd, b.mdd).toFixed(1)}%`;
     console.log(
-      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1).padStart(5)}% | ${(pct(s.cagr,0.50)*100).toFixed(1).padStart(5)}% | ${(pct(s.mdd,0.50)*100).toFixed(1).padStart(6)}% | ${(pct(s.mdd,0.05)*100).toFixed(1).padStart(6)}% | ${winRate(s.sh, mc[k1d].sh).toFixed(1).padStart(12)}% | ${winRate(s.sh, mc[kDual].sh).toFixed(1).padStart(12)}% | ${winRate(s.mdd, mc[k1d].mdd).toFixed(1).padStart(13)}%`
+      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1)}/${(pct(s.cagr,0.50)*100).toFixed(1)}/${(pct(s.cagr,0.95)*100).toFixed(1)}%`.padEnd(47) +
+      ` | ${(pct(s.mdd,0.50)*100).toFixed(1)}/${(pct(s.mdd,0.05)*100).toFixed(1)}%`.padEnd(15) +
+      ` | ${fmt3(mc5[k1d]).padEnd(20)} | ${fmt3(mc5[k1dSb]).padEnd(20)} | ${fmt3(mc5[kDual])}`
+    );
+  }
+  console.log("\n[Paired MC (1,000 × 20y, L=126d, 20bps Stress) — Full Win-Rates (CAGR / Sh / MDD) vs 1D KF raw, 1D KF 同β & Dual-HV]");
+  console.log("Strategy                  | P5/P50/P95 CAGR     | MDD P50/P95  | vs 1DRaw (C/S/M)     | vs 1DSB (C/S/M)      | vs Dual (C/S/M)");
+  for (const [name] of configs) {
+    const s = mc20[name];
+    const fmt3 = (b) => `${winRate(s.cagr, b.cagr).toFixed(1)}/${winRate(s.sh, b.sh).toFixed(1)}/${winRate(s.mdd, b.mdd).toFixed(1)}%`;
+    console.log(
+      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1)}/${(pct(s.cagr,0.50)*100).toFixed(1)}/${(pct(s.cagr,0.95)*100).toFixed(1)}%`.padEnd(47) +
+      ` | ${(pct(s.mdd,0.50)*100).toFixed(1)}/${(pct(s.mdd,0.05)*100).toFixed(1)}%`.padEnd(15) +
+      ` | ${fmt3(mc20[k1d]).padEnd(20)} | ${fmt3(mc20[k1dSb]).padEnd(20)} | ${fmt3(mc20[kDual])}`
+    );
+  }
+}
+
+// Strict in-path filter recomputation spot-check (200 paired paths x 20y + 252d warmup, per STRATEGY_BENCHMARK_SPEC.md §1.1)
+function runInPathSpotCheck(data, startDate, nPaths = 200, warmup = 252, evalDays = 252 * 20, blockLen = 126) {
+  const startIdx = data.dates.findIndex(d => d >= startDate);
+  const M = data.N - startIdx;
+  const totalDays = warmup + evalDays;
+  const pNewBlock = 1.0 / blockLen;
+  let seed = 20261223;
+  const rand = () => {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const keys = ["Dual-HV", "1D KF raw", "KF-Multi A"];
+  const stats = {};
+  keys.forEach(k => stats[k] = { cagr: new Float64Array(nPaths), sh: new Float64Array(nPaths), mdd: new Float64Array(nPaths) });
+
+  // Note: computeEstimators() enables 3D VXN updates strictly from numeric vxnArr values
+  // (`isFinite(vxnPrev) && vxnPrev > 0.02` in stepMulti), never from data.dates.
+  const synData = {
+    N: totalDays,
+    dates: new Array(totalDays).fill(""),
+    ndxR: new Float64Array(totalDays),
+    rfArr: new Float64Array(totalDays),
+    vxnArr: new Float64Array(totalDays)
+  };
+
+  for (let p = 0; p < nPaths; p++) {
+    let cur = Math.floor(rand() * M);
+    let validVxnCount = 0;
+    for (let t = 0; t < totalDays; t++) {
+      if (t > 0) cur = rand() < pNewBlock ? Math.floor(rand() * M) : (cur + 1) % M;
+      const src = startIdx + cur;
+      synData.ndxR[t] = data.ndxR[src];
+      synData.rfArr[t] = data.rfArr[src];
+      synData.vxnArr[t] = data.vxnArr[src];
+      if (isFinite(synData.vxnArr[t]) && synData.vxnArr[t] > 0.02) validVxnCount++;
+    }
+    if (p === 0 && validVxnCount < evalDays * 0.95) {
+      throw new Error(`In-path spot-check expected 3D VXN coverage >=95%, got ${validVxnCount}/${totalDays}`);
+    }
+    const synEst = computeEstimators(synData);
+    const resMap = {
+      "Dual-HV":    runBacktest(synData, synEst.sigDual,   null,           warmup, totalDays, 5, 1.0),
+      "1D KF raw":  runBacktest(synData, synEst.sigKf1d,   null,           warmup, totalDays, 5, 1.0),
+      "KF-Multi A": runBacktest(synData, synEst.sigMultiA, synEst.rfMultiA, warmup, totalDays, 5, 1.0)
+    };
+    for (const k of keys) {
+      stats[k].cagr[p] = resMap[k].cagr;
+      stats[k].sh[p]   = resMap[k].sharpe;
+      stats[k].mdd[p]  = resMap[k].mdd;
+    }
+  }
+  console.log(`\n[Strict In-Path Filter Recomputation Check (${startDate}+, ${nPaths} paired paths × 20y + ${warmup}d warmup, 5bps)]`);
+  for (const k of keys) {
+    const s = stats[k];
+    const ref = stats["1D KF raw"];
+    const dRef = stats["Dual-HV"];
+    console.log(
+      `  ${k.padEnd(12)} | Med CAGR=${(pct(s.cagr,0.5)*100).toFixed(2)}% | Med Sh=${pct(s.sh,0.5).toFixed(3)} | Med MDD=${(pct(s.mdd,0.5)*100).toFixed(1)}% | vs 1DKF (C/S/M)=${winRate(s.cagr,ref.cagr).toFixed(1)}/${winRate(s.sh,ref.sh).toFixed(1)}/${winRate(s.mdd,ref.mdd).toFixed(1)}% | vs Dual (C/S/M)=${winRate(s.cagr,dRef.cagr).toFixed(1)}/${winRate(s.sh,dRef.sh).toFixed(1)}/${winRate(s.mdd,dRef.mdd).toFixed(1)}%`
     );
   }
 }
@@ -515,20 +600,22 @@ const est = computeEstimators(data);
 
 runWindow("WINDOW 1: FULL 3D COVERAGE (2001–2026)", data, est, "2001-01-24");
 runWindow("WINDOW 2: FULL HISTORY WITH PRE-2001 FALLBACK (1986–2026)", data, est, "1986-09-25");
+runInPathSpotCheck(data, "2001-01-24", 200);
 
-// Latest live signal snapshot
+// Latest live signal snapshot (est.*[last] uses strictly <= last-1 closing data)
 const last = data.N - 1;
-console.log("\n[Latest Signal Snapshot (" + data.dates[last] + ")]");
+console.log("\n[Latest Signal Snapshot (trade day " + data.dates[last] + ", inputs through t-1 close " + data.dates[last - 1] + ")]");
 console.log(JSON.stringify({
-  date: data.dates[last],
-  rf_ann_pct: +(data.rfArr[last] * 100).toFixed(2),
-  vxn_pct: +(data.vxnArr[last] * 100).toFixed(2),
+  trade_date: data.dates[last],
+  signal_close_date: data.dates[last - 1],
+  rf_ann_pct: +(data.rfArr[last - 1] * 100).toFixed(2),
+  vxn_pct: +(data.vxnArr[last - 1] * 100).toFixed(2),
   dual_hv_pct: +(est.sigDual[last] * 100).toFixed(2),
   kf_1d_raw_pct: +(est.sigKf1d[last] * 100).toFixed(2),
   kf_multi_a_pct: +(est.sigMultiA[last] * 100).toFixed(2),
   kf_multi_a_vrp_ratio: +est.vrpMultiA[last].toFixed(3),
   kf_multi_b_pct: +(est.sigMultiB[last] * 100).toFixed(2),
-  target_beta_1d_raw: +rateKellyTarget(est.sigKf1d[last], data.rfArr[last], 1.0).toFixed(3),
+  target_beta_1d_raw: +rateKellyTarget(est.sigKf1d[last], data.rfArr[last - 1], 1.0).toFixed(3),
   target_beta_multi_a: +rateKellyTarget(est.sigMultiA[last], est.rfMultiA[last], 1.0).toFixed(3),
   target_beta_multi_b: +rateKellyTarget(est.sigMultiB[last], est.rfMultiB[last], 1.0).toFixed(3)
 }, null, 2));
