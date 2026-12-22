@@ -80,6 +80,7 @@ function matInv(M) {
   const n = M.length;
   if (n === 2) {
     const det = M[0][0] * M[1][1] - M[0][1] * M[1][0];
+    if (Math.abs(det) < 1e-18) throw new Error("Singular 2x2 matrix in matInv");
     return [
       [ M[1][1] / det, -M[0][1] / det],
       [-M[1][0] / det,  M[0][0] / det]
@@ -91,6 +92,7 @@ function matInv(M) {
   const D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
   const G = b * f - c * e, H = -(a * f - c * d), I = a * e - b * d;
   const det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-18) throw new Error("Singular 3x3 matrix in matInv");
   return [
     [A / det, D / det, G / det],
     [B / det, E / det, H / det],
@@ -102,8 +104,8 @@ function matInv(M) {
 function computeEstimators(data) {
   const { N, ndxR, rfArr, vxnArr } = data;
   const SQRT252 = Math.sqrt(252);
-  const BIAS_10 = -0.05760323520651889;
-  const R_10 = 0.12436255151734016;
+  const BIAS_10 = -0.05760323520651889; // Exact 0.5 * (digamma(4.5) - ln(4.5))
+  const R_10 = 0.06218127575867008;     // Exact Var[ln(HV10)] = 0.25 * trigamma(4.5)
   const PHI = 0.98, Q_BASE = 0.0005, Q_MULT = 25.0, X_BAR = Math.log(0.22);
 
   const sigDual = new Float64Array(N);
@@ -203,7 +205,7 @@ function computeEstimators(data) {
       S = matAdd(matMul(matMul(H, Ppred), HT), R);
     }
 
-    // 3. Update (Joseph form / standard K)
+    // 3. Update (True Joseph form for symmetric PSD guarantees)
     const Sinv = matInv(S);
     const K = matMul(matMul(Ppred, HT), Sinv); // 3 x m
     const innov = hasVxn
@@ -216,7 +218,7 @@ function computeEstimators(data) {
     }
     const I3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
     const IKH = matSub(I3, matMul(K, H));
-    const Pnew = matMul(IKH, Ppred);
+    const Pnew = matAdd(matMul(matMul(IKH, Ppred), matT(IKH)), matMul(matMul(K, R), matT(K)));
 
     st.s = sNew;
     st.P = Pnew;
@@ -452,11 +454,11 @@ function runWindow(label, data, est, startDate) {
   console.log("\n[Phase 1: Volatility Estimator Quality (Strictly t-1)]");
   console.log("Estimator        | AvgVol | Jump(bps) | Fwd-21d QLIKE (↓)");
   const estList = [
-    ["Dual-HV",    est.sigDual],
-    ["1D KF raw",  est.sigKf1d],
-    ["VXN-EMA5",   est.sigVxnEma5],
-    ["KF-Multi A", est.sigMultiA],
-    ["KF-Multi B", est.sigMultiB]
+    ["Dual-HV",         est.sigDual],
+    ["1D KF raw",       est.sigKf1d],
+    ["VXN-EMA5-Hybrid", est.sigVxnEma5],
+    ["KF-Multi A",      est.sigMultiA],
+    ["KF-Multi B",      est.sigMultiB]
   ];
   for (const [name, arr] of estList) {
     const q = evalVolQuality(data.ndxR, arr, startIdx, endIdx);
@@ -471,14 +473,15 @@ function runWindow(label, data, est, startDate) {
   const multA  = solveSameBetaMult(data, est.sigMultiA, est.rfMultiA, startIdx, endIdx, tgtBeta);
   const multB  = solveSameBetaMult(data, est.sigMultiB, est.rfMultiB, startIdx, endIdx, tgtBeta);
 
+  const k1dSb = `1D KF 同β (×${mult1d.toFixed(3)})`;
   const configs = [
-    ["100% NDX (B&H)",          null,           null,         1.0],
-    ["Dual-HV (k=0.50)",        est.sigDual,    null,         1.0],
-    ["VXN-EMA5 (k=0.50)",       est.sigVxnEma5, null,         1.0],
-    ["1D KF raw (k=0.50)",      est.sigKf1d,    null,         1.0],
-    ["KF-Multi A raw (k=0.50)", est.sigMultiA,  est.rfMultiA, 1.0],
-    ["KF-Multi B raw (k=0.50)", est.sigMultiB,  est.rfMultiB, 1.0],
-    [`1D KF 同β (×${mult1d.toFixed(3)})`,     est.sigKf1d,    null,         mult1d],
+    ["100% NDX (B&H)",             null,           null,         1.0],
+    ["Dual-HV (k=0.50)",           est.sigDual,    null,         1.0],
+    ["VXN-EMA5-Hybrid (k=0.50)",   est.sigVxnEma5, null,         1.0],
+    ["1D KF raw (k=0.50)",         est.sigKf1d,    null,         1.0],
+    ["KF-Multi A raw (k=0.50)",    est.sigMultiA,  est.rfMultiA, 1.0],
+    ["KF-Multi B raw (k=0.50)",    est.sigMultiB,  est.rfMultiB, 1.0],
+    [k1dSb,                        est.sigKf1d,    null,         mult1d],
     [`KF-Multi A 同β (×${multA.toFixed(3)})`, est.sigMultiA,  est.rfMultiA, multA],
     [`KF-Multi B 同β (×${multB.toFixed(3)})`, est.sigMultiB,  est.rfMultiB, multB]
   ];
@@ -495,17 +498,17 @@ function runWindow(label, data, est, startDate) {
     );
   }
 
-  // Paired MC (1,000 paths x 20y)
+  // Paired MC (1,000 paths x 20y, pre-computed daily return bootstrap — note: no in-path filter recomputation)
   const rfSlice = data.rfArr.slice(startIdx - 1, endIdx - 1);
   const mc = runPairedMC(retMap5, rfSlice, 1000, 252 * 20, 126);
   const kDual = "Dual-HV (k=0.50)";
   const k1d   = "1D KF raw (k=0.50)";
-  console.log("\n[Paired MC (1,000 × 20y, L=126d, 5bps) — Win-Rate vs 1D KF raw & vs Dual-HV]");
-  console.log("Strategy                  | MC P5  | MC P50 | MDD P50 | MDD P95 | WinSh vs 1DKF | WinSh vs Dual | WinMDD vs 1DKF");
+  console.log("\n[Paired MC (1,000 × 20y, L=126d, 5bps, return-series bootstrap) — Win-Rate vs 1D KF raw / 1D KF 同β / Dual-HV]");
+  console.log("Strategy                  | MC P5  | MC P50 | MDD P50 | MDD P95 | WinSh vs 1DRaw | WinSh vs 1DSB | WinSh vs Dual");
   for (const [name] of configs) {
     const s = mc[name];
     console.log(
-      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1).padStart(5)}% | ${(pct(s.cagr,0.50)*100).toFixed(1).padStart(5)}% | ${(pct(s.mdd,0.50)*100).toFixed(1).padStart(6)}% | ${(pct(s.mdd,0.05)*100).toFixed(1).padStart(6)}% | ${winRate(s.sh, mc[k1d].sh).toFixed(1).padStart(12)}% | ${winRate(s.sh, mc[kDual].sh).toFixed(1).padStart(12)}% | ${winRate(s.mdd, mc[k1d].mdd).toFixed(1).padStart(13)}%`
+      `${name.padEnd(25)} | ${(pct(s.cagr,0.05)*100).toFixed(1).padStart(5)}% | ${(pct(s.cagr,0.50)*100).toFixed(1).padStart(5)}% | ${(pct(s.mdd,0.50)*100).toFixed(1).padStart(6)}% | ${(pct(s.mdd,0.05)*100).toFixed(1).padStart(6)}% | ${winRate(s.sh, mc[k1d].sh).toFixed(1).padStart(13)}% | ${winRate(s.sh, mc[k1dSb].sh).toFixed(1).padStart(12)}% | ${winRate(s.sh, mc[kDual].sh).toFixed(1).padStart(12)}%`
     );
   }
 }
@@ -516,19 +519,20 @@ const est = computeEstimators(data);
 runWindow("WINDOW 1: FULL 3D COVERAGE (2001–2026)", data, est, "2001-01-24");
 runWindow("WINDOW 2: FULL HISTORY WITH PRE-2001 FALLBACK (1986–2026)", data, est, "1986-09-25");
 
-// Latest live signal snapshot
+// Latest live signal snapshot (est.*[last] uses strictly <= last-1 closing data)
 const last = data.N - 1;
-console.log("\n[Latest Signal Snapshot (" + data.dates[last] + ")]");
+console.log("\n[Latest Signal Snapshot (trade day " + data.dates[last] + ", inputs through t-1 close " + data.dates[last - 1] + ")]");
 console.log(JSON.stringify({
-  date: data.dates[last],
-  rf_ann_pct: +(data.rfArr[last] * 100).toFixed(2),
-  vxn_pct: +(data.vxnArr[last] * 100).toFixed(2),
+  trade_date: data.dates[last],
+  signal_close_date: data.dates[last - 1],
+  rf_ann_pct: +(data.rfArr[last - 1] * 100).toFixed(2),
+  vxn_pct: +(data.vxnArr[last - 1] * 100).toFixed(2),
   dual_hv_pct: +(est.sigDual[last] * 100).toFixed(2),
   kf_1d_raw_pct: +(est.sigKf1d[last] * 100).toFixed(2),
   kf_multi_a_pct: +(est.sigMultiA[last] * 100).toFixed(2),
   kf_multi_a_vrp_ratio: +est.vrpMultiA[last].toFixed(3),
   kf_multi_b_pct: +(est.sigMultiB[last] * 100).toFixed(2),
-  target_beta_1d_raw: +rateKellyTarget(est.sigKf1d[last], data.rfArr[last], 1.0).toFixed(3),
+  target_beta_1d_raw: +rateKellyTarget(est.sigKf1d[last], data.rfArr[last - 1], 1.0).toFixed(3),
   target_beta_multi_a: +rateKellyTarget(est.sigMultiA[last], est.rfMultiA[last], 1.0).toFixed(3),
   target_beta_multi_b: +rateKellyTarget(est.sigMultiB[last], est.rfMultiB[last], 1.0).toFixed(3)
 }, null, 2));
