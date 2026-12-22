@@ -46,6 +46,6 @@ description: 個人量化研究與 GitHub + GAS + StockerX 自動化執行系統
      - `⚠️ Gemini API 暫時過載`（略過）：回報使用者並提示可於 GitHub Actions 重跑。
      - `FAIL`：**嚴禁未查核即盲改**，必須先逐條比對原始檔、完整 diff 與三份 SSOT 核心 MD，將每項指摘分類為：
        - **真缺陷（True Positive）**：立即修正程式碼／文件 → 執行對應本地確定性驗證（語法檢查、單元測試或回測驗證）→ commit 並 push 至同一 PR 分支 → 回到步驟 1 重新確認。
-       - **誤報（False Positive，如 `MAX_DIFF_CHARS = 30000` 截斷或語境不足）** 或 **涉及核心門檻／權限紅線變更**：停止自動 push，整理程式碼行號與反證回報使用者裁決。
+       - **誤報（False Positive，如超過 `scripts/run_audit.py` 的 `MAX_DIFF_CHARS` 截斷上限或語境不足）** 或 **涉及核心門檻／權限紅線變更**：停止自動 push，整理程式碼行號與反證回報使用者裁決。
   3. **迴圈上限（Loop Guard）**：單次任務最多自動修正並重推 **2 輪**；若第 2 輪後仍為 `FAIL`，立即停止自動修正並將剩餘問題整理給使用者決策。
 

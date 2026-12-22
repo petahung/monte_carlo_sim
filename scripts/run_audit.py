@@ -180,8 +180,13 @@ def post_pr_comment(body: str) -> None:
 
 
 def is_audit_fail(report: str) -> bool:
-    """Return True when the LLM audit verdict line explicitly reports FAIL."""
-    return bool(re.search(r"結論[*`_\s]*[:：][*`_\s]*FAIL\b", report, re.IGNORECASE))
+    """Return True when the first line-anchored LLM audit verdict is FAIL."""
+    match = re.search(
+        r"^[ \t]*(?:[-*][ \t]+)?[*`_]*結論[*`_]*[ \t]*[:：][ \t*`_]*(PASS|FAIL)\b",
+        report,
+        re.IGNORECASE | re.MULTILINE,
+    )
+    return bool(match and match.group(1).upper() == "FAIL")
 
 
 if __name__ == "__main__":
