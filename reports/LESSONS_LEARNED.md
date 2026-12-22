@@ -20,18 +20,19 @@
 
 *(Note: Shallowest overall MC MDD P95 in the report is `Lo 防禦 20%/1.2× [Dual-HV]` at `-47.6%`, due to lower `L_max = 1.2x`.)*
 
-### 1.1 Frozen Production Top 5 (Approved 2026-12-19 — Deployed to `index.html`)
+### 1.1 Frozen Benchmark Top 5 (Evaluation Baseline — Approved 2026-12-19; Same-Beta Reference)
+> **Live Production Governance Override (2026-12-21):** Per `STRATEGY_BENCHMARK_SPEC.md` §1.2 and §4 below, the ex-post `×1.113` Same-Beta multiplier is **evaluation-only** and has been **removed from live production** (`index.html` & `gas/BetaMonitor.gs`), which run strictly ex-ante unadjusted **`KF-Smooth↑ (1.0×, k=0.50)`**. The table below preserves the original Phase 1–2 Same-Beta (`1.12×`) evaluation benchmark for historical attribution.
 > Unified Protocol: `1986-09-25 ~ 2026-12-16` (`40.2y`), `t-1` signals, `5 bps` one-way cost, `0.75%` borrow spread, `δ=15%`, `1,000` paired `20y` MC paths (`L=126d`). Structure: **3 Rate-Aware + 2 Rate-Static (fixed `c` / fixed `σ_tgt`)**; **3 quadratic (`1/σ²`, KF-paired) + 2 linear (`1/σ`, Dual-HV-paired)**.
 
 | Rank | Strategy [Vol Core] | Formula / Frozen Params | Hist Mul / CAGR | Sharpe / Calmar | Hist MDD (`01–26`) | Avg Beta / TO% | MC P5 / P50 CAGR | MC MDD P50 / P95 |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **#1** | **`S2b-β` Rate-Kelly 同β** [`KF-Smooth↑×1.113`] | `μ=16%, k=0.50, s=0.75%, L=1.6×` | **617.2× / 17.45%** | **0.694 / 0.487** | **-35.8%** (`-35.1%`) | `1.12×` / `187%` | **9.3% / 17.8%** | `-38.0% / -53.2%` |
+| **#1** | **`S2b-β` Rate-Kelly 同β** [`KF-Smooth↑×1.113`] *(Live: `1.0×` raw)* | `μ=16%, k=0.50, s=0.75%, L=1.6×` | **617.2× / 17.45%** | **0.694 / 0.487** | **-35.8%** (`-35.1%`) | `1.12×` / `187%` | **9.3% / 17.8%** | `-38.0% / -53.2%` |
 | **#2** | **`S2a` Rate-Kelly 原版** [`Dual-HV`] | `μ=16%, k=0.50, s=0.75%, L=1.6×` | `489.9× / 16.77%` | `0.677 / 0.456` | `-36.7%` (`-36.7%`) | `1.12×` / `206%` | `9.2% / 17.0%` | `-37.5% / -53.7%` |
-| **#3** | **`S2m` Moreira-Muir 1/σ²** [`KF-Smooth↑×1.113`] | `c=0.055, L=1.6×` *(fixed `c` ≡ implicit `k(μ−r_f)`, no dynamic `r_f`)* | `369.2× / 15.94%` | `0.657 / 0.435` | `-36.7%` (**`-32.0%`**) | `1.08×` / `221%` | `8.5% / 16.6%` | `-37.5% / -53.6%` |
+| **#3** | **`S2m` Moreira-Muir 1/σ²** [`KF-Smooth↑×1.113`] *(Live: `1.0×` raw)* | `c=0.055, L=1.6×` *(fixed `c` ≡ implicit `k(μ−r_f)`, no dynamic `r_f`)* | `369.2× / 15.94%` | `0.657 / 0.435` | `-36.7%` (**`-32.0%`**) | `1.08×` / `221%` | `8.5% / 16.6%` | `-37.5% / -53.6%` |
 | **#4** | **`S4` Rate-Lo 防禦版** [`SR=0.65, Dual-HV`] | `μ=16%, SR=0.65, s=0.75%, L=1.6×` | `197.9× / 14.15%` | `0.658 / 0.371` | `-38.1%` (**`-31.2%`**) | `0.89×` / `110%` | `7.8% / 14.4%` | **`-31.8% / -46.8%`** |
 | **#5** | **`S3a` Lo 防禦版** [`20%/1.2×, Dual-HV`] | `σ_tgt=20%, L=1.2×` *(no `μ`, no `r_f`)* | `197.7× / 14.15%` | `0.662 / 0.356` | `-39.8%` (`-31.9%`) | `0.87×` / **`86%`** | `7.6% / 14.4%` | `-33.2% / -47.9%` |
 
-*(Frozen `KF-Smooth↑×1.113` spec: `obs_window=10d`, `φ=0.98`, `Q_base=0.0005`, `Q_crisis_mult=25×`, upward-only `e > 2√S` trigger, χ² log-std bias `-0.0566037` / `R=0.0587503`, causal expanding `x_bar` after 60d initialized at `ln(0.22)`, output `1.113 × exp(x_hat + 0.5·P)`.)*
+*(Evaluation `KF-Smooth↑×1.113` spec: `obs_window=10d`, `φ=0.98`, `Q_base=0.0005`, `Q_crisis_mult=25×`, upward-only `e > 2√S` trigger, χ² log-std bias `-0.0576032` / `R=0.1243626`, `x_bar = ln(0.22)`; live production outputs unadjusted `exp(x_hat + 0.5·P)` without `×1.113`.)*
 
 ---
 

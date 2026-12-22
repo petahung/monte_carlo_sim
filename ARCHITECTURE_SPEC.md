@@ -27,18 +27,19 @@
    - **Script Properties (`PropertiesService.getScriptProperties()`):**
      - Stores all secrets (`BOT_TOKEN`, `WEBHOOK_URL`, `WIDGET_TOKEN`, `STOCKERX_FOLDER_ID`, `LAST_PROCESSED_FILE_ID`).
    - **GAS Daily Trigger:**
-     1. Run `syncPortfolioFromDrive_()` to ingest any new StockerX CSV and update `Portfolio`.
-     2. Fetch `t-1` close data from GitHub `data/` raw URL via `UrlFetchApp` (do NOT re-scrape Yahoo Finance).
-     3. Check `last_date` in `State` (exit silently on market holidays / stale data).
-     4. Update recursive filter state, compute `target_beta`, compare with `actual_beta` from `Portfolio` against dead-zone `delta`.
-     5. Send alert only if `|target_beta - actual_beta| >= delta` or guardrail triggers.
+     1. Run `syncPortfolioFromDrive_()` to ingest any new StockerX CSV and update the dedicated translated sheet (splitting `CRYPTO` into a separate tab while preserving manual cash/off-brokerage loan balances).
+     2. Fetch `t-1` close data from GitHub `data/ndx_leveraged.csv` raw URL via `UrlFetchApp` (do NOT re-scrape Yahoo Finance).
+     3. Check `last_date` in `State` (flag `data_stale` if older than 5 calendar days).
+     4. Update unadjusted ex-ante `KF-Smooth↑` & `Dual-HV` state, compute `target_beta`, compare with `actual_beta` against dead-zone `delta` (if `CurrentBeta` is non-finite / `#N/A`, send active anomaly alert instead of silently skipping).
+     5. Send private LINE/Email alert if any configured rule triggers, appending a multi-asset self-financing suggested share plan (optional `Config` column `RebalAssets`; first triggered dynamic rule or `beta_drift` breached edge).
      6. Write updated state back to `State`.
+   - **GAS CI/CD & Security Discipline:** Automated via `.github/workflows/deploy_gas.yml` (V8 parity tests + security/PII scan + `clasp@2.4.2 push --force` with silent-failure exit guard on `main` pushes). Never log `Script Properties`; see [`reports/LESSONS_LEARNED.md` §5.1](./reports/LESSONS_LEARNED.md#51-gas--cicd-operational-security-lessons-2026-12-21).
    - **GAS Web App `doGet()`:**
      - Protected by optional query token (`WIDGET_TOKEN`).
-     - Returns minimal read-only JSON (NO total asset value or share counts).
+     - Returns minimal read-only JSON (NO total asset value, NO share counts, NO trade suggestions).
 
 4. **User Interface & Notification Layer**
-   - Push Alerts (Telegram / Discord / Email): conditional rebalance notification with target beta & suggested allocation ratio.
+   - Push Alerts (LINE / Email): conditional rebalance notification with target beta, allocation hint, and private multi-asset suggested trade share counts.
    - Home Screen Widget (iOS Scriptable / Android KWGT): polls `doGet()` read-only JSON.
    - Manual Loop: user executes trade at broker -> records trade in StockerX -> exports unencrypted CSV to Google Drive `StockerX_Imports/`.
 
