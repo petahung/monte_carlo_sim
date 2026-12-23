@@ -28,12 +28,14 @@
 
 | 候選（專案外部策略） | 核心規則 | 單一 NDX 標的上的潛在優點 | 領先風險／尚未證明 |
 | :--- | :--- | :--- | :--- |
-| **目標波動率控制（Inverse Volatility / Volatility Targeting）** | `w_t = min(w_max, σ_target / σ_t,  w_risk)`；先用嚴格 `t-1` 波動率估計器，最初可用 EWMA 或實證已存在的 Dual-HV／KF，只比較相同估計器與相同風險預算。 | 移除固定 `μ`，直接把槓桿連結到投資者接受的波動率預算；低波動擴張、高波動降槓桿；不需估計預期報酬。 | 是否消除或改善尾部取決於估計器反應速度；與 Lo/Kelly 結果混用會造成曝險差。須區分目標值、cap、rebalancing deadband 與成本。 |
-| **連續趨勢 × 波動率控制（Smooth Trend-Volatility Overlay）** | `w_t = cap(σ_target / σ_t · f(trend_t))`；趨勢因子使用連續平滑趨勢，例如 logistic-scaled 200/250d trend，不允許已拒絕的 binary switch。 | 對 sustain bear 有額外方向制動；比只看當期波動更可能在趨勢反轉前降低曝險；可設計為連續控制，降低 whipsaw。 | 註冊後須證明不是專案內已拒絕的 MA/TSMOM 變形；參數搜尋、趨勢延遲與過度過配易產生 false edge。 |
-| **回撤控制／CPPI（Cushion & Drawdown Control）** | 以回撤參考價或 cushion 設定 `w_t = clamp(k_cushion × (V_t - floor_t) / V_t, 0, w_max)`；每一期只使用可得資訊更新 peak／floor。 | 明確鎖定最大回撤／資產保護需求；在低點保護和 long downside underwater 方面可能優於純費率 Kelly；可少用預期報酬。 | floor 偏高時容易過度下槓桿或永久失去長期成長；需處理連續複利、保證金、虛擬 peak 與實盤交易缺口。 |
+| **目標波動率控制（Inverse Volatility / Volatility Targeting）** | `w_t = min(w_max, σ_target / σ_t, w_risk)`；先用嚴格 `t-1` 波動率估計器，最初可用 EWMA 或實證已存在的 Dual-HV／KF，只比較相同估計器與相同風險預算。 | 移除固定 `μ`，直接把槓桿連結到投資者接受的波動率預算；低波動擴張、高波動降槓桿；不需估計預期報酬。相關研究背景：[S1]、[S2]。 | 是否消除或改善尾部取決於估計器反應速度；與 Lo/Kelly 結果混用會造成曝險差。須區分目標值、cap、rebalancing deadband 與成本。 |
+| **連續趨勢 × 波動率控制（Smooth Trend-Volatility Overlay）** | `w_t = cap(σ_target / σ_t · f(trend_t))`；趨勢因子使用連續平滑趨勢，例如 logistic-scaled 200/250d trend，不允許已拒絕的 binary switch。 | 對 sustain bear 有額外方向制動；比只看當期波動更可能在趨勢反轉前降低曝險；可設計為連續控制，降低 whipsaw。相關趨勢研究背景：[S3]、[S4]。 | 註冊後須證明不是專案內已拒絕的 MA/TSMOM 變形；參數搜尋、趨勢延遲與過度過配易產生 false edge。 |
+| **回撤控制／CPPI（Cushion & Drawdown Control）** | 以回撤參考價或 cushion 設定 `w_t = clamp(k_cushion × (V_t - floor_t) / V_t, 0, w_max)`；每一期只使用可得資訊更新 peak／floor。 | 明確鎖定最大回撤／資產保護需求；可少用預期報酬。CPPI 的理論背景見 [S5]。 | floor 偏高時容易過度下槓桿或永久失去長期成長；需處理連續複利、保證金、虛擬 peak 與實盤交易缺口。 |
 | **尾部對沖／買跌保護的 CVaR Overlay** | 以小比例尾部保護或動態期權 delta 套入核心風險，目標是降低 portfolio CVaR 或 tail beta；不得將回測中的期權協定替代為事後便宜的保護。 | 在 NDX／可交易代理上，可能在崩盤或右尾成本高的 regime 明確改善 MDD；波動高時可切換，可能比純指數波動控制更快。 | 套利、買賣價差、rho/roll、期權流動性、稅務、保費成本、realized margin 與隱含波動率偏高是硬風險；目前 repo 沒有可靠現貨期權資料可直接實證。 |
 
 額外候選：**弱化後的 Robust Kelly**（將預期報酬 shrink 至保守先驗／zero-risk center；僅允許 `μ` 在不可預測區間內變動）可以是研究方向，但它可能只是固定 μ、Lo 或 conservatively target 的變體；若在同一套指標下能重現，應重新分類而不是給予新策略名稱。
+
+**尾部對沖／買跌保護（CVaR Overlay）**作為候選的依據是風險管理假設，而非本 repo 或以下文獻已證明它能改善 NDX 淨績效。只有能取得可交易的歷史期權報價、期限／履約價及完整交易成本時才進入回測；不可用標的現貨波動率替代期權保費。
 
 ### 外部策略的優先順序
 
@@ -79,3 +81,15 @@
 - [`STRATEGY_BENCHMARK_SPEC.md` §1–4](../STRATEGY_BENCHMARK_SPEC.md#1-core-backtest-invariants-non-negotiable)：因果性、成本與 MC 協定、Phase 0–4 門檻、參數風險及預註冊規則。
 - [`LESSONS_LEARNED.md` §2–3](LESSONS_LEARNED.md#2-key-empirical-findings--peer-review-corrections-2026-12-17)：KF 與 Dual-HV 歸因、危機表現、Same-Beta 及既有驗證。
 - [`LESSONS_LEARNED.md` §3.5、§5.2–5.3](LESSONS_LEARNED.md#35-pre-registered-research-backlog-2026-12-22--2026-12-23)：未結研究、R₁₀ parity 與實盤風險取捨。
+
+### 外部策略文獻（背景，不是本專案實證）
+
+以下來源提供候選方法的理論或跨資產研究背景。其市場、樣本、訊號、成本與槓桿設定不等同本 repo 的單一 NDX 測試，不能據此宣稱候選策略在本案勝出；須以 SSOT protocol 獨立重現。
+
+- **[S1]** Moreira, A. & Muir, T. (2017). “Volatility Managed Portfolios.” *The Journal of Finance*, 72(4), 1611–1644. [https://doi.org/10.1111/jofi.12513](https://doi.org/10.1111/jofi.12513). 波動率縮放投組的研究背景。
+- **[S2]** Harvey, C. R., Hoyle, E., Korgaonkar, R., Rattray, S., Sargaison, M. & Van Hemert, O. (2018). “The Impact of Volatility Targeting.” *The Journal of Portfolio Management*, 45(1), 14–33. [https://doi.org/10.3905/jpm.2018.45.1.014](https://doi.org/10.3905/jpm.2018.45.1.014). 波動率目標策略的跨資產研究背景。
+- **[S3]** Moskowitz, T. J., Ooi, Y. H. & Pedersen, L. H. (2012). “Time Series Momentum.” *Journal of Financial Economics*, 104(2), 228–250. [https://doi.org/10.1016/j.jfineco.2011.11.003](https://doi.org/10.1016/j.jfineco.2011.11.003). 時間序列動能的研究背景；不代表本文件提出的平滑 overlay 已被驗證。
+- **[S4]** Daniel, K. & Moskowitz, T. J. (2016). “Momentum Crashes.” *Journal of Financial Economics*, 122(2), 221–247. [https://doi.org/10.1016/j.jfineco.2015.12.002](https://doi.org/10.1016/j.jfineco.2015.12.002). 動能策略的崩盤風險與風險控制背景。
+- **[S5]** Black, F. & Perold, A. F. (1992). “Theory of Constant Proportion Portfolio Insurance.” *Journal of Economic Dynamics and Control*, 16(3–4), 403–426. [https://doi.org/10.1016/0165-1889(92)90056-8](https://doi.org/10.1016/0165-1889(92)90056-8). CPPI 的理論來源。
+
+**來源邊界：** 本文件中關於既有策略表現、危機損益、turnover、Same-Beta、paired MC 與已完成／待辦工作的數字，來源一律是上列 repo SSOT 連結，不是 [S1]–[S5]。本環境未能連線取回 DOI 落地頁；新增引用依出版書目資訊列示，外部實作前請由 Antigravity 核實 DOI／書目與全文條件。
