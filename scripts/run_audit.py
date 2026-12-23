@@ -82,6 +82,8 @@ def extract_added_lines_by_file(diff: str) -> dict[str, list[tuple[int, str]]]:
         if raw.startswith("+++ b/"):
             current_file = raw[6:].strip()
             added.setdefault(current_file, [])
+        elif raw.startswith("+++ "):
+            current_file = None
         elif raw.startswith("@@ "):
             match = re.search(r"\+(\d+)", raw)
             if match:
@@ -147,8 +149,9 @@ def run_deterministic_checks(diff: str) -> tuple[list[str], list[str]]:
     # 4. Security, GAS Script Properties logging & GAS direct Yahoo Finance guard
     secret_pat = re.compile(
         r"(AIza[0-9A-Za-z\-_]{35}|ghp_[0-9A-Za-z]{36}|xox[baprs]-[0-9A-Za-z\-]{10,}|"
-        r"(?:BOT_TOKEN|LineAccessToken|WIDGET_TOKEN)\s*[:=]\s*['\"][^'\"]{12,}['\"]|"
-        r"WEBHOOK_URL\s*[:=]\s*['\"]https?://[^'\"]{12,}['\"])"
+        r"(?:BOT_TOKEN|LineAccessToken|WIDGET_TOKEN|WidgetToken|STOCKERX_FOLDER_ID|StockerXFolderID|FOLDER_ID)\s*[:=]\s*['\"][^'\"]{12,}['\"]|"
+        r"WEBHOOK_URL\s*[:=]\s*['\"]https?://[^'\"]{12,}['\"])",
+        re.I,
     )
     prop_log_pat = re.compile(
         r"(Logger\.log|console\.(log|info|warn|error))\s*\(.*(getProperty|getProperties|getScriptProperties)",
@@ -157,8 +160,6 @@ def run_deterministic_checks(diff: str) -> tuple[list[str], list[str]]:
     yahoo_pat = re.compile(r"query[12]\.finance\.yahoo\.com", re.I)
 
     for filepath, lines in added_by_file.items():
-        if filepath == "scripts/run_audit.py":
-            continue
         is_gas = filepath.startswith("gas/") or filepath.endswith(".gs")
         for lineno, text in lines:
             if secret_pat.search(text):
@@ -407,10 +408,14 @@ def main() -> int:
         report_lines.append("\n#### Layer 2: LLM Semantic Review\n- Skipped (`GEMINI_API_KEY` not configured).")
     else:
         prompt = build_prompt(diff, blockers, warnings)
-        llm_text = call_gemini(prompt)
-        report_lines.append("\n#### Layer 2: LLM Semantic Review\n")
-        report_lines.append(llm_text)
-        llm_failed = is_audit_fail(llm_text)
+        try:
+            llm_text = call_gemini(prompt)
+            report_lines.append("\n#### Layer 2: LLM Semantic Review\n")
+            report_lines.append(llm_text)
+            llm_failed = is_audit_fail(llm_text)
+        except Exception as e:
+            report_lines.append(f"\n#### Layer 2: LLM Semantic Review\n- Error calling Gemini API: `{e}`")
+            llm_failed = True
 
     report = "\n".join(report_lines) + "\n"
     Path("audit_report.md").write_text(report, encoding="utf-8")
