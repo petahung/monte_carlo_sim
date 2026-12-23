@@ -65,7 +65,7 @@ Except for `100% Buy & Hold`, every dynamic or rebalancing strategy embeds assum
    - Freeze default NDX assumptions (`μ = 16%`, `c = 0.055`, etc.) and run unadjusted across low-return / secular-bear histories: `NDX 2000–2012`, `Nikkei 225`, `FTSE 100`, and `SSE Composite`.
    - Report worst MDD, underwater duration (years), and CAGR delta vs. `1× B&H` and `Lo Dual (20%/1.2×)` to quantify the exact downside cost of wrong forecasts.
 
-> Active batched execution plan (Track A: 4-Batch Sensitivity Plan — pending execution; Track B: `KF-Multi` — completed & rejected 2026-12-22) is tracked in [`reports/LESSONS_LEARNED.md` §3.5](./reports/LESSONS_LEARNED.md#35-pre-registered-research-backlog-2026-12-22).
+> Active batched execution plan (Track A: 4-Batch Sensitivity Plan — Batches 1–3 completed 2026-12-22, Batch 4 pending P0 `R_10` parity; Track B: `KF-Multi` — completed & rejected 2026-12-22) is tracked in [`reports/LESSONS_LEARNED.md` §3.5](./reports/LESSONS_LEARNED.md#35-pre-registered-research-backlog-2026-12-22--2026-12-23).
 
 ---
 

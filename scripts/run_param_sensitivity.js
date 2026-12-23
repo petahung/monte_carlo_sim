@@ -288,11 +288,12 @@ function simBetaDrift(data, startIdx, endIdx, thr, costBps) {
     let tc = 0;
     if (cooldown <= 0 && Math.abs(curBeta - 1.20) >= thr) {
       const tgt1 = totBefore * 0.80, tgt2 = totBefore * 0.20;
-      const to = (Math.abs(tgt1 - v1) + Math.abs(tgt2 - v2)) / (2 * totBefore);
-      tc = to * cost;
+      // 1x <-> 2x ETF rebalance requires selling one leg and buying the other (2-leg notional)
+      const twoLegTo = (Math.abs(tgt1 - v1) + Math.abs(tgt2 - v2)) / totBefore;
+      tc = twoLegTo * cost;
       const netTot = totBefore * (1 - tc);
       v1 = netTot * 0.80; v2 = netTot * 0.20;
-      sumTO += to; trades++; cooldown = 5;
+      sumTO += twoLegTo; trades++; cooldown = 5;
     } else if (cooldown > 0) {
       cooldown--;
     }
@@ -387,23 +388,27 @@ function rloTarget(sig, rf, mu, sr, lMax) {
 
 function printSweep(title, rows, defaultIdx, pm25Indices) {
   console.log(`\n### ${title}`);
-  console.log("Param              | CAGR(5bp) | CAGR(20bp) | Sh(5bp) | Calmar |  MDD   | Avgβ  | TO%");
+  console.log("Param              | CAGR(5bp) | CAGR(20bp) | Sh(5bp) | Sh(20bp) | Calmar |  MDD   | Avgβ  | TO%");
   for (let i = 0; i < rows.length; i++) {
     const [lbl, r5, r20] = rows[i];
     const mark = i === defaultIdx ? "*" : " ";
     console.log(
-      `${(mark + lbl).padEnd(18)} | ${(r5.cagr*100).toFixed(2).padStart(8)}% | ${(r20.cagr*100).toFixed(2).padStart(9)}% | ${r5.sharpe.toFixed(3).padStart(7)} | ${r5.calmar.toFixed(3).padStart(6)} | ${(r5.mdd*100).toFixed(1).padStart(5)}% | ${r5.avgBeta.toFixed(2)}× | ${(r5.turnover*100).toFixed(0).padStart(4)}%`
+      `${(mark + lbl).padEnd(18)} | ${(r5.cagr*100).toFixed(2).padStart(8)}% | ${(r20.cagr*100).toFixed(2).padStart(9)}% | ${r5.sharpe.toFixed(3).padStart(7)} | ${r20.sharpe.toFixed(3).padStart(8)} | ${r5.calmar.toFixed(3).padStart(6)} | ${(r5.mdd*100).toFixed(1).padStart(5)}% | ${r5.avgBeta.toFixed(2)}× | ${(r5.turnover*100).toFixed(0).padStart(4)}%`
     );
   }
-  const base = rows[defaultIdx][1];
-  let maxShDrop = 0, maxMddWorse = 0;
+  const b5 = rows[defaultIdx][1], b20 = rows[defaultIdx][2];
+  let maxSh5 = 0, maxMdd5 = 0, maxSh20 = 0, maxMdd20 = 0;
   for (const idx of pm25Indices) {
-    const r = rows[idx][1];
-    maxShDrop = Math.max(maxShDrop, base.sharpe - r.sharpe);
-    maxMddWorse = Math.max(maxMddWorse, (base.mdd - r.mdd) * 100); // positive = deeper MDD
+    const r5 = rows[idx][1], r20 = rows[idx][2];
+    maxSh5  = Math.max(maxSh5,  b5.sharpe  - r5.sharpe);
+    maxMdd5 = Math.max(maxMdd5, (b5.mdd    - r5.mdd)  * 100);
+    maxSh20  = Math.max(maxSh20,  b20.sharpe - r20.sharpe);
+    maxMdd20 = Math.max(maxMdd20, (b20.mdd   - r20.mdd) * 100);
   }
-  const pass = maxShDrop <= 0.05 && maxMddWorse <= 10.0;
-  console.log(`=> ±25% Plateau Gate (ΔSh≤0.05, ΔMDD≤10pp): maxShDrop=${maxShDrop.toFixed(3)}, maxMddWorse=${maxMddWorse.toFixed(1)}pp -> ${pass ? "PASS" : "FAIL"}`);
+  const pass5 = maxSh5 <= 0.05 && maxMdd5 <= 10.0;
+  const pass20 = maxSh20 <= 0.05 && maxMdd20 <= 10.0;
+  const pass = pass5 && pass20;
+  console.log(`=> ±25% Plateau Gate (ΔSh≤0.05, ΔMDD≤10pp): 5bp(ΔSh=${maxSh5.toFixed(3)}, ΔMDD=${maxMdd5.toFixed(1)}pp) | 20bp(ΔSh=${maxSh20.toFixed(3)}, ΔMDD=${maxMdd20.toFixed(1)}pp) -> ${pass ? "PASS" : "FAIL"}`);
 }
 
 function runBatch1(data, sigs) {
@@ -433,10 +438,10 @@ function runBatch1(data, sigs) {
       simDynamic(data, s1986, end, (i, rf) => rkTarget(sigs.sigDual[i], rf, mu, 0.50, 1.60), 0.15, 20)
     ]), 4, [2, 3, 5]);
 
-  // 3. S2m: Moreira-Muir (1D KF raw) vs c
-  const cs = [0.035, 0.045, 0.055, 0.065, 0.075];
+  // 3. S2m: Moreira-Muir (1D KF raw) vs c (exact ±25%: 0.055 * 0.75 = 0.04125, 0.055 * 1.25 = 0.06875)
+  const cs = [0.035, 0.04125, 0.055, 0.06875, 0.075];
   printSweep("3. [S2m] Moreira-Muir 1/σ² (1D KF raw) — sweep c (default 0.055)",
-    cs.map(c => [`c=${c.toFixed(3)}`,
+    cs.map(c => [`c=${c.toFixed(5).replace(/0+$/, "").replace(/\.$/, "")}`,
       simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.60, c / (sigs.sigKf[i] ** 2))), 0.15, 5),
       simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.60, c / (sigs.sigKf[i] ** 2))), 0.15, 20)
     ]), 2, [1, 3]);
@@ -560,15 +565,17 @@ function printBatch2Sweep(title, rows, defaultIdx, pmIndices) {
       `${(mark + lbl).padEnd(8)} | ${(r5.cagr*100).toFixed(2).padStart(8)}% | ${(r20.cagr*100).toFixed(2).padStart(9)}% | ${drag.toFixed(2).padStart(5)}pp | ${r5.sharpe.toFixed(3).padStart(7)} | ${r20.sharpe.toFixed(3).padStart(8)} | ${(r5.mdd*100).toFixed(1).padStart(5)}% | ${r5.tradesPerYr.toFixed(1).padStart(4)} | ${(r5.turnover*100).toFixed(0).padStart(4)}%`
     );
   }
-  const base = rows[defaultIdx][1];
-  let maxShDrop = 0, maxMddWorse = 0;
+  const b5 = rows[defaultIdx][1], b20 = rows[defaultIdx][2];
+  let maxSh5 = 0, maxMdd5 = 0, maxSh20 = 0, maxMdd20 = 0;
   for (const idx of pmIndices) {
-    const r = rows[idx][1];
-    maxShDrop = Math.max(maxShDrop, base.sharpe - r.sharpe);
-    maxMddWorse = Math.max(maxMddWorse, (base.mdd - r.mdd) * 100);
+    const r5 = rows[idx][1], r20 = rows[idx][2];
+    maxSh5  = Math.max(maxSh5,  b5.sharpe  - r5.sharpe);
+    maxMdd5 = Math.max(maxMdd5, (b5.mdd    - r5.mdd)  * 100);
+    maxSh20  = Math.max(maxSh20,  b20.sharpe - r20.sharpe);
+    maxMdd20 = Math.max(maxMdd20, (b20.mdd   - r20.mdd) * 100);
   }
-  const pass = maxShDrop <= 0.05 && maxMddWorse <= 10.0;
-  console.log(`=> Deadband Plateau (δ=0.10..0.20, ΔSh≤0.05, ΔMDD≤10pp): maxShDrop=${maxShDrop.toFixed(3)}, maxMddWorse=${maxMddWorse.toFixed(1)}pp -> ${pass ? "PASS" : "FAIL"}`);
+  const pass = (maxSh5 <= 0.05 && maxMdd5 <= 10.0) && (maxSh20 <= 0.05 && maxMdd20 <= 10.0);
+  console.log(`=> Deadband Plateau (δ=0.10..0.20, ΔSh≤0.05, ΔMDD≤10pp): 5bp(ΔSh=${maxSh5.toFixed(3)}, ΔMDD=${maxMdd5.toFixed(1)}pp) | 20bp(ΔSh=${maxSh20.toFixed(3)}, ΔMDD=${maxMdd20.toFixed(1)}pp) -> ${pass ? "PASS" : "FAIL"}`);
 }
 
 function runBatch2(data, sigs) {
