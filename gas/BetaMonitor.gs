@@ -548,6 +548,138 @@ const STABLECOIN_SYMBOLS = Object.freeze({
   USDC: true, USDT: true, BUSD: true, DAI: true, TUSD: true, FDUSD: true
 });
 
+// ╔══════════════════════════════════════════════════════════════════════╗
+//   CUSTOM MENU: DETECT & APPLY LATEST STOCKERX POSITIONS TO MAIN SHEET
+// ╚══════════════════════════════════════════════════════════════════════╝
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu("StockerX")
+    .addItem("檢查並帶入最新倉位", "promptAndSyncStockerXPositions")
+    .addToUi();
+}
+
+/**
+ * Check if any account in `StockerXOutputSheetID` has a newer translated CSV
+ * than `LastAppliedFileID_<Account>`, prompt via `ui.alert()`, and update only
+ * matching holding share counts (Col G) in the Main sheet while preserving formulas,
+ * formatting, and manual Cash/Loan rows.
+ */
+function promptAndSyncStockerXPositions() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const mainId = getProp_("MainSheetID", false);
+  if (mainId && ss.getId() !== mainId) {
+    ui.alert("請在主控試算表（資產配置工具）內執行此操作。");
+    return;
+  }
+
+  const outId = getProp_("StockerXOutputSheetID", false);
+  if (!outId) {
+    ui.alert("找不到 Script Property：StockerXOutputSheetID，請先執行一次 StockerX 轉譯。");
+    return;
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  const bundle = loadAccountConfigs_(ss);
+  const pendingAccounts = [];
+
+  for (let i = 0; i < bundle.list.length; i++) {
+    const acct = bundle.list[i].account;
+    const translatedId = props.getProperty("LastTranslatedFileID_" + acct) || "";
+    const appliedId = props.getProperty("LastAppliedFileID_" + acct) || "";
+    if (translatedId && translatedId !== appliedId) {
+      pendingAccounts.push({ account: acct, fileId: translatedId });
+    }
+  }
+
+  if (!pendingAccounts.length) {
+    ui.alert("目前已是最新倉位，沒有偵測到新的 StockerX 轉譯結果。");
+    return;
+  }
+
+  const acctNames = pendingAccounts.map(p => p.account).join("、");
+  const resp = ui.alert(
+    "偵測到新版 StockerX 倉位",
+    "以下帳戶有尚未帶入的新版倉位：\n" + acctNames + "\n\n是否將這些帳戶的「當前股數（G 欄）」同步至本表？（原表公式、格式與手動現金/負債將完整保留）",
+    ui.ButtonSet.YES_NO
+  );
+  if (resp !== ui.Button.YES) return;
+
+  const outSS = SpreadsheetApp.openById(outId);
+  const summaryLines = [];
+
+  for (let i = 0; i < pendingAccounts.length; i++) {
+    const acct = pendingAccounts[i].account;
+    const dstSh = ss.getSheetByName(acct);
+    const srcSh = outSS.getSheetByName(acct);
+    if (!dstSh || !srcSh) {
+      summaryLines.push("• " + acct + "：略過（找不到對應分頁）");
+      continue;
+    }
+
+    const result = syncSharesOnly_(srcSh, dstSh);
+    props.setProperty("LastAppliedFileID_" + acct, pendingAccounts[i].fileId);
+
+    let line = "• " + acct + "：已更新 " + result.updated + " 檔標的股數";
+    if (result.missingInMain.length) {
+      line += "（原表尚無此代碼，請視需要手動新增：" + result.missingInMain.join(", ") + "）";
+    }
+    summaryLines.push(line);
+  }
+
+  ui.alert("同步完成", summaryLines.join("\n"), ui.ButtonSet.OK);
+}
+
+/**
+ * Pure cell-level updater: matches ticker in Col A (row 6+) and writes
+ * only non-manual holding share counts into Col G.
+ */
+function syncSharesOnly_(srcSh, dstSh) {
+  const srcVals = srcSh.getDataRange().getValues();
+  const srcMap = {};
+
+  // Parse holdings from StockerX output sheet (Header at row 5, data starts row 6)
+  for (let r = 5; r < srcVals.length; r++) {
+    const code = String(srcVals[r][0] || "").trim().toUpperCase();
+    const oLabel = srcVals[r].length > 14 ? String(srcVals[r][14] || "").trim() : "";
+    if (!code) {
+      if (oLabel === "Beta" || oLabel === "Beta閾值" || oLabel === "超出閾值") break;
+      continue;
+    }
+    if (/^(CASH_|LOAN_)/i.test(code)) continue;
+    srcMap[code] = sxNum_(srcVals[r][6]);
+  }
+
+  const dstLastRow = dstSh.getLastRow();
+  if (dstLastRow < 6) return { updated: 0, missingInMain: Object.keys(srcMap) };
+
+  const dstCodes = dstSh.getRange(6, 1, dstLastRow - 5, 1).getValues();
+  const dstSharesRange = dstSh.getRange(6, 7, dstLastRow - 5, 1);
+  const dstShares = dstSharesRange.getValues();
+  const matched = {};
+  let updated = 0;
+
+  for (let i = 0; i < dstCodes.length; i++) {
+    const code = String(dstCodes[i][0] || "").trim().toUpperCase();
+    if (!code || /^(CASH_|LOAN_)/i.test(code)) continue;
+    if (Object.prototype.hasOwnProperty.call(srcMap, code)) {
+      matched[code] = true;
+      const newSh = srcMap[code];
+      if (sxNum_(dstShares[i][0]) !== newSh) {
+        dstShares[i][0] = newSh;
+        updated++;
+      }
+    }
+  }
+
+  if (updated > 0) {
+    dstSharesRange.setValues(dstShares);
+  }
+
+  const missingInMain = Object.keys(srcMap).filter(sym => !matched[sym] && Math.abs(srcMap[sym]) > 1e-8);
+  return { updated: updated, missingInMain: missingInMain };
+}
+
 // Manual Cash & Off-Brokerage Financing/Leverage rows (preserved across CSV re-syncs)
 const MANUAL_EQUITY_ROWS = Object.freeze([
   { code: "CASH_NTD",      label: "台幣現金定存 (手動)",       cur: "NTD", cat: "現金" },
