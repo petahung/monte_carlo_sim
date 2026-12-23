@@ -57,7 +57,12 @@ data/
   presets.json                      Frontend asset preset metadata
 
 scripts/
-  update_data.py                    Updates NDX / ETF / ^IRX / ^VXN series in data/
+  update_all.ps1                    Runs the complete 17-step local data refresh
+  update_data.py                    Updates and embeds the NDX series
+  update_irx_data.py                Updates ^IRX in data/
+  update_vxn_data.py                Updates ^VXN in data/
+  update_skew_data.py               Updates ^SKEW in data/
+  update_ticker_data.py             Updates preset ticker / leveraged series in data/
   build_leveraged_etf.py            Rebuilds synthetic leveraged series from raw CSVs
   run_phase12_verify.py             Phase 1–2 backtest, Same-Beta & cost-stress suite
   run_cross_market_check.py         Phase 3 cross-market OOS verification
@@ -82,7 +87,8 @@ reports/
 
 | Dataset | Source |
 |---------|--------|
-| NDX / global indices, QLD / TQQQ, `^IRX`, `^VXN` | Yahoo Finance (daily automated refresh via `.github/workflows/update_data.yml` & `scripts/update_data.py` into `data/`) |
+| NDX / global indices, QLD / TQQQ | Yahoo Finance (daily automated refresh via `.github/workflows/update_data.yml` and `scripts/update_data.py` / `scripts/update_ticker_data.py`) |
+| `^IRX`, `^VXN`, `^SKEW` | Yahoo Finance and fallback sources (updated by `scripts/update_irx_data.py`, `scripts/update_vxn_data.py`, and `scripts/update_skew_data.py`) |
 | Historical NDX backfill (1985–) | [Investing.com](https://www.investing.com/indices/nasdaq-100-historical-data) (merged via `scripts/build_leveraged_etf.py`) |
 | USD M2 supply | [FRED M2SL](https://fred.stlouisfed.org/series/M2SL) (annual series embedded in `index.html`) |
 | Risk-free rate | `data/irx_history.csv` (`^IRX`, with pre-history money market backfill) |
@@ -94,13 +100,21 @@ reports/
 Daily market data in `data/` is refreshed automatically via GitHub Actions (`.github/workflows/update_data.yml`). To update locally or rebuild synthetic leveraged series:
 
 ```powershell
+# Install/update the Python dependencies used by the 17 update steps
+python -m pip install yfinance pandas requests
+
 # PowerShell (full local update)
 .\update_all.ps1
 
-# Or Python directly
+# Or run individual Python steps directly
 python scripts/update_data.py
+python scripts/update_irx_data.py
+python scripts/update_vxn_data.py
+python scripts/update_skew_data.py
 python scripts/build_leveraged_etf.py
 ```
+
+`update_all.ps1` runs the same 17 update steps as `.github/workflows/update_data.yml`; it refreshes the risk/volatility indices, NDX, and the preset leveraged series in `data/`, then optionally offers to commit and push `data/` plus `index.html`.
 
 `scripts/build_leveraged_etf.py` merges raw NDX CSVs, deduplicates by date, and outputs `data/ndx_leveraged.csv` with synthetic 2× / 3× columns using daily compounding (expense ratio and borrowing cost applied).
 
