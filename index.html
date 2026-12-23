@@ -2803,8 +2803,8 @@ function parseData(text, name) {
   }
   const SQRT252 = Math.sqrt(252);
   let sum10 = 0, sumSq10 = 0, sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0, sumCl200 = 0;
-  // Frozen KF-Smooth↑(10d) unadjusted state (chi2 df=9 exact log-std bias & 0.5*trigamma variance; 1.113 is evaluation-only)
-  const KF_BIAS_10 = -0.05760323520651889, KF_R_10 = 0.12436255151734016;
+  // Frozen KF-Smooth↑(10d) unadjusted state (chi2 df=9 exact log-std bias & 0.25*trigamma variance; 1.113 is evaluation-only)
+  const KF_BIAS_10 = -0.05760323520651889, KF_R_10 = 0.06218127575867008;
   const KF_PHI = 0.98, KF_Q_BASE = 0.0005, KF_Q_MULT = 25.0, KF_SB_MULT = 1.0, KF_XBAR = Math.log(0.22);
   let kfX = KF_XBAR, kfP = 0.05;
   for (let i = 0; i < N; i++) {
@@ -4075,7 +4075,7 @@ function simulateCore(p, D, onProgress) {
     let rHead = 0, pxHead = 0;
     let sum10 = 0, sumSq10 = 0, sum21 = 0, sumSq21 = 0, sum125 = 0, sumSq125 = 0;
     let simPx = 1.0, sumPx = 200.0, prevRf = 0;
-    const KF_BIAS_10 = -0.05760323520651889, KF_R_10 = 0.12436255151734016;
+    const KF_BIAS_10 = -0.05760323520651889, KF_R_10 = 0.06218127575867008;
     const KF_PHI = 0.98, KF_Q_BASE = 0.0005, KF_Q_MULT = 25.0, KF_SB_MULT = 1.0, KF_XBAR = Math.log(0.22);
     let kfX = KF_XBAR, kfP = 0.05, pathKfSb = Math.exp(kfX + 0.5 * kfP) * KF_SB_MULT;
 

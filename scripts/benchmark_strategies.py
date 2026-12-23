@@ -89,7 +89,7 @@ def _trigamma(x: float) -> float:
 
 def chi2_log_std_moments(window: int) -> Tuple[float, float]:
     a = 0.5 * (window - 1)
-    return 0.5 * (_digamma(a) - math.log(a)), 0.5 * _trigamma(a)
+    return 0.5 * (_digamma(a) - math.log(a)), 0.25 * _trigamma(a)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
