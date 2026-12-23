@@ -1,795 +1,176 @@
 #!/usr/bin/env node
-/**
- * Track A — Full-Strategy Parameter Sensitivity & Misspecification Suite
- * Per STRATEGY_BENCHMARK_SPEC.md §3.2 & LESSONS_LEARNED.md §3.5
- *
- * Usage: node scripts/run_param_sensitivity.js --batch 1
- * Strictly causal (day t uses <= t-1 close). Zero ex-post constants (1D KF raw = 1.0x).
- * Exact chi2(9) log-std observation variance R_10 = 0.25 * trigamma(4.5) = 0.06218127575867008.
- */
+// Track A (Batches 1-3): strictly t-1 causal sensitivity suite; exact chi2 log-std moments; 5/20 bps dual gate.
+const fs = require("fs"), path = require("path"), S252 = Math.sqrt(252);
+const digamma = x => { let r = 0; while (x < 8) { r -= 1 / x; x++; } const i = 1 / x, j = i * i; return r + Math.log(x) - 0.5 * i - j * (1/12 - j * (1/120 - j * (1/252 - j/240))); };
+const trigamma = x => { let r = 0; while (x < 8) { r += 1 / (x * x); x++; } const i = 1 / x, j = i * i; return r + i + 0.5 * j + j * i * (1/6 - j * (1/30 - j * (1/42 - j/30))); };
+const chi2Mom = w => { const a = 0.5 * (w - 1); return { bias: 0.5 * (digamma(a) - Math.log(a)), R: 0.25 * trigamma(a) }; };
+const M10 = chi2Mom(10); // bias=-0.057603235, R=0.062181276
 
-const fs = require("fs");
-const path = require("path");
-
-const BIAS_10 = -0.05760323520651889;
-const R_10    =  0.06218127575867008; // Exact Var[ln(HV10)] = 0.25 * trigamma(4.5)
-const SQRT252 = Math.sqrt(252);
-
-function digamma(x) {
-  let res = 0;
-  while (x < 8) { res -= 1 / x; x += 1; }
-  const inv = 1 / x, inv2 = inv * inv;
-  return res + Math.log(x) - 0.5 * inv - inv2 * (1 / 12 - inv2 * (1 / 120 - inv2 * (1 / 252 - inv2 / 240)));
-}
-function trigamma(x) {
-  let res = 0;
-  while (x < 8) { res += 1 / (x * x); x += 1; }
-  const inv = 1 / x, inv2 = inv * inv;
-  return res + inv + 0.5 * inv2 + inv2 * inv * (1 / 6 - inv2 * (1 / 30 - inv2 * (1 / 42 - inv2 / 30)));
-}
-function chi2LogStdMoments(w) {
-  const a = 0.5 * (w - 1);
-  return { bias: 0.5 * (digamma(a) - Math.log(a)), R: 0.25 * trigamma(a) };
-}
-
-function loadNdxVxnSkew() {
-  const ndxPath  = path.join(__dirname, "..", "data", "ndx_leveraged.csv");
-  const vxnPath  = path.join(__dirname, "..", "data", "vxn_history.csv");
-  const skewPath = path.join(__dirname, "..", "data", "skew_history.csv");
-
-  const vxnMap = new Map();
-  const vLines = fs.readFileSync(vxnPath, "utf8").trim().split(/\r?\n/);
-  for (let i = 1; i < vLines.length; i++) {
-    const c = vLines[i].split(",");
-    const v = parseFloat(c[1]) / 100.0;
-    if (c[0] && isFinite(v) && v > 0.01) vxnMap.set(c[0].trim(), v);
-  }
-
-  const skewMap = new Map();
-  if (fs.existsSync(skewPath)) {
-    const sLines = fs.readFileSync(skewPath, "utf8").trim().split(/\r?\n/);
-    for (let i = 1; i < sLines.length; i++) {
-      const c = sLines[i].split(",");
-      const v = parseFloat(c[1]);
-      if (c[0] && isFinite(v) && v >= 80 && v <= 250) skewMap.set(c[0].trim(), v);
-    }
-  }
-
-  const lines = fs.readFileSync(ndxPath, "utf8").trim().split(/\r?\n/);
-  const hdr = lines[0].split(",").map(s => s.trim());
-  const iDate = hdr.indexOf("Date");
-  const iClose = hdr.indexOf("NDX_Close");
-  const iRet = hdr.indexOf("NDX_DailyReturn");
-  const iRf = hdr.indexOf("RF_Annual_Pct");
-
-  const N = lines.length - 1;
-  const dates   = new Array(N);
-  const close   = new Float64Array(N);
-  const ndxR    = new Float64Array(N);
-  const rfArr   = new Float64Array(N);
-  const vxnArr  = new Float64Array(N);
-  const skew10  = new Float64Array(N);
-  skew10.fill(NaN);
-
-  let lastRf = 0.04, lastCl = 100;
-  let lastSkew = NaN;
-  const skewBuf = [];
-  let skewStartIdx = -1;
-
+function loadData() {
+  const dir = path.join(__dirname, "..", "data");
+  const rMap = (f, sc, lo, hi) => { const m = new Map(), p = path.join(dir, f); if (!fs.existsSync(p)) return m; for (const l of fs.readFileSync(p, "utf8").trim().split(/\r?\n/).slice(1)) { const [d, raw] = l.split(","), v = parseFloat(raw) / sc; if (d && isFinite(v) && v >= lo && v <= hi) m.set(d.trim(), v); } return m; };
+  const vxnM = rMap("vxn_history.csv", 100, 0.01, 2.5), skwM = rMap("skew_history.csv", 1, 80, 250);
+  const ls = fs.readFileSync(path.join(dir, "ndx_leveraged.csv"), "utf8").trim().split(/\r?\n/), h = ls[0].split(",").map(s => s.trim());
+  const [iD, iC, iR, iF] = ["Date", "NDX_Close", "NDX_DailyReturn", "RF_Annual_Pct"].map(k => h.indexOf(k)), N = ls.length - 1;
+  const dates = new Array(N), close = new Float64Array(N), ndxR = new Float64Array(N), rfArr = new Float64Array(N), vxnArr = new Float64Array(N), skew10 = new Float64Array(N).fill(NaN);
+  let lRf = NaN, lCl = NaN, lSk = NaN, skewStartIdx = -1; const sBuf = [];
   for (let i = 0; i < N; i++) {
-    const c = lines[i + 1].split(",");
-    const d = c[iDate].trim();
-    dates[i] = d;
-    const cl = parseFloat(c[iClose]);
-    if (isFinite(cl) && cl > 0) lastCl = cl;
-    close[i] = lastCl;
-    const r = parseFloat(c[iRet]) / 100.0;
-    ndxR[i] = isFinite(r) ? r : 0.0;
-    const rf = parseFloat(c[iRf]) / 100.0;
-    if (isFinite(rf)) lastRf = rf;
-    rfArr[i] = lastRf;
-    vxnArr[i] = vxnMap.has(d) ? vxnMap.get(d) : NaN;
-
-    // Strictly t-1 10d rolling average of ^SKEW
-    if (skewBuf.length >= 10) {
-      let sSum = 0;
-      for (let k = skewBuf.length - 10; k < skewBuf.length; k++) sSum += skewBuf[k];
-      skew10[i] = sSum / 10.0;
-      if (skewStartIdx < 0) skewStartIdx = i;
-    }
-    if (skewMap.has(d)) lastSkew = skewMap.get(d);
-    if (isFinite(lastSkew)) skewBuf.push(lastSkew);
+    const c = ls[i + 1].split(","), d = c[iD].trim(), cl = parseFloat(c[iC]), r = parseFloat(c[iR]) / 100, rf = parseFloat(c[iF]) / 100;
+    if (isFinite(cl) && cl > 0) lCl = cl; if (isFinite(rf)) lRf = rf;
+    if (!isFinite(lCl) || !isFinite(lRf)) throw new Error(`Invalid CSV row ${i + 1}`);
+    dates[i] = d; close[i] = lCl; ndxR[i] = isFinite(r) ? r : 0; rfArr[i] = lRf; vxnArr[i] = vxnM.has(d) ? vxnM.get(d) : NaN;
+    if (sBuf.length >= 10) { let s = 0; for (let k = sBuf.length - 10; k < sBuf.length; k++) s += sBuf[k]; skew10[i] = s / 10; if (skewStartIdx < 0) skewStartIdx = i; }
+    if (skwM.has(d)) lSk = skwM.get(d); if (isFinite(lSk)) sBuf.push(lSk);
   }
   return { N, dates, close, ndxR, rfArr, vxnArr, skew10, skewStartIdx };
 }
-
-// Compute strictly causal t-1 signals (used for trading day t)
-function buildSignals(data) {
-  const { N, close, ndxR, rfArr, vxnArr } = data;
-  const sigDual   = new Float64Array(N);
-  const sigKf     = new Float64Array(N);
-  const sigKfFast = new Float64Array(N);
-  const sigVxnH   = new Float64Array(N);
-  const sigEwma60 = new Float64Array(N);
-  const sigDownKf = new Float64Array(N);
-  const ma200     = new Float64Array(N);
-  const eqIdx     = new Float64Array(N + 1);
-  const rfIdx     = new Float64Array(N + 1);
-  eqIdx[0] = 1.0; rfIdx[0] = 1.0;
-
-  let s5 = 0, sq5 = 0, s10 = 0, sq10 = 0, s21 = 0, sq21 = 0, s125 = 0, sq125 = 0, sCl200 = 0, downSq10 = 0;
-  let hv21 = 0.20, hv125 = 0.20;
-  let kfX = Math.log(0.22), kfP = 0.05;
-  let kfVal = Math.exp(kfX + 0.5 * kfP);
-  const mom5 = chi2LogStdMoments(5);
-  let kfFX = Math.log(0.22), kfFP = 0.05;
-  let kfFVal = Math.exp(kfFX + 0.5 * kfFP);
-  let vxnEma = NaN;
-  const a5 = 2.0 / 6.0;
-
-  // EWMA 60d (AQR Moskowitz-Ooi-Pedersen 2012, delta=60/61)
-  const ewmaDelta = 60.0 / 61.0, ewmaAlpha = 1.0 - ewmaDelta;
-  let ewmaMean = 0.0, ewmaVar = (0.20 / SQRT252) ** 2;
-
-  // S6a: Downside Semivariance Adaptive Log-KF (10d, eff_w=6 -> a=2.5, causal mean-ratio aligned)
-  const downMom = chi2LogStdMoments(6);
-  let dKfX = Math.log(0.22), dKfP = 0.05;
-  let sumRefKf = 0, sumRawDown = 0, calCnt = 0;
-
+function laggedHv(r, w, down = false) {
+  const N = r.length, out = new Float64Array(N).fill(0.2);
+  for (let i = w; i < N; i++) {
+    if (down) { let ss = 0; for (let k = i - w; k < i; k++) if (r[k] < 0) ss += r[k] * r[k]; out[i] = Math.max(0.03, Math.sqrt(ss / w) * S252 * Math.SQRT2); }
+    else { let s = 0, ss = 0; for (let k = i - w; k < i; k++) s += r[k]; const m = s / w; for (let k = i - w; k < i; k++) { const d = r[k] - m; ss += d * d; } out[i] = Math.max(0.02, Math.sqrt(ss / (w - 1)) * S252); }
+  }
+  return out;
+}
+function buildKf(obs, { w = 10, effW = w, phi = 0.98, qBase = 0.0005, qMult = 25, sigmaBar = 0.22, expBar = false, sym = false, rObs = null, refKf = null } = {}) {
+  const N = obs.length, out = new Float64Array(N), mom = chi2Mom(effW), R = rObs ?? mom.R;
+  let x = Math.log(sigmaBar), P = 0.05, val = Math.exp(x + 0.5 * P), sZ = 0, nZ = 0, sRef = 0, sRaw = 0, nC = 0;
   for (let i = 0; i < N; i++) {
-    if (i >= 21) { const m = s21 / 21; hv21 = Math.sqrt(Math.max(0, (sq21 - 21 * m * m) / 20)) * SQRT252; }
-    if (i >= 125) { const m = s125 / 125; hv125 = Math.sqrt(Math.max(0, (sq125 - 125 * m * m) / 124)) * SQRT252; }
-    if (i >= 200) ma200[i] = sCl200 / 200;
-    if (i >= 1 && isFinite(vxnArr[i - 1])) {
-      vxnEma = isFinite(vxnEma) ? (a5 * vxnArr[i - 1] + (1 - a5) * vxnEma) : vxnArr[i - 1];
+    if (i >= w) {
+      const z = Math.log(Math.max(obs[i], 0.02)) - mom.bias, xb = (expBar && nZ >= 60) ? sZ / nZ : Math.log(sigmaBar), xP = xb + phi * (x - xb);
+      let pP = phi * phi * P + qBase, e = z - xP, S = pP + R;
+      if ((sym ? Math.abs(e) : e) > 2 * Math.sqrt(S)) { pP = phi * phi * P + qBase * qMult; S = pP + R; }
+      const K = pP / S; x = xP + K * e; P = (1 - K) * pP; val = Math.max(0.04, Math.min(2.5, Math.exp(x + 0.5 * P))); sZ += z; nZ++;
+      if (refKf) { const sc = (nC >= 60 && sRaw > 1e-6) ? Math.max(0.75, Math.min(1.35, sRef / sRaw)) : 1; out[i] = Math.max(0.04, Math.min(2.5, val * sc)); sRef += refKf[i]; sRaw += val; nC++; continue; }
     }
-    if (i >= 5) {
-      const m5 = s5 / 5;
-      const hv5 = Math.max(0.02, Math.sqrt(Math.max(0, (sq5 - 5 * m5 * m5) / 4)) * SQRT252);
-      const z5 = Math.log(hv5) - mom5.bias;
-      const fxPred = Math.log(0.22) + 0.98 * (kfFX - Math.log(0.22));
-      let fpPred = 0.98 * 0.98 * kfFP + 0.0040;
-      const fInnov = z5 - fxPred;
-      let fS = fpPred + mom5.R;
-      if (Math.abs(fInnov) > 2.0 * Math.sqrt(fS)) {
-        fpPred = 0.98 * 0.98 * kfFP + 0.0040 * 10.0;
-        fS = fpPred + mom5.R;
-      }
-      const fK = fpPred / fS;
-      kfFX = fxPred + fK * fInnov;
-      kfFP = (1.0 - fK) * fpPred;
-      kfFVal = Math.max(0.04, Math.min(2.50, Math.exp(kfFX + 0.5 * kfFP)));
-    }
-    if (i >= 10) {
-      const m10 = s10 / 10;
-      const hv10 = Math.max(0.02, Math.sqrt(Math.max(0, (sq10 - 10 * m10 * m10) / 9)) * SQRT252);
-      const z = Math.log(hv10) - BIAS_10;
-      const xPred = Math.log(0.22) + 0.98 * (kfX - Math.log(0.22));
-      let pPred = 0.98 * 0.98 * kfP + 0.0005;
-      const innov = z - xPred;
-      let S = pPred + R_10;
-      if (innov > 2.0 * Math.sqrt(S)) {
-        pPred = 0.98 * 0.98 * kfP + 0.0005 * 25.0;
-        S = pPred + R_10;
-      }
-      const K = pPred / S;
-      kfX = xPred + K * innov;
-      kfP = (1.0 - K) * pPred;
-      kfVal = Math.max(0.04, Math.min(2.50, Math.exp(kfX + 0.5 * kfP)));
-
-      // S6a Downside Semivariance KF (strictly causal t-1)
-      const down10 = Math.max(0.03, Math.sqrt(Math.max(0, downSq10 / 10.0)) * SQRT252 * Math.SQRT2);
-      const zd = Math.log(down10) - downMom.bias;
-      const dxPred = Math.log(0.22) + 0.98 * (dKfX - Math.log(0.22));
-      let dpPred = 0.98 * 0.98 * dKfP + 0.0005;
-      const dInnov = zd - dxPred;
-      let dS = dpPred + downMom.R;
-      if (dInnov > 2.0 * Math.sqrt(dS)) {
-        dpPred = 0.98 * 0.98 * dKfP + 0.0005 * 25.0;
-        dS = dpPred + downMom.R;
-      }
-      const dK = dpPred / dS;
-      dKfX = dxPred + dK * dInnov;
-      dKfP = (1.0 - dK) * dpPred;
-      const dRaw = Math.max(0.04, Math.min(2.50, Math.exp(dKfX + 0.5 * dKfP)));
-      const scale = (calCnt >= 60 && sumRawDown > 1e-6) ? Math.max(0.75, Math.min(1.35, sumRefKf / sumRawDown)) : 1.0;
-      sigDownKf[i] = Math.max(0.04, Math.min(2.50, dRaw * scale));
-      sumRefKf += kfVal;
-      sumRawDown += dRaw;
-      calCnt++;
-    } else {
-      sigDownKf[i] = Math.max(0.04, Math.exp(dKfX + 0.5 * dKfP));
-    }
-
-    const dual = Math.max(hv21, hv125, 0.04);
-    sigDual[i]   = dual;
-    sigKf[i]     = kfVal;
-    sigKfFast[i] = kfFVal;
-    sigVxnH[i]   = isFinite(vxnEma) ? Math.max(vxnEma, dual) : dual;
-    sigEwma60[i] = Math.max(0.04, Math.sqrt(Math.max(ewmaVar, 1e-12)) * SQRT252);
-
-    const r = ndxR[i];
-    const rfD = (i > 0 ? rfArr[i - 1] : rfArr[0]) / 252.0;
-    eqIdx[i + 1] = eqIdx[i] * Math.max(1e-9, 1.0 + r);
-    rfIdx[i + 1] = rfIdx[i] * Math.max(1e-9, 1.0 + rfD);
-
-    ewmaMean = ewmaDelta * ewmaMean + ewmaAlpha * r;
-    const ed = r - ewmaMean;
-    ewmaVar = ewmaDelta * ewmaVar + ewmaAlpha * (ed * ed);
-
-    s5 += r; sq5 += r * r; if (i >= 5) { const o = ndxR[i - 5]; s5 -= o; sq5 -= o * o; }
-    s10 += r; sq10 += r * r; if (r < 0) downSq10 += r * r;
-    if (i >= 10) { const o = ndxR[i - 10]; s10 -= o; sq10 -= o * o; if (o < 0) downSq10 -= o * o; }
-    s21 += r; sq21 += r * r; if (i >= 21) { const o = ndxR[i - 21]; s21 -= o; sq21 -= o * o; }
-    s125 += r; sq125 += r * r; if (i >= 125) { const o = ndxR[i - 125]; s125 -= o; sq125 -= o * o; }
-    sCl200 += close[i]; if (i >= 200) sCl200 -= close[i - 200];
+    out[i] = val;
   }
-  return { sigDual, sigKf, sigKfFast, sigVxnH, sigEwma60, sigDownKf, ma200, eqIdx, rfIdx };
+  return out;
 }
-
-function tsmomInd(sigs, i, h) {
-  if (i < h) return 1.0;
-  return (sigs.eqIdx[i] / sigs.eqIdx[i - h]) > (sigs.rfIdx[i] / sigs.rfIdx[i - h]) ? 1.0 : 0.0;
-}
-
-// Generic dynamic strategy simulator (strictly t-1 target Beta, 0.75% spread on w > 1)
-function simDynamic(data, startIdx, endIdx, targetFn, delta, costBps, initW = 1.0) {
-  const { ndxR, rfArr } = data;
-  const spread = 0.0075, cost = costBps / 10000.0;
-  let eq = 1.0, peak = 1.0, mdd = 0.0, w = initW;
-  let sumW = 0, sumTO = 0, trades = 0, days = 0, sumEx = 0, sumExSq = 0;
-
-  for (let i = startIdx; i < endIdx; i++) {
-    const rfPrev = rfArr[i - 1];
-    const tgt = targetFn(i, rfPrev);
-    let tc = 0;
-    if (Math.abs(tgt - w) >= delta) {
-      const to = Math.abs(tgt - w);
-      tc = to * cost;
-      eq *= (1 - tc);
-      sumTO += to;
-      trades++;
-      w = tgt;
-    }
-    const r = ndxR[i];
-    const rfD = rfPrev / 252.0;
-    const finD = w > 1 ? (w - 1) * (rfPrev + spread) / 252.0 : -(1 - w) * rfD;
-    const portR = w * r - finD;
-    const netR = (1 - tc) * (1 + portR) - 1;
-    eq *= (1 + portR);
-    if (eq > peak) peak = eq;
-    const dd = eq / peak - 1;
-    if (dd < mdd) mdd = dd;
-    const ex = netR - rfD;
-    sumEx += ex; sumExSq += ex * ex;
-    sumW += w; days++;
+const buildDual = (r, ws, wl) => { const a = laggedHv(r, ws), b = laggedHv(r, wl), o = new Float64Array(r.length); for (let i = 0; i < o.length; i++) o[i] = Math.max(a[i], b[i], 0.04); return o; };
+const buildMa = (cl, w) => { const o = new Float64Array(cl.length); for (let i = w; i < cl.length; i++) { let s = 0; for (let k = i - w; k < i; k++) s += cl[k]; o[i] = s / w; } return o; };
+const buildVxnH = (v, dual, d) => { const o = new Float64Array(v.length), a = 2 / (d + 1); let e = NaN; for (let i = 0; i < o.length; i++) { if (i >= 1 && isFinite(v[i - 1])) e = (d <= 1 || !isFinite(e)) ? v[i - 1] : a * v[i - 1] + (1 - a) * e; o[i] = isFinite(e) ? Math.max(e, dual[i]) : dual[i]; } return o; };
+function buildSignals(D) {
+  const { N, close, ndxR, rfArr, vxnArr } = D, hv5 = laggedHv(ndxR, 5), hv10 = laggedHv(ndxR, 10), dn10 = laggedHv(ndxR, 10, true);
+  const sigDual = buildDual(ndxR, 21, 125), sigKf = buildKf(hv10), sigKfF = buildKf(hv5, { w: 5, qBase: 0.004, qMult: 10, sym: true });
+  const sigDnKf = buildKf(dn10, { w: 10, effW: 6, refKf: sigKf }), sigVxnH = buildVxnH(vxnArr, sigDual, 5), ma200 = buildMa(close, 200);
+  const sigEwma = new Float64Array(N), eqI = new Float64Array(N + 1), rfI = new Float64Array(N + 1); eqI[0] = 1; rfI[0] = 1; let em = 0, ev = (0.2 / S252) ** 2;
+  for (let i = 0; i < N; i++) {
+    sigEwma[i] = Math.max(0.04, Math.sqrt(Math.max(ev, 1e-12)) * S252);
+    const r = ndxR[i], rfD = (i > 0 ? rfArr[i - 1] : rfArr[0]) / 252; eqI[i + 1] = eqI[i] * Math.max(1e-9, 1 + r); rfI[i + 1] = rfI[i] * Math.max(1e-9, 1 + rfD);
+    em = (60/61) * em + (1/61) * r; ev = (60/61) * ev + (1/61) * (r - em) ** 2;
   }
-  const yrs = days / 252.0;
-  const cagr = Math.pow(eq, 1 / yrs) - 1;
-  const mEx = sumEx / days;
-  const sdEx = Math.sqrt(Math.max(1e-12, sumExSq / days - mEx * mEx));
-  const sharpe = (mEx / sdEx) * SQRT252;
-  const calmar = cagr / Math.abs(mdd);
-  return { cagr, sharpe, calmar, mdd, avgBeta: sumW / days, tradesPerYr: trades / yrs, turnover: sumTO / yrs };
+  return { hv10, sigDual, sigKf, sigKfF, sigDnKf, sigVxnH, sigEwma, ma200, eqI, rfI };
 }
-
-// Traditional Control 1: B1.2 Beta Drift (80% 1x + 20% 2x -> target Beta 1.20, min 5d cooldown)
-function simBetaDrift(data, startIdx, endIdx, thr, costBps) {
-  const { ndxR, rfArr } = data;
-  const spread = 0.0075, cost = costBps / 10000.0;
-  let v1 = 0.80, v2 = 0.20;
-  let peak = 1.0, mdd = 0.0, sumW = 0, sumTO = 0, trades = 0, days = 0, sumEx = 0, sumExSq = 0;
-  let cooldown = 0;
-
-  for (let i = startIdx; i < endIdx; i++) {
-    const rfPrev = rfArr[i - 1];
-    const totBefore = v1 + v2;
-    const curBeta = (v1 * 1.0 + v2 * 2.0) / totBefore;
-    let tc = 0;
-    if (cooldown <= 0 && Math.abs(curBeta - 1.20) >= thr) {
-      const tgt1 = totBefore * 0.80, tgt2 = totBefore * 0.20;
-      // 1x <-> 2x ETF rebalance requires selling one leg and buying the other (2-leg notional)
-      const twoLegTo = (Math.abs(tgt1 - v1) + Math.abs(tgt2 - v2)) / totBefore;
-      tc = twoLegTo * cost;
-      const netTot = totBefore * (1 - tc);
-      v1 = netTot * 0.80; v2 = netTot * 0.20;
-      sumTO += twoLegTo; trades++; cooldown = 5;
-    } else if (cooldown > 0) {
-      cooldown--;
-    }
-    const r = ndxR[i];
-    const r2 = 2 * r - (rfPrev + spread) / 252.0;
-    const totPre = v1 + v2;
-    const effW = (v1 + 2 * v2) / totPre;
-    v1 = Math.max(0, v1 * (1 + r));
-    v2 = Math.max(0, v2 * (1 + r2));
-    const totAfter = v1 + v2;
-    const netR = (1 - tc) * (totAfter / totPre) - 1;
-    if (totAfter > peak) peak = totAfter;
-    const dd = totAfter / peak - 1;
-    if (dd < mdd) mdd = dd;
-    const ex = netR - rfPrev / 252.0;
-    sumEx += ex; sumExSq += ex * ex;
-    sumW += effW; days++;
+const tsm = (s, i, h) => (i < h || (s.eqI[i] / s.eqI[i - h]) > (s.rfI[i] / s.rfI[i - h])) ? 1 : 0;
+const mkStat = (eq, n, mdd, sE, sE2, sW, sTO, tr) => { const y = n / 252, cagr = Math.pow(eq, 1 / y) - 1, m = sE / n, sd = Math.sqrt(Math.max(1e-12, sE2 / n - m * m)); return { cagr, sharpe: (m / sd) * S252, calmar: cagr / Math.abs(mdd), mdd, avgBeta: sW / n, tradesPerYr: tr / y, turnover: sTO / y }; };
+// Strictly t-1 linear-financing simulator (single tc deduction on eq; netR used for Sharpe only)
+function simDyn(D, sI, eI, fn, dlt, bps, w0 = 1) {
+  const { ndxR, rfArr } = D, c = bps / 1e4; let eq = 1, pk = 1, mdd = 0, w = w0, sW = 0, sTO = 0, tr = 0, n = 0, sE = 0, sE2 = 0;
+  for (let i = sI; i < eI; i++) {
+    const rf = rfArr[i - 1], tgt = fn(i, rf); let tc = 0;
+    if (Math.abs(tgt - w) >= dlt) { const to = Math.abs(tgt - w); tc = to * c; eq *= (1 - tc); sTO += to; tr++; w = tgt; }
+    const r = ndxR[i], rfD = rf / 252, pR = w * r - (w > 1 ? (w - 1) * (rf + 0.0075) / 252 : -(1 - w) * rfD);
+    eq *= (1 + pR); const ex = (1 - tc) * (1 + pR) - 1 - rfD;
+    if (eq > pk) pk = eq; if (eq / pk - 1 < mdd) mdd = eq / pk - 1; sE += ex; sE2 += ex * ex; sW += w; n++;
   }
-  const yrs = days / 252.0;
-  const cagr = Math.pow(v1 + v2, 1 / yrs) - 1;
-  const mEx = sumEx / days;
-  const sdEx = Math.sqrt(Math.max(1e-12, sumExSq / days - mEx * mEx));
-  return { cagr, sharpe: (mEx / sdEx) * SQRT252, calmar: cagr / Math.abs(mdd), mdd, avgBeta: sumW / days, tradesPerYr: trades / yrs, turnover: sumTO / yrs };
+  return mkStat(eq, n, mdd, sE, sE2, sW, sTO, tr);
 }
-
-// Traditional Control 2: 433 Smart Rebalancing (40% 1x, 30% 2x, 30% Cash; annual 252d check)
-function simSmart433(data, startIdx, endIdx, gainPct, downPct, costBps) {
-  const { ndxR, rfArr } = data;
-  const spread = 0.0075, cost = costBps / 10000.0;
-  let v1 = 0.40, v2 = 0.30, vc = 0.30;
-  let ys2 = v2;
-  let peak = 1.0, mdd = 0.0, sumW = 0, sumTO = 0, trades = 0, days = 0, sumEx = 0, sumExSq = 0;
-
-  for (let i = startIdx; i < endIdx; i++) {
-    const rfPrev = rfArr[i - 1];
-    let tc = 0;
-    if (days > 0 && days % 252 === 0) {
-      const tot = v1 + v2 + vc;
-      let deltaV2 = 0;
-      if (v2 > ys2) {
-        deltaV2 = -(v2 - ys2) * gainPct; // lock gains into cash
-      } else if (v2 < ys2 && vc > 0) {
-        deltaV2 = Math.min(vc, tot * downPct); // buy dip from cash
-      }
-      if (Math.abs(deltaV2) > 1e-6) {
-        const to = Math.abs(deltaV2) / tot;
-        tc = to * cost;
-        v2 += deltaV2;
-        vc -= deltaV2;
-        const scale = 1 - tc;
-        v1 *= scale; v2 *= scale; vc *= scale;
-        sumTO += to; trades++;
-      }
-      ys2 = v2;
-    }
-    const r = ndxR[i];
-    const rfD = rfPrev / 252.0;
-    const r2 = 2 * r - (rfPrev + spread) / 252.0;
-    const totPre = v1 + v2 + vc;
-    const effW = (v1 + 2 * v2) / totPre;
-    v1 = Math.max(0, v1 * (1 + r));
-    v2 = Math.max(0, v2 * (1 + r2));
-    vc = vc * (1 + rfD);
-    const totAfter = v1 + v2 + vc;
-    const netR = (1 - tc) * (totAfter / totPre) - 1;
-    if (totAfter > peak) peak = totAfter;
-    const dd = totAfter / peak - 1;
-    if (dd < mdd) mdd = dd;
-    const ex = netR - rfD;
-    sumEx += ex; sumExSq += ex * ex;
-    sumW += effW; days++;
+// S1a B1.2 Beta Drift (2-leg notional cost on 1x<->2x swap)
+function simDrift(D, sI, eI, thr, bps) {
+  const { ndxR, rfArr } = D, c = bps / 1e4; let v1 = 0.8, v2 = 0.2, pk = 1, mdd = 0, sW = 0, sTO = 0, tr = 0, n = 0, sE = 0, sE2 = 0, cd = 0;
+  for (let i = sI; i < eI; i++) {
+    const rf = rfArr[i - 1], t0 = v1 + v2; let tc = 0;
+    if (cd <= 0 && Math.abs((v1 + 2 * v2) / t0 - 1.2) >= thr) { const to2 = (Math.abs(t0 * 0.8 - v1) + Math.abs(t0 * 0.2 - v2)) / t0; tc = to2 * c; const net = t0 * (1 - tc); v1 = net * 0.8; v2 = net * 0.2; sTO += to2; tr++; cd = 5; } else if (cd > 0) cd--;
+    const r = ndxR[i], r2 = 2 * r - (rf + 0.0075) / 252, pre = v1 + v2, ew = (v1 + 2 * v2) / pre;
+    v1 = Math.max(0, v1 * (1 + r)); v2 = Math.max(0, v2 * (1 + r2)); const aft = v1 + v2, ex = (1 - tc) * (aft / pre) - 1 - rf / 252;
+    if (aft > pk) pk = aft; if (aft / pk - 1 < mdd) mdd = aft / pk - 1; sE += ex; sE2 += ex * ex; sW += ew; n++;
   }
-  const yrs = days / 252.0;
-  const cagr = Math.pow(v1 + v2 + vc, 1 / yrs) - 1;
-  const mEx = sumEx / days;
-  const sdEx = Math.sqrt(Math.max(1e-12, sumExSq / days - mEx * mEx));
-  return { cagr, sharpe: (mEx / sdEx) * SQRT252, calmar: cagr / Math.abs(mdd), mdd, avgBeta: sumW / days, tradesPerYr: trades / yrs, turnover: sumTO / yrs };
+  return mkStat(v1 + v2, n, mdd, sE, sE2, sW, sTO, tr);
 }
-
-function rkTarget(sig, rf, mu, k, lMax) {
-  const v = sig * sig, sp = 0.0075;
-  const wc = Math.max(0, k * (mu - rf) / v);
-  const wl = Math.max(0, k * (mu - rf - sp) / v);
-  return Math.max(0, Math.min(lMax, wc <= 1 ? wc : (wl > 1 ? wl : 1)));
-}
-function rloTarget(sig, rf, mu, sr, lMax) {
-  const d = sr * sig, sp = 0.0075;
-  const wc = Math.max(0, (mu - rf) / d);
-  const wl = Math.max(0, (mu - rf - sp) / d);
-  return Math.max(0, Math.min(lMax, wc <= 1 ? wc : (wl > 1 ? wl : 1)));
-}
-
-function printSweep(title, rows, defaultIdx, pm25Indices) {
-  console.log(`\n### ${title}`);
-  console.log("Param              | CAGR(5bp) | CAGR(20bp) | Sh(5bp) | Sh(20bp) | Calmar |  MDD   | Avgβ  | TO%");
-  for (let i = 0; i < rows.length; i++) {
-    const [lbl, r5, r20] = rows[i];
-    const mark = i === defaultIdx ? "*" : " ";
-    console.log(
-      `${(mark + lbl).padEnd(18)} | ${(r5.cagr*100).toFixed(2).padStart(8)}% | ${(r20.cagr*100).toFixed(2).padStart(9)}% | ${r5.sharpe.toFixed(3).padStart(7)} | ${r20.sharpe.toFixed(3).padStart(8)} | ${r5.calmar.toFixed(3).padStart(6)} | ${(r5.mdd*100).toFixed(1).padStart(5)}% | ${r5.avgBeta.toFixed(2)}× | ${(r5.turnover*100).toFixed(0).padStart(4)}%`
-    );
+// S1b 433 Smart Rebalancing (annual 252d check)
+function sim433(D, sI, eI, gP, dP, bps) {
+  const { ndxR, rfArr } = D, c = bps / 1e4; let v1 = 0.4, v2 = 0.3, vc = 0.3, ys2 = 0.3, pk = 1, mdd = 0, sW = 0, sTO = 0, tr = 0, n = 0, sE = 0, sE2 = 0;
+  for (let i = sI; i < eI; i++) {
+    const rf = rfArr[i - 1]; let tc = 0;
+    if (n > 0 && n % 252 === 0) { const tot = v1 + v2 + vc, d2 = v2 > ys2 ? -(v2 - ys2) * gP : (v2 < ys2 && vc > 0 ? Math.min(vc, tot * dP) : 0); if (Math.abs(d2) > 1e-6) { const to = Math.abs(d2) / tot; tc = to * c; v2 += d2; vc -= d2; v1 *= 1 - tc; v2 *= 1 - tc; vc *= 1 - tc; sTO += to; tr++; } ys2 = v2; }
+    const r = ndxR[i], rfD = rf / 252, r2 = 2 * r - (rf + 0.0075) / 252, pre = v1 + v2 + vc, ew = (v1 + 2 * v2) / pre;
+    v1 = Math.max(0, v1 * (1 + r)); v2 = Math.max(0, v2 * (1 + r2)); vc *= 1 + rfD; const aft = v1 + v2 + vc, ex = (1 - tc) * (aft / pre) - 1 - rfD;
+    if (aft > pk) pk = aft; if (aft / pk - 1 < mdd) mdd = aft / pk - 1; sE += ex; sE2 += ex * ex; sW += ew; n++;
   }
-  const b5 = rows[defaultIdx][1], b20 = rows[defaultIdx][2];
-  let maxSh5 = 0, maxMdd5 = 0, maxSh20 = 0, maxMdd20 = 0;
-  for (const idx of pm25Indices) {
-    const r5 = rows[idx][1], r20 = rows[idx][2];
-    maxSh5  = Math.max(maxSh5,  b5.sharpe  - r5.sharpe);
-    maxMdd5 = Math.max(maxMdd5, (b5.mdd    - r5.mdd)  * 100);
-    maxSh20  = Math.max(maxSh20,  b20.sharpe - r20.sharpe);
-    maxMdd20 = Math.max(maxMdd20, (b20.mdd   - r20.mdd) * 100);
-  }
-  const pass5 = maxSh5 <= 0.05 && maxMdd5 <= 10.0;
-  const pass20 = maxSh20 <= 0.05 && maxMdd20 <= 10.0;
-  const pass = pass5 && pass20;
-  console.log(`=> ±25% Plateau Gate (ΔSh≤0.05, ΔMDD≤10pp): 5bp(ΔSh=${maxSh5.toFixed(3)}, ΔMDD=${maxMdd5.toFixed(1)}pp) | 20bp(ΔSh=${maxSh20.toFixed(3)}, ΔMDD=${maxMdd20.toFixed(1)}pp) -> ${pass ? "PASS" : "FAIL"}`);
+  return mkStat(v1 + v2 + vc, n, mdd, sE, sE2, sW, sTO, tr);
 }
 
-function runBatch1(data, sigs) {
-  const s1986 = data.dates.findIndex(d => d >= "1986-09-25");
-  const s1990 = data.skewStartIdx >= 0 ? data.skewStartIdx : data.dates.findIndex(d => d >= "1990-01-16");
-  const s2001 = data.dates.findIndex(d => d >= "2001-01-24");
-  const end = data.N;
+const rk = (s, rf, mu, k = 0.5, L = 1.6) => { const v = s * s, wc = Math.max(0, k * (mu - rf) / v), wl = Math.max(0, k * (mu - rf - 0.0075) / v); return Math.max(0, Math.min(L, wc <= 1 ? wc : (wl > 1 ? wl : 1))); };
+const rlo = (s, rf, mu, sr, L = 1.6) => { const d = sr * s, wc = Math.max(0, (mu - rf) / d), wl = Math.max(0, (mu - rf - 0.0075) / d); return Math.max(0, Math.min(L, wc <= 1 ? wc : (wl > 1 ? wl : 1))); };
+const ev = (D, sI, eI, fn, d = 0.15) => [simDyn(D, sI, eI, fn, d, 5), simDyn(D, sI, eI, fn, d, 20)];
+const f2 = (x, w = 8) => (x * 100).toFixed(2).padStart(w) + "%";
 
-  console.log(`=== TRACK A — BATCH 1 (Full S0–S6b): Core Forecast & Risk Parameter Sensitivity (NDX ${data.dates[s1986]} ~ ${data.dates[end - 1]}) ===`);
-  const bh1 = simDynamic(data, s1986, end, () => 1.0, 99, 5, 1.0);
-  const bh2 = simDynamic(data, s1986, end, () => 2.0, 99, 5, 2.0);
-  console.log(`[S0a] 1× NDX B&H (zero-param): CAGR=${(bh1.cagr*100).toFixed(2)}% | Sh=${bh1.sharpe.toFixed(3)} | Cal=${bh1.calmar.toFixed(3)} | MDD=${(bh1.mdd*100).toFixed(1)}%`);
-  console.log(`[S0b] 2× NDX B&H (zero-param): CAGR=${(bh2.cagr*100).toFixed(2)}% | Sh=${bh2.sharpe.toFixed(3)} | Cal=${bh2.calmar.toFixed(3)} | MDD=${(bh2.mdd*100).toFixed(1)}%`);
-
-  // 1. S2b: Rate-Kelly (1D KF raw, k=0.50) vs mu
-  const mus = [0.08, 0.10, 0.12, 0.14, 0.16, 0.20];
-  printSweep("1. [S2b] Rate-Kelly (1D KF raw, k=0.50) — sweep μ (default 16%)",
-    mus.map(mu => [`μ=${(mu*100).toFixed(0)}%`,
-      simDynamic(data, s1986, end, (i, rf) => rkTarget(sigs.sigKf[i], rf, mu, 0.50, 1.60), 0.15, 5),
-      simDynamic(data, s1986, end, (i, rf) => rkTarget(sigs.sigKf[i], rf, mu, 0.50, 1.60), 0.15, 20)
-    ]), 4, [2, 3, 5]); // 12%, 14%, 20% = ±25% of 16%
-
-  // 2. S2a: Rate-Kelly (Dual-HV, k=0.50) vs mu
-  printSweep("2. [S2a] Rate-Kelly (Dual-HV, k=0.50) — sweep μ (default 16%)",
-    mus.map(mu => [`μ=${(mu*100).toFixed(0)}%`,
-      simDynamic(data, s1986, end, (i, rf) => rkTarget(sigs.sigDual[i], rf, mu, 0.50, 1.60), 0.15, 5),
-      simDynamic(data, s1986, end, (i, rf) => rkTarget(sigs.sigDual[i], rf, mu, 0.50, 1.60), 0.15, 20)
-    ]), 4, [2, 3, 5]);
-
-  // 3. S2m: Moreira-Muir (1D KF raw) vs c (exact ±25%: 0.055 * 0.75 = 0.04125, 0.055 * 1.25 = 0.06875)
-  const cs = [0.035, 0.04125, 0.055, 0.06875, 0.075];
-  printSweep("3. [S2m] Moreira-Muir 1/σ² (1D KF raw) — sweep c (default 0.055)",
-    cs.map(c => [`c=${c.toFixed(5).replace(/0+$/, "").replace(/\.$/, "")}`,
-      simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.60, c / (sigs.sigKf[i] ** 2))), 0.15, 5),
-      simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.60, c / (sigs.sigKf[i] ** 2))), 0.15, 20)
-    ]), 2, [1, 3]);
-
-  // 4. S4: Rate-Lo (Dual-HV) vs SR & mu
-  const srs = [0.50, 0.65, 0.80];
-  printSweep("4a. [S4] Rate-Lo (Dual-HV, μ=16%) — sweep SR (default 0.65)",
-    srs.map(sr => [`SR=${sr.toFixed(2)}`,
-      simDynamic(data, s1986, end, (i, rf) => rloTarget(sigs.sigDual[i], rf, 0.16, sr, 1.60), 0.15, 5),
-      simDynamic(data, s1986, end, (i, rf) => rloTarget(sigs.sigDual[i], rf, 0.16, sr, 1.60), 0.15, 20)
-    ]), 1, [0, 2]);
-  printSweep("4b. [S4] Rate-Lo (Dual-HV, SR=0.65) — sweep μ (default 16%)",
-    [0.10, 0.12, 0.16, 0.20].map(mu => [`μ=${(mu*100).toFixed(0)}%`,
-      simDynamic(data, s1986, end, (i, rf) => rloTarget(sigs.sigDual[i], rf, mu, 0.65, 1.60), 0.15, 5),
-      simDynamic(data, s1986, end, (i, rf) => rloTarget(sigs.sigDual[i], rf, mu, 0.65, 1.60), 0.15, 20)
-    ]), 2, [1, 3]);
-
-  // 5. S3a / S3b: Lo Dual 防禦 & 成長 + Lo KF 成長 vs sigma_tgt
-  const tgts = [0.15, 0.20, 0.25, 0.30];
-  printSweep("5a. [S3a] Lo Dual 防禦 (L_max=1.2×) — sweep σ_tgt (default 20%)",
-    tgts.map(vt => [`σ_tgt=${(vt*100).toFixed(0)}%`,
-      simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.20, vt / sigs.sigDual[i])), 0.15, 5),
-      simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.20, vt / sigs.sigDual[i])), 0.15, 20)
-    ]), 1, [0, 2]);
-  printSweep("5b. [S3a] Lo Dual 成長 (L_max=1.6×) — sweep σ_tgt (default 28%)",
-    [0.21, 0.28, 0.35].map(vt => [`σ_tgt=${(vt*100).toFixed(0)}%`,
-      simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.60, vt / sigs.sigDual[i])), 0.15, 5),
-      simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.60, vt / sigs.sigDual[i])), 0.15, 20)
-    ]), 1, [0, 2]);
-  printSweep("5c. [S3b] Lo KF 成長 (1D KF raw, L_max=1.6×) — sweep σ_tgt (default 28%)",
-    [0.21, 0.28, 0.35].map(vt => [`σ_tgt=${(vt*100).toFixed(0)}%`,
-      simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.60, vt / sigs.sigKf[i])), 0.15, 5),
-      simDynamic(data, s1986, end, (i) => Math.max(0, Math.min(1.60, vt / sigs.sigKf[i])), 0.15, 20)
-    ]), 1, [0, 2]);
-
-  // 6. S5a / S5b: AQR TSMOM
-  printSweep("6a. [S5a] AQR TSMOM 252d (EWMA60, L=1.6×) — sweep σ_tgt (default 24%)",
-    [0.18, 0.24, 0.30].map(vt => [`σ_tgt=${(vt*100).toFixed(0)}%`,
-      simDynamic(data, s1986, end, (i) => tsmomInd(sigs, i, 252) * Math.max(0, Math.min(1.60, vt / sigs.sigEwma60[i])), 0.15, 5),
-      simDynamic(data, s1986, end, (i) => tsmomInd(sigs, i, 252) * Math.max(0, Math.min(1.60, vt / sigs.sigEwma60[i])), 0.15, 20)
-    ]), 1, [0, 2]);
-  printSweep("6b. [S5a] AQR TSMOM (EWMA60, σ=24%) — sweep lookback h (default 252d)",
-    [126, 189, 252, 315].map(h => [`h=${h}d`,
-      simDynamic(data, s1986, end, (i) => tsmomInd(sigs, i, h) * Math.max(0, Math.min(1.60, 0.24 / sigs.sigEwma60[i])), 0.15, 5),
-      simDynamic(data, s1986, end, (i) => tsmomInd(sigs, i, h) * Math.max(0, Math.min(1.60, 0.24 / sigs.sigEwma60[i])), 0.15, 20)
-    ]), 2, [1, 3]);
-  printSweep("6c. [S5b] AQR Multi-TSMOM 21/63/252 (1D KF raw, L=1.6×) — sweep σ_tgt (default 24%)",
-    [0.18, 0.24, 0.30].map(vt => [`σ_tgt=${(vt*100).toFixed(0)}%`,
-      simDynamic(data, s1986, end, (i) => {
-        const mb = (tsmomInd(sigs, i, 21) + tsmomInd(sigs, i, 63) + tsmomInd(sigs, i, 252)) / 3.0;
-        return mb * Math.max(0, Math.min(1.60, vt / sigs.sigKf[i]));
-      }, 0.15, 5),
-      simDynamic(data, s1986, end, (i) => {
-        const mb = (tsmomInd(sigs, i, 21) + tsmomInd(sigs, i, 63) + tsmomInd(sigs, i, 252)) / 3.0;
-        return mb * Math.max(0, Math.min(1.60, vt / sigs.sigKf[i]));
-      }, 0.15, 20)
-    ]), 1, [0, 2]);
-
-  // 7. S6a / S6b: Downside Semivariance KF & ^SKEW Guardrail
-  printSweep("7a. [S6a] Rate-Kelly (Down-KF-Smooth↑, k=0.50) — sweep μ (default 16%)",
-    [0.10, 0.12, 0.14, 0.16, 0.20].map(mu => [`μ=${(mu*100).toFixed(0)}%`,
-      simDynamic(data, s1986, end, (i, rf) => rkTarget(sigs.sigDownKf[i], rf, mu, 0.50, 1.60), 0.15, 5),
-      simDynamic(data, s1986, end, (i, rf) => rkTarget(sigs.sigDownKf[i], rf, mu, 0.50, 1.60), 0.15, 20)
-    ]), 3, [1, 2, 4]);
-  printSweep(`7b. [S6b] Rate-Kelly (1D KF raw) + ^SKEW 護欄 (${data.dates[s1990]}~2026) — sweep thresh (default 140)`,
-    [125, 130, 140, 150, 160, 999].map(th => [th === 999 ? "無護欄(∞)" : `SKEW>${th}`,
-      simDynamic(data, s1990, end, (i, rf) => {
-        const cap = (isFinite(data.skew10[i]) && data.skew10[i] > th) ? 1.0 : 1.60;
-        return rkTarget(sigs.sigKf[i], rf, 0.16, 0.50, cap);
-      }, 0.15, 5),
-      simDynamic(data, s1990, end, (i, rf) => {
-        const cap = (isFinite(data.skew10[i]) && data.skew10[i] > th) ? 1.0 : 1.60;
-        return rkTarget(sigs.sigKf[i], rf, 0.16, 0.50, cap);
-      }, 0.15, 20)
-    ]), 2, [1, 3]);
-
-  // 8. Phase 1-2 Extra Candidates: MA200 & VXN-EMA5-Hybrid
-  const bms = [0.00, 0.25, 0.50, 0.75, 1.00];
-  printSweep("8. [MA200] MA200 × Lo Dual (28%/1.6×) — sweep bearMult (default 0.50)",
-    bms.map(bm => [`bear=${bm.toFixed(2)}`,
-      simDynamic(data, s1986, end, (i) => {
-        const base = Math.max(0, Math.min(1.60, 0.28 / sigs.sigDual[i]));
-        return (sigs.ma200[i] > 0 && data.close[i - 1] < sigs.ma200[i]) ? base * bm : base;
-      }, 0.15, 5),
-      simDynamic(data, s1986, end, (i) => {
-        const base = Math.max(0, Math.min(1.60, 0.28 / sigs.sigDual[i]));
-        return (sigs.ma200[i] > 0 && data.close[i - 1] < sigs.ma200[i]) ? base * bm : base;
-      }, 0.15, 20)
-    ]), 2, [1, 3]);
-
-  printSweep("9. [VXN-H] VXN-EMA5-Hybrid Rate-Kelly (2001–26) — sweep μ (default 16%)",
-    [0.10, 0.12, 0.16, 0.20].map(mu => [`μ=${(mu*100).toFixed(0)}%`,
-      simDynamic(data, s2001, end, (i, rf) => rkTarget(sigs.sigVxnH[i], rf, mu, 0.50, 1.60), 0.15, 5),
-      simDynamic(data, s2001, end, (i, rf) => rkTarget(sigs.sigVxnH[i], rf, mu, 0.50, 1.60), 0.15, 20)
-    ]), 2, [1, 3]);
-
-  // 10. Traditional Controls: S1a B1.2 Beta Drift & S1b 433 Smart Rebalancing
-  const thrs = [0.03, 0.05, 0.10, 0.15, 0.20];
-  printSweep("10. [S1a] B1.2 Beta Drift — sweep ±thr (default ±0.05)",
-    thrs.map(t => [`±${t.toFixed(2)}`,
-      simBetaDrift(data, s1986, end, t, 5),
-      simBetaDrift(data, s1986, end, t, 20)
-    ]), 1, [0, 2]);
-
-  const s433Combos = [[0.20,0.02],[0.30,0.02],[0.40,0.02],[0.30,0.05],[0.30,0.10]];
-  printSweep("11. [S1b] 433 聰明再平衡 — sweep ↑gain / ↓down (default ↑30%/↓2%)",
-    s433Combos.map(([g, d]) => [`↑${(g*100).toFixed(0)}%/↓${(d*100).toFixed(0)}%`,
-      simSmart433(data, s1986, end, g, d, 5),
-      simSmart433(data, s1986, end, g, d, 20)
-    ]), 1, [0, 2, 3]);
-}
-
-function printBatch2Sweep(title, rows, defaultIdx, pmIndices) {
-  console.log(`\n### ${title}`);
-  console.log("Delta    | CAGR(5bp) | CAGR(20bp) | Δ20bp  | Sh(5bp) | Sh(20bp) |  MDD   | Tr/Y | TO%");
-  for (let i = 0; i < rows.length; i++) {
-    const [lbl, r5, r20] = rows[i];
-    const mark = i === defaultIdx ? "*" : " ";
-    const drag = (r20.cagr - r5.cagr) * 100;
-    console.log(
-      `${(mark + lbl).padEnd(8)} | ${(r5.cagr*100).toFixed(2).padStart(8)}% | ${(r20.cagr*100).toFixed(2).padStart(9)}% | ${drag.toFixed(2).padStart(5)}pp | ${r5.sharpe.toFixed(3).padStart(7)} | ${r20.sharpe.toFixed(3).padStart(8)} | ${(r5.mdd*100).toFixed(1).padStart(5)}% | ${r5.tradesPerYr.toFixed(1).padStart(4)} | ${(r5.turnover*100).toFixed(0).padStart(4)}%`
-    );
-  }
-  const b5 = rows[defaultIdx][1], b20 = rows[defaultIdx][2];
-  let maxSh5 = 0, maxMdd5 = 0, maxSh20 = 0, maxMdd20 = 0;
-  for (const idx of pmIndices) {
-    const r5 = rows[idx][1], r20 = rows[idx][2];
-    maxSh5  = Math.max(maxSh5,  b5.sharpe  - r5.sharpe);
-    maxMdd5 = Math.max(maxMdd5, (b5.mdd    - r5.mdd)  * 100);
-    maxSh20  = Math.max(maxSh20,  b20.sharpe - r20.sharpe);
-    maxMdd20 = Math.max(maxMdd20, (b20.mdd   - r20.mdd) * 100);
-  }
-  const pass = (maxSh5 <= 0.05 && maxMdd5 <= 10.0) && (maxSh20 <= 0.05 && maxMdd20 <= 10.0);
-  console.log(`=> Deadband Plateau (δ=0.10..0.20, ΔSh≤0.05, ΔMDD≤10pp): 5bp(ΔSh=${maxSh5.toFixed(3)}, ΔMDD=${maxMdd5.toFixed(1)}pp) | 20bp(ΔSh=${maxSh20.toFixed(3)}, ΔMDD=${maxMdd20.toFixed(1)}pp) -> ${pass ? "PASS" : "FAIL"}`);
-}
-
-function runBatch2(data, sigs) {
-  const s1986 = data.dates.findIndex(d => d >= "1986-09-25");
-  const s2001 = data.dates.findIndex(d => d >= "2001-01-24");
-  const end = data.N;
-  const deltas = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30];
-
-  console.log(`=== TRACK A — BATCH 2: Trigger Deadband δ & Whipsaw Cost Curve (NDX ${data.dates[s1986]} ~ ${data.dates[end - 1]}) ===`);
-  const sweepDelta = (title, sIdx, targetFn) => {
-    printBatch2Sweep(title,
-      deltas.map(d => [`δ=${(d*100).toFixed(0).padStart(2)}%`,
-        simDynamic(data, sIdx, end, targetFn, d, 5),
-        simDynamic(data, sIdx, end, targetFn, d, 20)
-      ]), 2, [1, 3]); // default δ=15%, plateau check δ=10% & δ=20% (±33%)
-  };
-
-  sweepDelta("1. [S2b] Rate-Kelly (1D KF-Smooth↑ raw, k=0.50)", s1986, (i, rf) => rkTarget(sigs.sigKf[i], rf, 0.16, 0.50, 1.60));
-  sweepDelta("2. [S2b-F] Rate-Kelly (1D KF-Fast 5d, k=0.50)", s1986, (i, rf) => rkTarget(sigs.sigKfFast[i], rf, 0.16, 0.50, 1.60));
-  sweepDelta("3. [S2a] Rate-Kelly (Dual-HV, k=0.50)", s1986, (i, rf) => rkTarget(sigs.sigDual[i], rf, 0.16, 0.50, 1.60));
-  sweepDelta("4. [S2m] Moreira-Muir 1/σ² (1D KF raw, c=0.055)", s1986, (i) => Math.max(0, Math.min(1.60, 0.055 / (sigs.sigKf[i] ** 2))));
-  sweepDelta("5. [S4] Rate-Lo (Dual-HV, SR=0.65)", s1986, (i, rf) => rloTarget(sigs.sigDual[i], rf, 0.16, 0.65, 1.60));
-  sweepDelta("6. [S3a] Lo Dual 防禦 (20%/1.2×)", s1986, (i) => Math.max(0, Math.min(1.20, 0.20 / sigs.sigDual[i])));
-  sweepDelta("7. [S3a] Lo Dual 成長 (28%/1.6×)", s1986, (i) => Math.max(0, Math.min(1.60, 0.28 / sigs.sigDual[i])));
-  sweepDelta("8. [VXN-H] VXN-EMA5-Hybrid Rate-Kelly (2001–26)", s2001, (i, rf) => rkTarget(sigs.sigVxnH[i], rf, 0.16, 0.50, 1.60));
-  sweepDelta("9. [S5a] AQR TSMOM 252d (EWMA60, 24%/1.6×)", s1986, (i) => tsmomInd(sigs, i, 252) * Math.max(0, Math.min(1.60, 0.24 / sigs.sigEwma60[i])));
-  sweepDelta("10. [S5b] AQR Multi-TSMOM 21/63/252 (1D KF raw, 24%/1.6×)", s1986, (i) => {
-    const mb = (tsmomInd(sigs, i, 21) + tsmomInd(sigs, i, 63) + tsmomInd(sigs, i, 252)) / 3.0;
-    return mb * Math.max(0, Math.min(1.60, 0.24 / sigs.sigKf[i]));
+function pSweep(t, rows, dI, pmI, b2 = false) {
+  console.log(`\n### ${t}\n` + (b2 ? "Delta | CAGR5/20 | Δ20bp | Sh5/20 | MDD | Tr/Y | TO%" : "Param | CAGR5/20 | Sh5/20 | Cal | MDD | β | TO%"));
+  rows.forEach(([l, a, b], i) => {
+    const m = i === dI ? "*" : " ";
+    console.log(b2
+      ? `${(m + l).padEnd(7)} | ${f2(a.cagr, 6)}/${f2(b.cagr, 6)} | ${((b.cagr - a.cagr) * 100).toFixed(2)}pp | ${a.sharpe.toFixed(3)}/${b.sharpe.toFixed(3)} | ${(a.mdd * 100).toFixed(1)}% | ${a.tradesPerYr.toFixed(1)} | ${(a.turnover * 100).toFixed(0)}%`
+      : `${(m + l).padEnd(15)} | ${f2(a.cagr, 6)}/${f2(b.cagr, 6)} | ${a.sharpe.toFixed(3)}/${b.sharpe.toFixed(3)} | ${a.calmar.toFixed(3)} | ${(a.mdd * 100).toFixed(1)}% | ${a.avgBeta.toFixed(2)}× | ${(a.turnover * 100).toFixed(0)}%`);
   });
-  sweepDelta("11. [MA200] MA200 × Lo Dual (28%/1.6×, bear=0.50)", s1986, (i) => {
-    const base = Math.max(0, Math.min(1.60, 0.28 / sigs.sigDual[i]));
-    return (sigs.ma200[i] > 0 && data.close[i - 1] < sigs.ma200[i]) ? base * 0.50 : base;
-  });
+  const b5 = rows[dI][1], b20 = rows[dI][2];
+  let s5 = 0, m5 = 0, s20 = 0, m20 = 0;
+  for (const k of pmI) { const a = rows[k][1], b = rows[k][2]; s5 = Math.max(s5, b5.sharpe - a.sharpe); m5 = Math.max(m5, (b5.mdd - a.mdd) * 100); s20 = Math.max(s20, b20.sharpe - b.sharpe); m20 = Math.max(m20, (b20.mdd - b.mdd) * 100); }
+  console.log(`=> Gate: 5bp(${s5.toFixed(3)},${m5.toFixed(1)}pp) 20bp(${s20.toFixed(3)},${m20.toFixed(1)}pp) -> ${s5 <= 0.05 && m5 <= 10 && s20 <= 0.05 && m20 <= 10 ? "PASS" : "FAIL"}`);
 }
 
-function buildCustomKf(data, { phi = 0.98, qBase = 0.0005, qMult = 25.0, sigmaBar = 0.22, expandingBar = false, rObs = R_10 } = {}) {
-  const { N, ndxR } = data;
-  const out = new Float64Array(N);
-  let s10 = 0, sq10 = 0;
-  let kfX = Math.log(sigmaBar), kfP = 0.05;
-  let kfVal = Math.exp(kfX + 0.5 * kfP);
-  let sumZ = 0, cntZ = 0;
-
-  for (let i = 0; i < N; i++) {
-    if (i >= 10) {
-      const m10 = s10 / 10;
-      const hv10 = Math.max(0.02, Math.sqrt(Math.max(0, (sq10 - 10 * m10 * m10) / 9)) * SQRT252);
-      const z = Math.log(hv10) - BIAS_10;
-      const xBar = (expandingBar && cntZ >= 60) ? (sumZ / cntZ) : Math.log(sigmaBar);
-      const xPred = xBar + phi * (kfX - xBar);
-      let pPred = phi * phi * kfP + qBase;
-      const innov = z - xPred;
-      let S = pPred + rObs;
-      if (innov > 2.0 * Math.sqrt(S)) {
-        pPred = phi * phi * kfP + qBase * qMult;
-        S = pPred + rObs;
-      }
-      const K = pPred / S;
-      kfX = xPred + K * innov;
-      kfP = (1.0 - K) * pPred;
-      kfVal = Math.max(0.04, Math.min(2.50, Math.exp(kfX + 0.5 * kfP)));
-      sumZ += z; cntZ++;
-    }
-    out[i] = kfVal;
-    const r = ndxR[i];
-    s10 += r; sq10 += r * r;
-    if (i >= 10) { const o = ndxR[i - 10]; s10 -= o; sq10 -= o * o; }
-  }
-  return out;
+function runB1(D, S) {
+  const s86 = D.dates.findIndex(d => d >= "1986-09-25"), s90 = D.skewStartIdx, s01 = D.dates.findIndex(d => d >= "2001-01-24"), E = D.N, U = [0.08, 0.1, 0.12, 0.14, 0.16, 0.2];
+  for (const [t, w] of [["S0a 1×", 1], ["S0b 2×", 2]]) { const b = simDyn(D, s86, E, () => w, 99, 5, w); console.log(`[${t}] ${(b.cagr*100).toFixed(2)}% Sh=${b.sharpe.toFixed(3)} Cal=${b.calmar.toFixed(3)} MDD=${(b.mdd*100).toFixed(1)}%`); }
+  const mb = i => (tsm(S, i, 21) + tsm(S, i, 63) + tsm(S, i, 252)) / 3;
+  const maF = (ma, bm) => i => { const x = Math.min(1.6, 0.28 / S.sigDual[i]); return (ma[i] > 0 && D.close[i - 1] < ma[i]) ? x * bm : x; };
+  pSweep("1. S2b RK-KF", U.map(u => [`μ=${u*100}%`, ...ev(D, s86, E, (i, r) => rk(S.sigKf[i], r, u))]), 4, [2, 3, 5]);
+  pSweep("2. S2a RK-Dual", U.map(u => [`μ=${u*100}%`, ...ev(D, s86, E, (i, r) => rk(S.sigDual[i], r, u))]), 4, [2, 3, 5]);
+  pSweep("3. S2m MM-KF ±25%", [0.035, 0.04125, 0.055, 0.06875, 0.075].map(c => [`c=${c}`, ...ev(D, s86, E, i => Math.min(1.6, c / S.sigKf[i] ** 2))]), 2, [1, 3]);
+  pSweep("4a. S4 RateLo SR", [0.5, 0.65, 0.8].map(s => [`SR=${s.toFixed(2)}`, ...ev(D, s86, E, (i, r) => rlo(S.sigDual[i], r, 0.16, s))]), 1, [0, 2]);
+  pSweep("4b. S4 RateLo μ", [0.1, 0.12, 0.16, 0.2].map(u => [`μ=${u*100}%`, ...ev(D, s86, E, (i, r) => rlo(S.sigDual[i], r, u, 0.65))]), 2, [1, 3]);
+  pSweep("5a. S3a Lo1.2", [0.15, 0.2, 0.25, 0.3].map(v => [`σ=${v*100}%`, ...ev(D, s86, E, i => Math.min(1.2, v / S.sigDual[i]))]), 1, [0, 2]);
+  pSweep("5b. S3a Lo1.6", [0.21, 0.28, 0.35].map(v => [`σ=${v*100}%`, ...ev(D, s86, E, i => Math.min(1.6, v / S.sigDual[i]))]), 1, [0, 2]);
+  pSweep("5c. S3b LoKF", [0.21, 0.28, 0.35].map(v => [`σ=${v*100}%`, ...ev(D, s86, E, i => Math.min(1.6, v / S.sigKf[i]))]), 1, [0, 2]);
+  pSweep("6a. S5a TSMOM σ", [0.18, 0.24, 0.3].map(v => [`σ=${v*100}%`, ...ev(D, s86, E, i => tsm(S, i, 252) * Math.min(1.6, v / S.sigEwma[i]))]), 1, [0, 2]);
+  pSweep("6b. S5a TSMOM h", [126, 189, 252, 315].map(h => [`h=${h}d`, ...ev(D, s86, E, i => tsm(S, i, h) * Math.min(1.6, 0.24 / S.sigEwma[i]))]), 2, [1, 3]);
+  pSweep("6c. S5b MultiTS", [0.18, 0.24, 0.3].map(v => [`σ=${v*100}%`, ...ev(D, s86, E, i => mb(i) * Math.min(1.6, v / S.sigKf[i]))]), 1, [0, 2]);
+  pSweep("7a. S6a DownKF", [0.1, 0.12, 0.14, 0.16, 0.2].map(u => [`μ=${u*100}%`, ...ev(D, s86, E, (i, r) => rk(S.sigDnKf[i], r, u))]), 3, [1, 2, 4]);
+  pSweep(`7b. S6b SKEW`, [125, 130, 140, 150, 160, 999].map(t => [t === 999 ? "∞" : `>${t}`, ...ev(D, s90, E, (i, r) => rk(S.sigKf[i], r, 0.16, 0.5, (isFinite(D.skew10[i]) && D.skew10[i] > t) ? 1 : 1.6))]), 2, [1, 3]);
+  pSweep("8. MA200×Lo", [0, 0.25, 0.5, 0.75, 1].map(b => [`b=${b}`, ...ev(D, s86, E, maF(S.ma200, b))]), 2, [1, 3]);
+  pSweep("9. VXN-EMA5", [0.1, 0.12, 0.16, 0.2].map(u => [`μ=${u*100}%`, ...ev(D, s01, E, (i, r) => rk(S.sigVxnH[i], r, u))]), 2, [1, 3]);
+  pSweep("10. S1a Drift", [0.03, 0.05, 0.1, 0.15, 0.2].map(t => [`±${t}`, simDrift(D, s86, E, t, 5), simDrift(D, s86, E, t, 20)]), 1, [0, 2]);
+  pSweep("11. S1b 433", [[0.2,0.02],[0.3,0.02],[0.4,0.02],[0.3,0.05],[0.3,0.1]].map(([g, d]) => [`${g*100}/${d*100}`, sim433(D, s86, E, g, d, 5), sim433(D, s86, E, g, d, 20)]), 1, [0, 2, 3]);
 }
 
-function buildCustomDual(data, wShort, wLong) {
-  const { N, ndxR } = data;
-  const out = new Float64Array(N);
-  let sS = 0, sqS = 0, sL = 0, sqL = 0;
-  let hvS = 0.20, hvL = 0.20;
-  for (let i = 0; i < N; i++) {
-    if (i >= wShort) { const m = sS / wShort; hvS = Math.sqrt(Math.max(0, (sqS - wShort * m * m) / (wShort - 1))) * SQRT252; }
-    if (i >= wLong)  { const m = sL / wLong;  hvL = Math.sqrt(Math.max(0, (sqL - wLong * m * m) / (wLong - 1))) * SQRT252; }
-    out[i] = Math.max(hvS, hvL, 0.04);
-    const r = ndxR[i];
-    sS += r; sqS += r * r; if (i >= wShort) { const o = ndxR[i - wShort]; sS -= o; sqS -= o * o; }
-    sL += r; sqL += r * r; if (i >= wLong)  { const o = ndxR[i - wLong];  sL -= o; sqL -= o * o; }
-  }
-  return out;
-}
-
-function buildCustomMa(data, wMa) {
-  const { N, close } = data;
-  const out = new Float64Array(N);
-  let s = 0;
-  for (let i = 0; i < N; i++) {
-    if (i >= wMa) out[i] = s / wMa;
-    s += close[i];
-    if (i >= wMa) s -= close[i - wMa];
-  }
-  return out;
-}
-
-function buildCustomVxnH(data, sigDual, emaDays) {
-  const { N, vxnArr } = data;
-  const out = new Float64Array(N);
-  const alpha = 2.0 / (emaDays + 1.0);
-  let ema = NaN;
-  for (let i = 0; i < N; i++) {
-    if (i >= 1 && isFinite(vxnArr[i - 1])) {
-      ema = (emaDays <= 1 || !isFinite(ema)) ? vxnArr[i - 1] : (alpha * vxnArr[i - 1] + (1 - alpha) * ema);
-    }
-    out[i] = isFinite(ema) ? Math.max(ema, sigDual[i]) : sigDual[i];
-  }
-  return out;
-}
-
-function runBatch3(data, sigs) {
-  const s1986 = data.dates.findIndex(d => d >= "1986-09-25");
-  const s2001 = data.dates.findIndex(d => d >= "2001-01-24");
-  const end = data.N;
-
-  console.log(`=== TRACK A — BATCH 3: Estimator & Filter Internal Parameter Plateaus (NDX ${data.dates[s1986]} ~ ${data.dates[end - 1]}) ===`);
-  const evalKf = (opts) => {
-    const sk = buildCustomKf(data, opts);
-    return [
-      simDynamic(data, s1986, end, (i, rf) => rkTarget(sk[i], rf, 0.16, 0.50, 1.60), 0.15, 5),
-      simDynamic(data, s1986, end, (i, rf) => rkTarget(sk[i], rf, 0.16, 0.50, 1.60), 0.15, 20),
-    ];
-  };
-
-  // 1a. KF phi
-  printSweep("1a. [S2b] 1D KF-Smooth↑ — sweep φ (default 0.98)",
-    [0.95, 0.97, 0.98, 0.99, 0.995].map(phi => [`φ=${phi.toFixed(3)}`, ...evalKf({ phi })]),
-    2, [1, 3]);
-
-  // 1b. KF Q_base
-  printSweep("1b. [S2b] 1D KF-Smooth↑ — sweep Q_base (default 0.0005)",
-    [0.0002, 0.00035, 0.0005, 0.00075, 0.0010, 0.0020].map(qBase => [`Q=${qBase.toFixed(5)}`, ...evalKf({ qBase })]),
-    2, [1, 3]);
-
-  // 1c. KF Q_mult
-  printSweep("1c. [S2b] 1D KF-Smooth↑ — sweep Q_mult (default 25×; 1× = no crisis jump)",
-    [1, 10, 15, 25, 40, 50].map(qMult => [`Q_mult=${qMult}×`, ...evalKf({ qMult })]),
-    3, [2, 4]);
-
-  // 1d. KF X_BAR
-  const xBars = [
-    ["σ̄=15%", { sigmaBar: 0.15 }],
-    ["σ̄=18%", { sigmaBar: 0.18 }],
-    ["σ̄=22%", { sigmaBar: 0.22 }],
-    ["σ̄=26%", { sigmaBar: 0.26 }],
-    ["σ̄=30%", { sigmaBar: 0.30 }],
-    ["expanding(causal)", { sigmaBar: 0.22, expandingBar: true }],
+function runB2(D, S) {
+  const s86 = D.dates.findIndex(d => d >= "1986-09-25"), s01 = D.dates.findIndex(d => d >= "2001-01-24"), E = D.N, ds = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
+  const mb = i => (tsm(S, i, 21) + tsm(S, i, 63) + tsm(S, i, 252)) / 3;
+  const L = [
+    ["1. S2b RK-KF", s86, (i, r) => rk(S.sigKf[i], r, 0.16)], ["2. S2b-F KF-Fast", s86, (i, r) => rk(S.sigKfF[i], r, 0.16)],
+    ["3. S2a RK-Dual", s86, (i, r) => rk(S.sigDual[i], r, 0.16)], ["4. S2m MM-KF", s86, i => Math.min(1.6, 0.055 / S.sigKf[i] ** 2)],
+    ["5. S4 RateLo", s86, (i, r) => rlo(S.sigDual[i], r, 0.16, 0.65)], ["6. S3a Lo1.2", s86, i => Math.min(1.2, 0.2 / S.sigDual[i])],
+    ["7. S3a Lo1.6", s86, i => Math.min(1.6, 0.28 / S.sigDual[i])], ["8. VXN-EMA5", s01, (i, r) => rk(S.sigVxnH[i], r, 0.16)],
+    ["9. S5a TSMOM", s86, i => tsm(S, i, 252) * Math.min(1.6, 0.24 / S.sigEwma[i])], ["10. S5b MultiTS", s86, i => mb(i) * Math.min(1.6, 0.24 / S.sigKf[i])],
+    ["11. MA200×Lo", s86, i => { const b = Math.min(1.6, 0.28 / S.sigDual[i]); return (S.ma200[i] > 0 && D.close[i - 1] < S.ma200[i]) ? b * 0.5 : b; }],
   ];
-  printSweep("1d. [S2b] 1D KF-Smooth↑ — sweep X_BAR / σ̄ (default 22%)",
-    xBars.map(([lbl, opts]) => [lbl, ...evalKf(opts)]),
-    2, [1, 3, 5]);
-
-  // 1e. KF R_10 (Exact vs Live 2x diagnostic per LESSONS_LEARNED §5.2)
-  printSweep("1e. [S2b] 1D KF-Smooth↑ — diagnostic R_10 (exact 0.06218 vs live 0.12436)",
-    [
-      ["R=0.03109 (0.5×)", { rObs: R_10 * 0.5 }],
-      ["R=0.06218 (exact)", { rObs: R_10 }],
-      ["R=0.12436 (live)", { rObs: R_10 * 2.0 }],
-    ].map(([lbl, opts]) => [lbl, ...evalKf(opts)]),
-    1, [0, 2]);
-
-  // 2. Dual-HV (short x long) windows
-  const dualPairs = [
-    [10, 63], [10, 125], [10, 250],
-    [21, 63], [21, 125], [21, 250],
-    [30, 63], [30, 125], [30, 250],
-  ];
-  printSweep("2. [S2a] Rate-Kelly (Dual-HV) — sweep (short, long) windows (default 21d/125d)",
-    dualPairs.map(([ws, wl]) => {
-      const sd = buildCustomDual(data, ws, wl);
-      return [`(${ws}d, ${wl}d)`,
-        simDynamic(data, s1986, end, (i, rf) => rkTarget(sd[i], rf, 0.16, 0.50, 1.60), 0.15, 5),
-        simDynamic(data, s1986, end, (i, rf) => rkTarget(sd[i], rf, 0.16, 0.50, 1.60), 0.15, 20),
-      ];
-    }), 4, [1, 3, 5, 7]);
-
-  // 3. MA length on MA x Lo Dual
-  printSweep("3. [MA] MA × Lo Dual (28%/1.6×, bear=0.50) — sweep MA length (default 200d)",
-    [100, 150, 200, 250].map(w => {
-      const ma = buildCustomMa(data, w);
-      const fn = (i) => {
-        const base = Math.max(0, Math.min(1.60, 0.28 / sigs.sigDual[i]));
-        return (ma[i] > 0 && data.close[i - 1] < ma[i]) ? base * 0.50 : base;
-      };
-      return [`MA=${w}d`, simDynamic(data, s1986, end, fn, 0.15, 5), simDynamic(data, s1986, end, fn, 0.15, 20)];
-    }), 2, [1, 3]);
-
-  // 4. VXN-EMA days (2001-2026)
-  printSweep("4. [VXN-H] VXN-EMA-Hybrid Rate-Kelly (2001–26) — sweep EMA days (default 5d)",
-    [1, 3, 5, 7, 10].map(d => {
-      const sv = buildCustomVxnH(data, sigs.sigDual, d);
-      return [`EMA=${d}d`,
-        simDynamic(data, s2001, end, (i, rf) => rkTarget(sv[i], rf, 0.16, 0.50, 1.60), 0.15, 5),
-        simDynamic(data, s2001, end, (i, rf) => rkTarget(sv[i], rf, 0.16, 0.50, 1.60), 0.15, 20),
-      ];
-    }), 2, [1, 3]);
+  for (const [t, sI, fn] of L) pSweep(t, ds.map(d => [`δ=${d*100}%`, ...ev(D, sI, E, fn, d)]), 2, [1, 3], true);
 }
 
-const argIdx = process.argv.indexOf("--batch");
-const batch = argIdx >= 0 ? Number(process.argv[argIdx + 1]) : 1;
-const data = loadNdxVxnSkew();
-const sigs = buildSignals(data);
-
-if (batch === 1) {
-  runBatch1(data, sigs);
-} else if (batch === 2) {
-  runBatch2(data, sigs);
-} else if (batch === 3) {
-  runBatch3(data, sigs);
-} else {
-  console.error("Supported batches currently: --batch 1 | 2 | 3 (Batch 4 will be added next)");
-  process.exit(1);
+function runB3(D, S) {
+  const s86 = D.dates.findIndex(d => d >= "1986-09-25"), s01 = D.dates.findIndex(d => d >= "2001-01-24"), E = D.N;
+  const eK = o => { const sk = buildKf(S.hv10, o); return ev(D, s86, E, (i, r) => rk(sk[i], r, 0.16)); };
+  pSweep("1a. KF φ", [0.95, 0.97, 0.98, 0.99, 0.995].map(phi => [`φ=${phi}`, ...eK({ phi })]), 2, [1, 3]);
+  pSweep("1b. KF Q", [0.0002, 0.00035, 0.0005, 0.00075, 0.001, 0.002].map(qBase => [`Q=${qBase}`, ...eK({ qBase })]), 2, [1, 3]);
+  pSweep("1c. KF Qm", [1, 10, 15, 25, 40, 50].map(qMult => [`Qm=${qMult}×`, ...eK({ qMult })]), 3, [2, 4]);
+  pSweep("1d. KF σ̄", [["15%",{sigmaBar:0.15}],["18%",{sigmaBar:0.18}],["22%",{sigmaBar:0.22}],["26%",{sigmaBar:0.26}],["30%",{sigmaBar:0.3}],["exp",{sigmaBar:0.22,expBar:true}]].map(([l, o]) => [l, ...eK(o)]), 2, [1, 3, 5]);
+  pSweep("1e. KF R10", [["0.5×",{rObs:M10.R*0.5}],["exact",{rObs:M10.R}],["live2×",{rObs:M10.R*2}]].map(([l, o]) => [l, ...eK(o)]), 1, [0, 2]);
+  pSweep("2. Dual-HV", [[10,63],[10,125],[10,250],[21,63],[21,125],[21,250],[30,63],[30,125],[30,250]].map(([s, l]) => { const d = buildDual(D.ndxR, s, l); return [`${s}/${l}`, ...ev(D, s86, E, (i, r) => rk(d[i], r, 0.16))]; }), 4, [1, 3, 5, 7]);
+  pSweep("3. MA len", [100, 150, 200, 250].map(w => { const m = buildMa(D.close, w); return [`MA${w}`, ...ev(D, s86, E, i => { const b = Math.min(1.6, 0.28 / S.sigDual[i]); return (m[i] > 0 && D.close[i - 1] < m[i]) ? b * 0.5 : b; })]; }), 2, [1, 3]);
+  pSweep("4. VXN-EMA", [1, 3, 5, 7, 10].map(d => { const v = buildVxnH(D.vxnArr, S.sigDual, d); return [`E${d}`, ...ev(D, s01, E, (i, r) => rk(v[i], r, 0.16))]; }), 2, [1, 3]);
 }
+
+const b = process.argv.includes("--batch") ? Number(process.argv[process.argv.indexOf("--batch") + 1]) : 1;
+const D = loadData(), S = buildSignals(D);
+if (b === 1) runB1(D, S); else if (b === 2) runB2(D, S); else if (b === 3) runB3(D, S); else { console.error("Use --batch 1|2|3"); process.exit(1); }
