@@ -57,7 +57,12 @@ data/
   presets.json                      前端預載標的設定檔
 
 scripts/
-  update_data.py                    更新 data/ 內 NDX / ETF / ^IRX / ^VXN 資料
+  update_all.ps1                    執行完整 17 步驟本機資料更新
+  update_data.py                    更新並嵌入 NDX 資料
+  update_irx_data.py                更新 data/ 內 ^IRX 資料
+  update_vxn_data.py                更新 data/ 內 ^VXN 資料
+  update_skew_data.py               更新 data/ 內 ^SKEW 資料
+  update_ticker_data.py             更新預載標的／槓桿序列資料
   build_leveraged_etf.py            由原始 CSV 重建合成槓桿序列
   run_phase12_verify.py             Phase 1–2 回測、同β 校準與成本壓力測試
   run_cross_market_check.py         Phase 3 跨市場樣本外驗證
@@ -82,7 +87,8 @@ reports/
 
 | 資料集 | 來源 |
 |--------|------|
-| NDX／跨市場指數、QLD / TQQQ、`^IRX`、`^VXN` | Yahoo Finance（透過 `.github/workflows/update_data.yml` 與 `scripts/update_data.py` 每日自動更新至 `data/`） |
+| NDX／跨市場指數、QLD / TQQQ | Yahoo Finance（透過 `.github/workflows/update_data.yml` 與 `scripts/update_data.py`／`scripts/update_ticker_data.py` 每日更新至 `data/`） |
+| `^IRX`、`^VXN`、`^SKEW` | Yahoo Finance 與備援來源（分別由 `scripts/update_irx_data.py`、`scripts/update_vxn_data.py`、`scripts/update_skew_data.py` 更新） |
 | NDX 早期歷史資料（1985 年起） | [Investing.com](https://www.investing.com/indices/nasdaq-100-historical-data)（由 `scripts/build_leveraged_etf.py` 合併） |
 | USD M2 貨幣供給 | [FRED M2SL](https://fred.stlouisfed.org/series/M2SL)（年度資料內嵌於 `index.html`） |
 | 無風險利率 | `data/irx_history.csv`（`^IRX`，搭配早期美元貨幣市場基金利率補齊） |
@@ -94,13 +100,21 @@ reports/
 `data/` 內的每日市場資料由 GitHub Actions（`.github/workflows/update_data.yml`）自動排程更新。如需在本機手動更新或重建合成槓桿序列：
 
 ```powershell
+# 安裝／更新 17 個資料更新步驟共用的 Python 相依套件
+python -m pip install yfinance pandas requests
+
 # PowerShell（本機完整更新）
 .\update_all.ps1
 
-# 或直接執行 Python
+# 或直接執行個別 Python 更新步驟
 python scripts/update_data.py
+python scripts/update_irx_data.py
+python scripts/update_vxn_data.py
+python scripts/update_skew_data.py
 python scripts/build_leveraged_etf.py
 ```
+
+`update_all.ps1` 會執行與 `.github/workflows/update_data.yml` 相同的 17 個更新步驟，依序更新利率／波動率指數、NDX 與預載標的槓桿序列；結束後可選擇是否提交並推送 `data/` 與 `index.html`。
 
 `scripts/build_leveraged_etf.py` 會合併原始 NDX CSV 檔案、依日期去重，並以每日複利（扣除借貸成本與費用率）輸出含合成 2× / 3× 欄位的 `data/ndx_leveraged.csv`。
 
