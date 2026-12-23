@@ -3,6 +3,7 @@ name: LLM Strategy & Code Audit
 on:
   pull_request:
     branches: [ main ]
+    types: [ opened, synchronize, reopened ]
     paths:
       - '**.py'
       - '**.gs'
@@ -10,10 +11,15 @@ on:
       - '**.html'
       - '**.md'
       - 'data/schemas/**'
+      - '.github/workflows/**'
 
 permissions:
   contents: read
   pull-requests: write
+
+concurrency:
+  group: llm-audit-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   audit:
@@ -65,12 +71,54 @@ jobs:
             git diff "${DIFF_RANGE}" -- . ':!data/*.csv' ':!data/*.json' ':!ndx_strategy_report.html' ':!reports/archive/*.html'
           } > pr_diff.patch
 
-      - name: Run LLM Audit & Post PR Comment
+      - name: Run Two-Layer Audit
+        id: run_audit
+        continue-on-error: true
         env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AUDIT_MODEL: ${{ vars.AUDIT_MODEL }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          AUDIT_FALLBACK_MODEL: ${{ vars.AUDIT_FALLBACK_MODEL }}
+          AUDIT_STRICT_ON_503: ${{ vars.AUDIT_STRICT_ON_503 }}
+        run: python scripts/run_audit.py
+
+      - name: Post or update PR audit comment
+        if: always() && hashFiles('audit_report.md') != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- automated-two-layer-pr-audit -->';
+            const body = `${marker}\n${fs.readFileSync('audit_report.md', 'utf8')}`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
+      - name: Enforce audit result
+        if: steps.run_audit.outcome == 'failure'
         run: |
-          python scripts/run_audit.py
+          echo "PR audit failed. See the PR comment above for details."
+          exit 1
