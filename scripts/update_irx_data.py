@@ -3,7 +3,7 @@
 update_irx_data.py — ^IRX (13-Week US Treasury Bill Yield) History & Daily Updater
 ===================================================================================
 Maintains `data/irx_history.csv` for the Asymmetric Rate-Kelly / Volatility Targeting
-rebalancing workflow (consumed by both backtests and `scripts/gas_rebalance_signal.gs`).
+rebalancing workflows, including the backtest and live monitoring scripts.
 
 Data Sources (in priority order):
   1. Yahoo Finance (`^IRX`, 13-Week Treasury Bill Index, daily since 1960)
