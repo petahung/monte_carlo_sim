@@ -1,58 +1,257 @@
+#!/usr/bin/env python3
+"""
+Two-layer PR Audit Runner for petahung/monte_carlo_sim:
+  Layer 1: Deterministic hard checks (SSOT presence, ex-post scalar ban,
+           R_10 / KF_R_10 constant parity, security/log leak & GAS data-source guard).
+  Layer 2: Structured LLM semantic review via Gemini REST API with
+           multi-model fallback chain and exponential-backoff + jitter retries.
+"""
+
+from __future__ import annotations
+
 import json
 import os
 import random
 import re
+import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-MAX_DIFF_CHARS = 30000
-MAX_SPEC_CHARS = 40000
+SSOT_FILES = [
+    "STRATEGY_BENCHMARK_SPEC.md",
+    "ARCHITECTURE_SPEC.md",
+    "reports/LESSONS_LEARNED.md",
+]
+
+LIVE_FILES = [
+    "index.html",
+    "gas/BetaMonitor.gs",
+]
+
+MAX_DIFF_CHARS = 40_000
+MAX_SPEC_CHARS = 60_000
 RETRYABLE_CODES = {429, 500, 502, 503, 504}
 DEFAULT_FALLBACK_MODELS = ["gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
 
+# Exact theoretical R_10 = 0.25 * psi_1(4.5)
+EXACT_R10 = 0.06218128
+R10_TOL = 1e-6
 
-def read_file(path: str, limit: int) -> str:
+DIFF_EXCLUDES = [
+    ":!data/*.csv",
+    ":!data/*.json",
+    ":!ndx_strategy_report.html",
+    ":!reports/archive/*.html",
+]
+
+
+def run_git(args: list[str]) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    return result.stdout
+
+
+def get_pr_diff() -> str:
+    patch_file = Path("pr_diff.patch")
+    if patch_file.is_file():
+        return patch_file.read_text(encoding="utf-8", errors="replace")
+
+    base_ref = os.getenv("GITHUB_BASE_REF", "main")
+    diff = run_git(["diff", f"origin/{base_ref}...HEAD", "--", ".", *DIFF_EXCLUDES])
+    if not diff.strip():
+        diff = run_git(["diff", "HEAD~1...HEAD", "--", ".", *DIFF_EXCLUDES])
+    return diff
+
+
+def extract_added_lines_by_file(diff: str) -> dict[str, list[tuple[int, str]]]:
+    """Return {filepath: [(approx_new_lineno, line_text), ...]} for '+' lines."""
+    added: dict[str, list[tuple[int, str]]] = {}
+    current_file: str | None = None
+    lineno = 0
+
+    for raw in diff.splitlines():
+        if raw.startswith("+++ b/"):
+            current_file = raw[6:].strip()
+            added.setdefault(current_file, [])
+        elif raw.startswith("+++ "):
+            current_file = None
+        elif raw.startswith("@@ "):
+            match = re.search(r"\+(\d+)", raw)
+            if match:
+                lineno = int(match.group(1))
+        elif current_file and raw.startswith("+") and not raw.startswith("+++"):
+            added[current_file].append((lineno, raw[1:]))
+            lineno += 1
+        elif not raw.startswith("-"):
+            lineno += 1
+
+    return added
+
+
+def run_deterministic_checks(diff: str) -> tuple[list[str], list[str]]:
+    """Return (blockers, warnings)."""
+    blockers: list[str] = []
+    warnings: list[str] = []
+
+    # 1. SSOT existence & non-empty check
+    for rel_path in SSOT_FILES:
+        p = Path(rel_path)
+        if not p.is_file() or not p.read_text(encoding="utf-8", errors="replace").strip():
+            blockers.append(f"[SSOT_MISSING] Required spec file missing or empty: `{rel_path}`")
+
+    added_by_file = extract_added_lines_by_file(diff)
+
+    # 2. Ex-post scalar ban in live production files (index.html, gas/BetaMonitor.gs)
+    scalar_pat = re.compile(r"\b1\.113\b")
+    csv_row_pat = re.compile(r"^\d{4}-\d{2}-\d{2},")
+    allow_comment_pat = re.compile(
+        r"(removed|banned|diagnostic|evaluation-only|移除|禁止|同Beta)",
+        re.I,
+    )
+    for live_path in LIVE_FILES:
+        for lineno, text in added_by_file.get(live_path, []):
+            stripped = text.strip()
+            if csv_row_pat.match(stripped):
+                continue
+            if scalar_pat.search(text):
+                if (stripped.startswith("//") or stripped.startswith("*")) and allow_comment_pat.search(text):
+                    continue
+                if allow_comment_pat.search(text) and "//" in text and text.index("//") < text.index("1.113"):
+                    continue
+                blockers.append(
+                    f"[EX_POST_SCALAR] Found `1.113` in live file `{live_path}:{lineno}`: `{stripped[:120]}`"
+                )
+
+    # 3. R_10 / KF_R_10 constant parity check across live files
+    r10_pat = re.compile(r"\b(?:KF_)?R_10\b\s*[:=]\s*([0-9]*\.?[0-9]+)")
+    for live_path in LIVE_FILES:
+        p = Path(live_path)
+        if not p.is_file():
+            continue
+        content = p.read_text(encoding="utf-8", errors="replace")
+        for m in r10_pat.finditer(content):
+            val = float(m.group(1))
+            if abs(val - EXACT_R10) > R10_TOL:
+                lineno = content[: m.start()].count("\n") + 1
+                warnings.append(
+                    f"[R10_PARITY] `{live_path}:{lineno}` has `{m.group(0).strip()}` (exact expected: `{EXACT_R10}`)."
+                )
+
+    # 4. Security, GAS Script Properties logging & GAS direct Yahoo Finance guard
+    secret_pat = re.compile(
+        r"(AIza[0-9A-Za-z\-_]{35}|ghp_[0-9A-Za-z]{36}|xox[baprs]-[0-9A-Za-z\-]{10,}|"
+        r"(?:BOT_TOKEN|LineAccessToken|WIDGET_TOKEN|WidgetToken|STOCKERX_FOLDER_ID|StockerXFolderID|FOLDER_ID)\s*[:=]\s*['\"][^'\"]{12,}['\"]|"
+        r"WEBHOOK_URL\s*[:=]\s*['\"]https?://[^'\"]{12,}['\"])",
+        re.I,
+    )
+    prop_log_pat = re.compile(
+        r"(Logger\.log|console\.(log|info|warn|error))\s*\(.*(getProperty|getProperties|getScriptProperties)",
+        re.I,
+    )
+    yahoo_pat = re.compile(r"query[12]\.finance\.yahoo\.com", re.I)
+
+    for filepath, lines in added_by_file.items():
+        is_gas = filepath.startswith("gas/") or filepath.endswith(".gs")
+        for lineno, text in lines:
+            if secret_pat.search(text):
+                blockers.append(
+                    f"[SECURITY_SECRET] Possible hardcoded secret in `{filepath}:{lineno}`."
+                )
+            if is_gas and prop_log_pat.search(text):
+                blockers.append(
+                    f"[SECURITY_LOG_LEAK] Potential Script Properties logging in `{filepath}:{lineno}`."
+                )
+            if is_gas and yahoo_pat.search(text):
+                blockers.append(
+                    f"[GAS_DATA_SOURCE] Direct Yahoo Finance fetch in GAS `{filepath}:{lineno}` (must read GitHub `data/` only)."
+                )
+
+    return blockers, warnings
+
+
+def read_spec_truncated(path: str, limit: int = MAX_SPEC_CHARS) -> str:
     p = Path(path)
-    if not p.exists():
+    if not p.is_file():
         return f"[MISSING: {path}]"
     text = p.read_text(encoding="utf-8", errors="replace")
-    return text[:limit] + ("\n...[truncated]" if len(text) > limit else "")
+    if len(text) > limit:
+        return text[:limit] + f"\n\n...[TRUNCATED {len(text) - limit} chars]"
+    return text
 
 
-def build_prompt() -> str:
-    diff = read_file("pr_diff.patch", MAX_DIFF_CHARS)
-    bench = read_file("STRATEGY_BENCHMARK_SPEC.md", MAX_SPEC_CHARS)
-    arch = read_file("ARCHITECTURE_SPEC.md", MAX_SPEC_CHARS)
-    lessons = read_file("reports/LESSONS_LEARNED.md", MAX_SPEC_CHARS)
+def build_prompt(diff: str, blockers: list[str], warnings: list[str]) -> str:
+    bench = read_spec_truncated("STRATEGY_BENCHMARK_SPEC.md")
+    arch = read_spec_truncated("ARCHITECTURE_SPEC.md")
+    lessons = read_spec_truncated("reports/LESSONS_LEARNED.md")
+    diff_trimmed = diff[:MAX_DIFF_CHARS]
+    if len(diff) > MAX_DIFF_CHARS:
+        diff_trimmed += f"\n\n...[TRUNCATED {len(diff) - MAX_DIFF_CHARS} chars]"
 
-    return f"""你是嚴格的量化研究與系統架構審查員。請根據以下三份核心規格與本次 PR diff 進行對抗式核察。
+    det_summary = (
+        f"Deterministic Blockers: {len(blockers)}\n"
+        + ("\n".join(f"- {b}" for b in blockers) if blockers else "- None")
+        + f"\nDeterministic Warnings: {len(warnings)}\n"
+        + ("\n".join(f"- {w}" for w in warnings) if warnings else "- None")
+    )
 
-## 核心防呆檢查清單
-1. **零前視偏誤**：第 t 日訊號/調倉是否只使用截至 t-1 收盤資料？有無跨區塊或未來資訊外洩？
-2. **量化歸因完整性**：若 PR 宣稱某策略或估計器勝出，是否包含：
+    return f"""你是 `petahung/monte_carlo_sim` 的嚴格量化研究與系統架構審查員。請以**繁體中文**根據以下三份 SSOT 核心規格、Layer 1 靜態檢查摘要與本次 PR diff 進行對抗式核察。
+
+## 核心防呆檢查清單（請逐項標記 `PASS` / `WARN` / `BLOCK` / `N/A`）
+1. **[CAUSALITY] 零前視偏誤**：第 `t` 日訊號、波動率、`^IRX`、`^VXN` 與調倉是否嚴格只使用截至 `t-1` 收盤資料？蒙地卡羅路徑是否避免跨區塊邊界洩漏？
+2. **[NO_EX_POST] 禁止事後常數入正式端**：是否將全樣本校準常數（如 `×1.113`）或事後調整權重寫入 `index.html` 或 `gas/BetaMonitor.gs`？
+3. **[COST_AND_ATTRIBUTION] 量化歸因完整性**：若 PR 宣稱某策略或估計器勝出或比較策略，是否包含：
    - 同平均有效 Beta 對照（Same-Beta Matching）
-   - 5–20 bps 單邊成本壓力測試
+   - `5–20 bps` 單邊交易成本壓力測試（及適用時的台灣稅費／延遲執行揭露）
    - MC 配對勝率（不只給邊際分位數）
-   - 正確區分 QLIKE（預測精度）與保守包絡線差異（如 Dual-HV）
-3. **GAS / 安全紅線**：
+   - 正確區分 QLIKE（預測精度）與保守包絡線差異（如 `Dual-HV`）
+4. **[SSOT_SYNC] SSOT 文件同步**：若本次 PR 修改策略狀態、參數、實驗結論或維運資安規範，是否同步更新對應 SSOT 文件且無跨章節矛盾？
+5. **[FRONT_END_DISCLOSURE] 前端模擬揭露**：若修改 `index.html` 模擬輸出或圖表，是否影響隨機種子可重現性、水下期右設限計算或箱形圖離群點揭露？
+6. **[GAS_SECURITY] GAS 與架構安全紅線**：
    - `.gs` 檔案是否出現明文 Token / Webhook / `FOLDER_ID`（必須改用 `PropertiesService.getScriptProperties()`）
+   - 是否以 `Logger.log` / `console.log` 印出 `Script Properties` 明文值
    - GAS 是否違規直連 Yahoo Finance（應單一讀取 GitHub `data/`）
    - `doGet()` 是否外洩總資產金額或持股股數
-   - `syncPortfolioFromDrive_()` 是否具備去重（`FILE_ID` / 時間戳）與解析失敗防覆寫機制
-4. **法遵與公開邊界**：公開端（GitHub Pages）是否混入個人持倉或付費/廣告牆訊號邏輯？
+   - `syncPortfolioFromDrive_()` 是否具備 `FILE_ID` 去重與解析失敗防覆寫機制
+7. **[COMPLIANCE_BOUNDARY] 法遵與公開邊界**：公開端（GitHub Pages）是否混入個人持倉或付費／廣告牆訊號邏輯，破壞 GitHub(公開) / GAS(私有) 邊界？
 
-## 輸出格式（嚴格遵守，簡潔直接）
+## 輸出格式（嚴格遵守，簡潔直接，第一行必須為結論）
 - **結論**：`PASS` 或 `FAIL`
-- **關鍵問題**：列出檔案與行號、違反項目、風險說明（無則填「無」）
-- **建議追加至 `reports/LESSONS_LEARNED.md` 的條目**（若本 PR 無新實驗或策略淘汰則填「無」）
+
+| 檢查項 | 狀態 | 證據（引用檔案與行號） |
+| :--- | :---: | :--- |
+| `[CAUSALITY]` | ... | ... |
+| `[NO_EX_POST]` | ... | ... |
+| `[COST_AND_ATTRIBUTION]` | ... | ... |
+| `[SSOT_SYNC]` | ... | ... |
+| `[FRONT_END_DISCLOSURE]` | ... | ... |
+| `[GAS_SECURITY]` | ... | ... |
+| `[COMPLIANCE_BOUNDARY]` | ... | ... |
+
+### 關鍵問題（Blockers）
+- 列出檔案與行號、違反項目、風險說明（無則填「無」）
+
+### 建議（Suggestions）
+- 簡短具體的改善建議（無則填「無」）
+
+### 建議追加至 `reports/LESSONS_LEARNED.md` 的條目
+- 若本 PR 無新實驗或策略淘汰則填「無」
 
 ---
+## LAYER 1 DETERMINISTIC CHECK SUMMARY
+{det_summary}
+
 ## PR Diff
 ```diff
-{diff}
+{diff_trimmed}
 ```
 
 ## ARCHITECTURE_SPEC.md
@@ -67,15 +266,18 @@ def build_prompt() -> str:
 
 
 def call_gemini(prompt: str) -> str:
-    api_key = os.environ.get("GEMINI_API_KEY")
-    primary_model = (os.environ.get("AUDIT_MODEL") or "").strip()
+    api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        raise ValueError("Missing GEMINI_API_KEY environment variable.")
+
+    primary_model = (os.environ.get("AUDIT_MODEL") or os.environ.get("GEMINI_MODEL") or "").strip()
     if not primary_model:
         raise ValueError("請先設定 Repository Variable: AUDIT_MODEL")
 
     # 支援逗號分隔 AUDIT_FALLBACK_MODEL，並內建預設備援鏈（去重保序）
     raw_fb = os.environ.get("AUDIT_FALLBACK_MODEL", "")
     fb_list = [m.strip() for m in raw_fb.split(",") if m.strip()]
-    models = []
+    models: list[str] = []
     for m in [primary_model] + fb_list + DEFAULT_FALLBACK_MODELS:
         if m and m not in models:
             models.append(m)
@@ -105,7 +307,13 @@ def call_gemini(prompt: str) -> str:
             try:
                 with urllib.request.urlopen(req, timeout=180) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
-                text = data["candidates"][0]["content"]["parts"][0]["text"]
+                candidates = data.get("candidates") or []
+                if not candidates:
+                    raise RuntimeError(f"Empty Gemini response: {str(data)[:300]}")
+                parts = candidates[0].get("content", {}).get("parts", [])
+                text = "".join(p.get("text", "") for p in parts).strip()
+                if not text:
+                    raise RuntimeError(f"Empty text in Gemini response: {str(data)[:300]}")
                 if model != primary_model:
                     text = f"> ℹ️ 主模型 `{primary_model}` {fallback_reason}，已自動切換備援模型 `{model}` 完成核察。\n\n{text}"
                 return text
@@ -159,26 +367,6 @@ def call_gemini(prompt: str) -> str:
     raise RuntimeError(f"All Gemini models failed. Last error: {last_error}")
 
 
-def post_pr_comment(body: str) -> None:
-    repo = os.environ["GITHUB_REPO"]
-    pr_num = os.environ["PR_NUMBER"]
-    token = os.environ["GITHUB_TOKEN"]
-    url = f"https://api.github.com/repos/{repo}/issues/{pr_num}/comments"
-    payload = {"body": f"### 🤖 自動 LLM 核察報告\n\n{body}"}
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        resp.read()
-
-
 def is_audit_fail(report: str) -> bool:
     """Return True when the first line-anchored LLM audit verdict is FAIL."""
     match = re.search(
@@ -189,11 +377,57 @@ def is_audit_fail(report: str) -> bool:
     return bool(match and match.group(1).upper() == "FAIL")
 
 
-if __name__ == "__main__":
-    report = call_gemini(build_prompt())
-    post_pr_comment(report)
-    print(report)
-    if is_audit_fail(report):
-        print("\nLLM audit verdict is FAIL. Exiting with status 1.", file=sys.stderr)
-        sys.exit(1)
+def main() -> int:
+    diff = get_pr_diff()
+    if not diff.strip():
+        print("No diff detected; skipping audit.")
+        return 0
 
+    blockers, warnings = run_deterministic_checks(diff)
+
+    report_lines = ["### 🤖 自動 LLM 核察報告", ""]
+    report_lines.append("#### Layer 1: Deterministic Checks")
+    if blockers:
+        report_lines.append("**Blockers:**")
+        report_lines.extend(f"- {b}" for b in blockers)
+    else:
+        report_lines.append("- Blockers: None")
+
+    if warnings:
+        report_lines.append("\n**Warnings:**")
+        report_lines.extend(f"- {w}" for w in warnings)
+    else:
+        report_lines.append("- Warnings: None")
+
+    llm_failed = False
+    skip_llm = os.getenv("SKIP_LLM_AUDIT", "false").lower() == "true"
+
+    if skip_llm:
+        report_lines.append("\n#### Layer 2: LLM Semantic Review\n- Skipped (`SKIP_LLM_AUDIT=true`).")
+    elif not os.getenv("GEMINI_API_KEY", "").strip():
+        report_lines.append("\n#### Layer 2: LLM Semantic Review\n- Skipped (`GEMINI_API_KEY` not configured).")
+    else:
+        prompt = build_prompt(diff, blockers, warnings)
+        try:
+            llm_text = call_gemini(prompt)
+            report_lines.append("\n#### Layer 2: LLM Semantic Review\n")
+            report_lines.append(llm_text)
+            llm_failed = is_audit_fail(llm_text)
+        except Exception as e:
+            report_lines.append(f"\n#### Layer 2: LLM Semantic Review\n- Error calling Gemini API: `{e}`")
+            llm_failed = True
+
+    report = "\n".join(report_lines) + "\n"
+    Path("audit_report.md").write_text(report, encoding="utf-8")
+    print(report)
+
+    if blockers or llm_failed:
+        print("\n[run_audit] Audit FAILED (Layer 1 blockers or Layer 2 FAIL).", file=sys.stderr)
+        return 1
+
+    print("\n[run_audit] Audit PASSED.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
