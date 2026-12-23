@@ -95,7 +95,7 @@ def chi2_log_std_moments(window: int) -> Tuple[float, float]:
     """
     a = 0.5 * (window - 1)
     bias = 0.5 * (_digamma(a) - math.log(a))
-    var = 0.5 * _trigamma(a)
+    var = 0.25 * _trigamma(a)
     return bias, var
 
 

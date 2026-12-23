@@ -17,7 +17,7 @@ const MARKET_CSV_URL = "https://raw.githubusercontent.com/petahung/monte_carlo_s
 
 const KF_CONST = Object.freeze({
   BIAS_10: -0.05760323520651889, // 0.5 * (digamma(4.5) - ln(4.5))
-  R_10:     0.12436255151734016, // 0.5 * trigamma(4.5)
+  R_10:     0.06218127575867008, // 0.25 * trigamma(4.5) — exact Var[ln(HV10)]
   PHI:      0.98,
   Q_BASE:   0.0005,
   Q_MULT:   25.0,
