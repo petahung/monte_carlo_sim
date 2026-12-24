@@ -5048,6 +5048,7 @@ function runFullHistoricalBacktest(p) {
   const { alloc, initVal, cashReinvest, rebal } = p;
   const { N, dates, ndxR, rfD, rfAnnLag, ndx2lR, ndx3lR, hv21Lag, hv125Lag, kfSmoothSbLag, ma200AboveLag } = D;
   const startIdx = classicHistStartIndex(dates, _clsHistPeriod);
+  if (startIdx < 0 || N - startIdx < 10) return null;
   const len = N - startIdx;
   const yrs = len / 252;
   const tgtBeta = alloc[0]*1 + alloc[1]*2 + alloc[2]*3;
@@ -6651,14 +6652,17 @@ const CLASSIC_PRESETS = [
 
 let _clsRanForDataSig = null;
 let _clsHistPeriod = 'max';
+let _clsResults = null;
 
 function classicHistStartIndex(dates, period) {
+  if (!dates?.length) return -1;
   if (period === 'max') return dates.length > 250 ? 125 : 0;
-  const cutoff = new Date();
+  const minStart = dates.length > 250 ? 125 : 0;
+  const cutoff = new Date(`${dates[dates.length - 1]}T00:00:00Z`);
   cutoff.setUTCFullYear(cutoff.getUTCFullYear() - period);
   const cutoffDate = cutoff.toISOString().slice(0, 10);
   const idx = dates.findIndex(date => date >= cutoffDate);
-  return idx < 0 ? 0 : idx;
+  return idx < 0 ? -1 : Math.max(idx, minStart);
 }
 
 function _classicDataSig() {
@@ -6668,6 +6672,7 @@ function _classicDataSig() {
 
 function invalidateClassicTab() {
   _clsRanForDataSig = null;
+  _clsResults = null;
   renderClassicTags();
   const tabEl = document.getElementById('tab-cls');
   if (tabEl && tabEl.classList.contains('act') && D) {
@@ -6780,6 +6785,7 @@ async function doClassicRun() {
     }
 
     _clsRanForDataSig = _classicDataSig();
+    _clsResults = all;
     renderClassicTable(all);
     drawClassicFan(all);
     drawClassicBoxPlots(all);
@@ -6802,12 +6808,12 @@ function renderClassicTable(all) {
     { n:'需預判／設定參數',     fn:x=>x.preset.metaParams || '—', wrap:true },
     { n:'追蹤訊號',            fn:x=>x.preset.metaTracks || '—', wrap:true },
     { n:'防範錯誤／機制',       fn:x=>x.preset.metaGuards || '—', wrap:true },
-    { n:'歷史 CAGR',           fn:x=>x.hist ? fp(x.hist.cagr, 2) : '—' },
-    { n:'歷史 Sharpe',         fn:x=>x.hist ? f2(x.hist.sharpe, 3) : '—' },
-    { n:'歷史 Calmar',         fn:x=>x.hist ? f2(x.hist.calmar, 3) : '—' },
-    { n:'歷史 MDD',            fn:x=>x.hist ? fp(x.hist.mdd, 1) : '—' },
-    { n:'歷史平均 Beta',        fn:x=>x.hist ? f2(x.hist.avgBeta, 2) : '—' },
-    { n:'歷史年調倉次數',       fn:x=>x.hist ? f2(x.hist.tradesPerYr, 1)+'次/年' : '—' },
+    { key:'hist-cagr', n:'歷史 CAGR',           fn:x=>x.hist ? fp(x.hist.cagr, 2) : '—' },
+    { key:'hist-sharpe', n:'歷史 Sharpe',         fn:x=>x.hist ? f2(x.hist.sharpe, 3) : '—' },
+    { key:'hist-calmar', n:'歷史 Calmar',         fn:x=>x.hist ? f2(x.hist.calmar, 3) : '—' },
+    { key:'hist-mdd', n:'歷史 MDD',            fn:x=>x.hist ? fp(x.hist.mdd, 1) : '—' },
+    { key:'hist-beta', n:'歷史平均 Beta',        fn:x=>x.hist ? f2(x.hist.avgBeta, 2) : '—' },
+    { key:'hist-trades', n:'歷史年調倉次數',       fn:x=>x.hist ? f2(x.hist.tradesPerYr, 1)+'次/年' : '—' },
     { n:'MC 存活率',           fn:x=>fp(x.res.survRate*100,1), cls:x=>x.res.survRate>=0.9?'ok':x.res.survRate>=0.7?'warn':'err' },
     { n:'MC CAGR P5（保底）',  fn:x=>fp(pct(cagrOf(x.res, x.p), 5)) },
     { n:'MC CAGR 中位 (P50)',  fn:x=>fp(pct(cagrOf(x.res, x.p), 50)) },
@@ -6825,7 +6831,7 @@ function renderClassicTable(all) {
   let html = `<div class="tbl-wrap" style="margin-bottom:12px"><table>
     <thead><tr><th style="white-space:nowrap">指標</th>${all.map(x=>`<th style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:rgb(${x.preset.rgb});margin-right:4px"></span>${_escHtml(x.preset.short)}</th>`).join('')}</tr></thead><tbody>`;
   for (const m of METRICS) {
-    html += `<tr><td style="white-space:nowrap;vertical-align:top">${m.n}</td>`;
+    html += `<tr${m.key ? ` data-metric="${m.key}"` : ''}><td style="white-space:nowrap;vertical-align:top">${m.n}</td>`;
     for (const x of all) {
       const v = m.fn(x);
       const cls = m.cls ? m.cls(x) : '';
@@ -6838,6 +6844,24 @@ function renderClassicTable(all) {
   }
   html += '</tbody></table></div>';
   document.getElementById('cls-results').innerHTML = html;
+}
+
+function updateClassicHistTable(all) {
+  const metrics = {
+    'hist-cagr': x => x.hist ? fp(x.hist.cagr, 2) : '—',
+    'hist-sharpe': x => x.hist ? f2(x.hist.sharpe, 3) : '—',
+    'hist-calmar': x => x.hist ? f2(x.hist.calmar, 3) : '—',
+    'hist-mdd': x => x.hist ? fp(x.hist.mdd, 1) : '—',
+    'hist-beta': x => x.hist ? f2(x.hist.avgBeta, 2) : '—',
+    'hist-trades': x => x.hist ? f2(x.hist.tradesPerYr, 1) + '次/年' : '—',
+  };
+  for (const [key, format] of Object.entries(metrics)) {
+    const row = document.querySelector(`#cls-results tr[data-metric="${key}"]`);
+    if (!row) continue;
+    all.forEach((result, index) => {
+      if (row.cells[index + 1]) row.cells[index + 1].textContent = format(result);
+    });
+  }
 }
 
 function drawClassicFan(all) {
@@ -7284,9 +7308,15 @@ function drawClassicHistCharts(all) {
   const valid = all.filter(x => x.hist && x.hist.ptDates.length > 1);
   if (!valid.length || typeof Chart === 'undefined') return;
 
+  const existingCharts = document.getElementById('cls-hist-charts');
+  const scale = document.getElementById('cls-hist-scale')?.value || 'logarithmic';
+  const eqHidden = existingCharts ? window._clsHistEqHidden : null;
+  const betaHidden = existingCharts ? window._clsHistBetaHidden : null;
+  existingCharts?.remove();
   window._clsHistZoomRange = null;
   const h0 = valid[0].hist;
   const wrap = document.createElement('div');
+  wrap.id = 'cls-hist-charts';
   wrap.innerHTML =
     `<div class="chart-box">` +
       `<div class="chart-header" style="flex-wrap:wrap;gap:6px">` +
@@ -7315,8 +7345,9 @@ function drawClassicHistCharts(all) {
   document.getElementById('cls-results').appendChild(wrap);
 
   window._clsHistAll        = valid;
-  window._clsHistEqHidden   = new Set();
-  window._clsHistBetaHidden = new Set();
+  window._clsHistEqHidden   = eqHidden || new Set();
+  window._clsHistBetaHidden = betaHidden || new Set();
+  document.getElementById('cls-hist-scale').value = scale;
   syncClassicHistRangeButtons(String(_clsHistPeriod));
   setTimeout(() => {
     redrawClassicHistEq();
@@ -7351,12 +7382,32 @@ function syncClassicHistZoom(source) {
     chart.options.scales.x.max = range.max;
     chart.update('none');
   });
+  syncClassicHistRangeButtons(null);
 }
 
 function setClassicHistRange(years) {
+  if (!D || !['max', 1, 3, 5].includes(years) || !_clsResults?.length ||
+      _clsRanForDataSig !== _classicDataSig()) return;
+  const startIdx = classicHistStartIndex(D.dates, years);
+  if (startIdx < 0 || D.N - startIdx < 10) {
+    alert('所選期間沒有足夠的歷史資料可供回測。');
+    return;
+  }
+
+  const previousPeriod = _clsHistPeriod;
   _clsHistPeriod = years;
+  const updated = _clsResults.map(result => ({
+    ...result,
+    hist: runFullHistoricalBacktest(result.p),
+  }));
+  if (!updated.some(result => result.hist?.ptDates.length > 1)) {
+    _clsHistPeriod = previousPeriod;
+    return;
+  }
+  _clsResults = updated;
   syncClassicHistRangeButtons(String(years));
-  doClassicRun();
+  updateClassicHistTable(updated);
+  drawClassicHistCharts(updated);
 }
 
 function redrawClassicHistBeta() {
