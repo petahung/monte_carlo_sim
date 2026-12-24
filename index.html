@@ -6653,6 +6653,7 @@ const CLASSIC_PRESETS = [
 let _clsRanForDataSig = null;
 let _clsHistPeriod = 'max';
 let _clsResults = null;
+let _clsHistRedrawTimer = null;
 
 function classicHistStartIndex(dates, period) {
   if (!dates?.length) return -1;
@@ -7326,6 +7327,8 @@ function setClassicMddView(mode) {
 }
 
 function drawClassicHistCharts(all) {
+  clearTimeout(_clsHistRedrawTimer);
+  _clsHistRedrawTimer = null;
   const valid = all.filter(x => x.hist && x.hist.ptDates.length > 1);
   if (!valid.length || typeof Chart === 'undefined') return;
 
@@ -7371,7 +7374,8 @@ function drawClassicHistCharts(all) {
   window._clsHistBetaHidden = betaHidden || new Set();
   document.getElementById('cls-hist-scale').value = scale;
   updateClassicHistRangeUi(valid);
-  setTimeout(() => {
+  _clsHistRedrawTimer = setTimeout(() => {
+    _clsHistRedrawTimer = null;
     redrawClassicHistEq();
     redrawClassicHistBeta();
   }, 60);
