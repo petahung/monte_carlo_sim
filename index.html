@@ -6665,6 +6665,19 @@ function classicHistStartIndex(dates, period) {
   return idx < 0 ? -1 : Math.max(idx, minStart);
 }
 
+function classicHistRangeIsExact(dates, period) {
+  if (period === 'max') return !!dates?.length;
+  if (!dates?.length) return false;
+  const cutoff = new Date(`${dates[dates.length - 1]}T00:00:00Z`);
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - period);
+  const cutoffDate = cutoff.toISOString().slice(0, 10);
+  const requestedStart = dates.findIndex(date => date >= cutoffDate);
+  const minStart = dates.length > 250 ? 125 : 0;
+  return cutoffDate >= dates[0] &&
+    requestedStart >= 0 &&
+    requestedStart >= minStart;
+}
+
 function _classicDataSig() {
   if (!D) return null;
   return `${ASSET_META.base}|${D.dates[0]}|${D.dates[D.N-1]}|${D.N}`;
@@ -6844,22 +6857,30 @@ function renderClassicTable(all) {
   }
   html += '</tbody></table></div>';
   document.getElementById('cls-results').innerHTML = html;
+  updateClassicHistTable(all);
 }
 
 function updateClassicHistTable(all) {
   const metrics = {
-    'hist-cagr': x => x.hist ? fp(x.hist.cagr, 2) : '—',
-    'hist-sharpe': x => x.hist ? f2(x.hist.sharpe, 3) : '—',
-    'hist-calmar': x => x.hist ? f2(x.hist.calmar, 3) : '—',
-    'hist-mdd': x => x.hist ? fp(x.hist.mdd, 1) : '—',
-    'hist-beta': x => x.hist ? f2(x.hist.avgBeta, 2) : '—',
-    'hist-trades': x => x.hist ? f2(x.hist.tradesPerYr, 1) + '次/年' : '—',
+    'hist-cagr': { label: '歷史 CAGR', format: x => x.hist ? fp(x.hist.cagr, 2) : '—' },
+    'hist-sharpe': { label: '歷史 Sharpe', format: x => x.hist ? f2(x.hist.sharpe, 3) : '—' },
+    'hist-calmar': { label: '歷史 Calmar', format: x => x.hist ? f2(x.hist.calmar, 3) : '—' },
+    'hist-mdd': { label: '歷史 MDD', format: x => x.hist ? fp(x.hist.mdd, 1) : '—' },
+    'hist-beta': { label: '歷史平均 Beta', format: x => x.hist ? f2(x.hist.avgBeta, 2) : '—' },
+    'hist-trades': { label: '歷史年調倉次數', format: x => x.hist ? f2(x.hist.tradesPerYr, 1) + '次/年' : '—' },
   };
-  for (const [key, format] of Object.entries(metrics)) {
+  const firstHist = all.find(result => result.hist)?.hist;
+  const periodLabel = _clsHistPeriod === 'max'
+    ? `MAX${D?.N > 250 ? '（暖機 125 日）' : ''}`
+    : `${_clsHistPeriod}Y`;
+  const effectiveRange = firstHist ? `${firstHist.startDate} ~ ${firstHist.endDate}` : '無可用資料';
+  const rangeLabel = `${periodLabel}｜實際 ${effectiveRange}`;
+  for (const [key, metric] of Object.entries(metrics)) {
     const row = document.querySelector(`#cls-results tr[data-metric="${key}"]`);
     if (!row) continue;
+    row.cells[0].textContent = `${metric.label}（${rangeLabel}）`;
     all.forEach((result, index) => {
-      if (row.cells[index + 1]) row.cells[index + 1].textContent = format(result);
+      if (row.cells[index + 1]) row.cells[index + 1].textContent = metric.format(result);
     });
   }
 }
@@ -7332,6 +7353,7 @@ function drawClassicHistCharts(all) {
         `<button class="btn-sm cls-hist-range-btn" data-range="5" onclick="setClassicHistRange(5)">5Y</button>` +
         `<button class="btn-sm cls-hist-range-btn" data-range="max" onclick="setClassicHistRange('max')">MAX</button>` +
       `</div>` +
+      `<div id="cls-hist-range-note" style="font-size:0.7rem;color:var(--text-muted);margin:-4px 0 8px"></div>` +
       `<div class="cls-legend" id="cls-hist-eq-leg"></div>` +
       `<div class="cls-chart-wrap"><canvas id="cls-hist-eq"></canvas></div>` +
     `</div>` +
@@ -7348,7 +7370,7 @@ function drawClassicHistCharts(all) {
   window._clsHistEqHidden   = eqHidden || new Set();
   window._clsHistBetaHidden = betaHidden || new Set();
   document.getElementById('cls-hist-scale').value = scale;
-  syncClassicHistRangeButtons(String(_clsHistPeriod));
+  updateClassicHistRangeUi(valid);
   setTimeout(() => {
     redrawClassicHistEq();
     redrawClassicHistBeta();
@@ -7371,6 +7393,25 @@ function syncClassicHistRangeButtons(range) {
   document.querySelectorAll('.cls-hist-range-btn').forEach(button => {
     button.classList.toggle('btn-active', button.dataset.range === range);
   });
+}
+
+function updateClassicHistRangeUi(valid) {
+  const dates = D?.dates || [];
+  const exact = classicHistRangeIsExact(dates, _clsHistPeriod);
+  syncClassicHistRangeButtons(exact ? String(_clsHistPeriod) : null);
+  const note = document.getElementById('cls-hist-range-note');
+  const hist = valid.find(result => result.hist)?.hist;
+  if (!note || !hist) return;
+  let reason = '';
+  if (!exact) {
+    const cutoff = new Date(`${dates[dates.length - 1]}T00:00:00Z`);
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() - _clsHistPeriod);
+    const requestedStart = dates.findIndex(date => date >= cutoff.toISOString().slice(0, 10));
+    reason = requestedStart < 0 || cutoff.toISOString().slice(0, 10) < dates[0]
+      ? '（資料不足以涵蓋完整所選年數）'
+      : '（受 125 日暖機限制，期間未涵蓋完整所選年數）';
+  }
+  note.textContent = `實際回測期間：${hist.startDate} ~ ${hist.endDate}${reason}`;
 }
 
 function syncClassicHistZoom(source) {
@@ -7405,7 +7446,6 @@ function setClassicHistRange(years) {
     return;
   }
   _clsResults = updated;
-  syncClassicHistRangeButtons(String(years));
   updateClassicHistTable(updated);
   drawClassicHistCharts(updated);
 }
