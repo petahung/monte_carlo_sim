@@ -484,7 +484,7 @@ function isDataStale_(csvDateStr, nowDate) {
 // ╚══════════════════════════════════════════════════════════════════════╝
 function parseLatestVxnFromCsv_(csvText) {
   if (!csvText) return { date: "", vxn: null };
-  const lines = String(csvText).trim().split(/\r?\n/);
+  const lines = String(csvText).replace(/^\uFEFF/, "").trim().split(/\r?\n/);
   if (lines.length < 2) return { date: "", vxn: null };
   const hdr = lines[0].split(",").map(s => s.trim());
   const iDate = hdr.indexOf("Date");
@@ -503,7 +503,8 @@ function parseLatestVxnFromCsv_(csvText) {
 }
 
 function formatVxnLagWarning_(sig) {
-  if (!sig || !isFinite(sig.vxn) || !(sig.vxn > 0) || !isFinite(sig.sigma_kf_sb) || !(sig.sigma_kf_sb > 0)) {
+  if (!sig || typeof sig.vxn !== "number" || !isFinite(sig.vxn) || !(sig.vxn > 0) ||
+      typeof sig.sigma_kf_sb !== "number" || !isFinite(sig.sigma_kf_sb) || !(sig.sigma_kf_sb > 0)) {
     return "";
   }
   const diff = sig.vxn - sig.sigma_kf_sb;
@@ -558,7 +559,7 @@ function fetchAndPersistMarketState_(ss) {
     hv125: Number(sig.hv125.toFixed(6)),
     sigma_dual: Number(sig.sigma_dual.toFixed(6)),
     sigma_kf_sb: Number(sig.sigma_kf_sb.toFixed(6)),
-    vxn: isFinite(sig.vxn) ? Number(sig.vxn.toFixed(6)) : "",
+    vxn: (typeof sig.vxn === "number" && isFinite(sig.vxn) && sig.vxn > 0) ? Number(sig.vxn.toFixed(6)) : "",
     vxn_date: sig.vxn_date || "",
     kf_x_hat: Number(sig.kf_x_hat.toFixed(6)),
     kf_p: Number(sig.kf_p.toFixed(6)),
@@ -1701,7 +1702,7 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     const coreTier = cPool.filter(a => a.beta >= 0.8 && a.beta <= 1.2);
     const defTier  = cPool.filter(a => a.beta >= 0 && a.beta < 0.8);
     const defBuyExplicit = defTier.filter(a => a.isDefBuy);
-    const defBuyTargets = (hasDefBuyList && defBuyExplicit.length) ? defBuyExplicit : defTier;
+    const defBuyTargets = hasDefBuyList ? defBuyExplicit : defTier;
 
     if (remExp < 0) {
       // P0 Guardrail: NEVER sell 2x/3x (levTier) to buy 1x (coreTier).
@@ -1821,6 +1822,10 @@ function formatRebalancePlanLines_(plan, ruleObj) {
       return k + " " + (d >= 0 ? "+" : "-") + "NT$" + formatInt_(Math.abs(d));
     });
     cashSummary += "〔分幣別：" + poolParts.join(" / ") + "〕";
+  }
+  const extraCurKeys = plan.extraCashByCurrency ? Object.keys(plan.extraCashByCurrency).filter(k => plan.extraCashByCurrency[k] > 1000) : [];
+  if (extraCurKeys.length) {
+    cashSummary += "（⚠️ 單幣別現金缺口：" + extraCurKeys.map(k => k + " NT$" + formatInt_(plan.extraCashByCurrency[k])).join("、") + "）";
   }
   lines.push("• 預估調倉後 Beta：" + plan.estimatedBeta.toFixed(3) + "｜" + cashSummary);
   return lines;

@@ -171,10 +171,25 @@ jobs:
             if (!p0Plan.ok || p0Plan.trades.some(t => t.symbol === "00662" || t.amountNtd < 50000)) {
               throw new Error("P0 ExcludeAssets/MinTradeNtd failed: " + JSON.stringify(p0Plan));
             }
-            // P0 Guardrail: VXN parsing and lag warning
-            const vxnParsed = ctx.parseLatestVxnFromCsv_("Date,VXN_Close,Source\n2026-12-23,28.50,yfinance_vxn\n");
+            const defBuyPlan = ctx.computeRebalanceTradePlan_(snap, 1.05, {
+              excludeAssets: ["QQQ", "QLD", "00662"],
+              defBuyAssets: ["00687B"],
+              minTradeNtd: 50000
+            });
+            if (!defBuyPlan.ok || !defBuyPlan.trades.some(t => t.symbol === "00687B" && t.action === "買入")) {
+              throw new Error("P0 DefBuyAssets NTD swap failed: " + JSON.stringify(defBuyPlan));
+            }
+            // P0 Guardrail: VXN parsing (including BOM and empty) and lag warning (including null safety)
+            const vxnParsed = ctx.parseLatestVxnFromCsv_("\uFEFFDate,VXN_Close,Source\n2026-12-23,28.50,yfinance_vxn\n");
             if (!vxnParsed || vxnParsed.date !== "2026-12-23" || Math.abs(vxnParsed.vxn - 0.285) > 1e-9) {
               throw new Error("VXN CSV parse failed: " + JSON.stringify(vxnParsed));
+            }
+            const vxnEmpty = ctx.parseLatestVxnFromCsv_("");
+            if (!vxnEmpty || vxnEmpty.vxn !== null) {
+              throw new Error("Empty VXN CSV should return null: " + JSON.stringify(vxnEmpty));
+            }
+            if (ctx.formatVxnLagWarning_({ sigma_kf_sb: 0.18, vxn: null }) !== "") {
+              throw new Error("Null VXN lag warning should return empty string");
             }
             const lagWarn = ctx.formatVxnLagWarning_({ sigma_kf_sb: 0.18, vxn: 0.285, vxn_date: "2026-12-23" });
             if (!lagWarn || lagWarn.indexOf("滯後警戒") < 0) {
