@@ -3,8 +3,8 @@
 scripts/run_p2_bayesian_shrinkage_secular.py — Causal Bayesian Shrinkage (mu -> rf+6%, T0=10Y) on Batch 4 Secular-Bear & NDX MC
 =============================================================================================================================
 Tests whether causal Bayesian Shrinkage (LESSONS_LEARNED.md §3.4) rescues S2b/S2a in low-growth secular-bear markets
-(Nikkei 225, FTSE 100, SSE Composite, NDX 2000-2012) and -4pp/-8pp detrended NDX at 5/20 bps, plus NDX 1986-2026
-1,000-path Paired MC & 200-path Matched-Seed Strict In-Path Recompute (post R_10=0.06218128 parity).
+(Nikkei 225, FTSE 100, SSE Composite, NDX 2000-2012) and -4pp/-8pp detrended NDX vs Fixed 16%, S2m Moreira-Muir, and
+mu-free S3a Lo 20%/1.2x at 5/20 bps, plus NDX 1986-2026 Same-Beta & Paired MC (1,000p Stitched + 200p Matched In-Path).
 """
 
 from __future__ import annotations
@@ -60,6 +60,8 @@ def target_beta_mu(strat: str, sig: float, rf: float, mu: float, l_max: float = 
     v = s * s
     if strat == "bh1":
         return 1.0
+    if strat == "s2m_mm_kf":
+        return max(0.0, min(l_max, 0.055 / v))
     if strat == "s3a_lo_20_12":
         return max(0.0, min(1.20, 0.20 / max(0.04, s)))
     if strat in ("s2b_rk_kf", "s2a_rk_dual"):
@@ -71,9 +73,24 @@ def target_beta_mu(strat: str, sig: float, rf: float, mu: float, l_max: float = 
 
 
 def build_targets_mu(sigs: Dict[str, List[float]], strat: str, mu_arr: List[float], vol_scale: float = 1.0) -> List[float]:
-    core = sigs["sig_kf"] if strat == "s2b_rk_kf" else sigs["sig_dual"]
+    core = sigs["sig_kf"] if strat in ("s2b_rk_kf", "s2m_mm_kf") else sigs["sig_dual"]
     rf = sigs["rf_lag"]
     return [target_beta_mu(strat, core[i], rf[i], mu_arr[i], vol_scale=vol_scale) for i in range(len(core))]
+
+
+def solve_same_beta_mu(
+    D: Dict[str, Any], sigs: Dict[str, List[float]], strat: str, mu_arr: List[float], target_beta_val: float, start_idx: int, end_idx: int
+) -> float:
+    lo, hi = 0.60, 1.50
+    for _ in range(22):
+        mid = 0.5 * (lo + hi)
+        tgts = build_targets_mu(sigs, strat, mu_arr, vol_scale=mid)
+        res = simulate_range(D, tgts, start_idx, end_idx, cost_bps=5.0)
+        if res["avg_beta"] > target_beta_val:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
 
 
 _GB: Dict[str, Any] = {}
@@ -85,6 +102,7 @@ def _init_worker(payload: Dict[str, Any]) -> None:
 
 
 def _mc_stitched_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Note: For Bayes-Shrink, stitched tgts[idx] inherits historical w_data(idx); use In-Path MC as tie-breaker."""
     D = _GB["D"]
     paths = _GB["paths"]
     tgts = spec["targets"]
@@ -185,11 +203,12 @@ def _mc_inpath_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
                 rf_t = rf_a[path[t - 1]]
                 if use_bayes:
                     exp_mu = (csum_r / t) * TRADING_DAYS_PER_YEAR
+                    prior_mu = (rf_t if math.isfinite(rf_t) else 0.04) + 0.06
                     w_data = t / (t + T0_DAYS)
-                    mu_t = w_data * exp_mu + (1.0 - w_data) * (rf_t + 0.06)
+                    mu_t = w_data * exp_mu + (1.0 - w_data) * prior_mu
                 else:
                     mu_t = 0.16
-                sig_use = sig_kf if strat == "s2b_rk_kf" else sig_dual
+                sig_use = sig_kf if strat in ("s2b_rk_kf", "s2m_mm_kf") else sig_dual
                 tgt = target_beta_mu(strat, sig_use, rf_t, mu_t, vol_scale=vol_scale)
                 gross = v1 + v2 + vc
                 cur_b = (v1 + 2.0 * v2) / gross
@@ -235,6 +254,13 @@ def _pct(vals: List[float], q: float) -> float:
     return s[lo] + (pos - lo) * (s[hi] - s[lo])
 
 
+def _win_str(m: Dict[str, Any], c0: Dict[str, Any], n_p: int) -> str:
+    wc = sum(1 for i in range(n_p) if m["cagr"][i] > c0["cagr"][i]) / n_p * 100.0
+    ws = sum(1 for i in range(n_p) if m["sh"][i] > c0["sh"][i]) / n_p * 100.0
+    wm = sum(1 for i in range(n_p) if m["mdd"][i] > c0["mdd"][i]) / n_p * 100.0
+    return f"{wc:4.1f}/{ws:4.1f}/{wm:4.1f}%"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sims", type=int, default=1000)
@@ -242,6 +268,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     assert args.in_path_sims <= args.sims
+    assert WARMUP_DAYS == 252
     t0 = time.time()
 
     ndx = load_leveraged_csv("data/ndx_leveraged.csv")
@@ -252,7 +279,7 @@ def main() -> None:
         ("SSE Composite", load_leveraged_csv("data/000001_ss_leveraged.csv"), None, None),
     ]
 
-    print("=== 1. SECULAR-BEAR: FIXED mu=16% vs BAYESIAN SHRINKAGE (mu -> rf+6%, T0=10Y) at 5bp / 20bp ===")
+    print("=== 1. SECULAR-BEAR: FIXED mu=16% vs BAYESIAN SHRINKAGE vs S2m & S3a at 5bp / 20bp ===")
     for mlbl, D, d0, d1 in sb_markets:
         dates = D["dates"]
         s_i = WARMUP_DAYS if d0 is None else max(WARMUP_DAYS, next(i for i, d in enumerate(dates) if d >= d0))
@@ -263,23 +290,24 @@ def main() -> None:
         print(f"\n--- {mlbl} ({dates[s_i]} ~ {dates[e_i-1]}, end Bayes mu={mu_bayes[e_i-1]*100:.2f}%) ---")
 
         arms = [
-            ("S2b Fixed 16% (1.0x)",   "s2b_rk_kf",    mu_fixed, False),
-            ("S2b Bayes (->rf+6%)",     "s2b_rk_kf",    mu_bayes, False),
-            ("S2a Fixed 16% (Dual)",    "s2a_rk_dual",  mu_fixed, False),
-            ("S2a Bayes (->rf+6%)",     "s2a_rk_dual",  mu_bayes, False),
+            ("S2b Fixed 16% (1.0x)",    "s2b_rk_kf",    mu_fixed, False),
+            ("S2b Bayes (->rf+6%)",      "s2b_rk_kf",    mu_bayes, False),
+            ("S2a Fixed 16% (Dual)",     "s2a_rk_dual",  mu_fixed, False),
+            ("S2a Bayes (->rf+6%)",      "s2a_rk_dual",  mu_bayes, False),
+            ("S2m Moreira-Muir (c=.055)","s2m_mm_kf",    mu_fixed, False),
             ("S3a Lo 20%/1.2x (mu-free)","s3a_lo_20_12", mu_fixed, False),
-            ("1x Buy & Hold",           "bh1",          mu_fixed, True),
+            ("1x Buy & Hold",            "bh1",          mu_fixed, True),
         ]
         for albl, sk, mu_arr, is_st in arms:
             tgts = build_targets_mu(sigs, sk, mu_arr)
             r5 = simulate_range(D, tgts, s_i, e_i, cost_bps=5.0, is_static=is_st)
             r20 = simulate_range(D, tgts, s_i, e_i, cost_bps=20.0, is_static=is_st)
             print(
-                f"  {albl:<25} | 5bp {r5['cagr']*100:5.2f}% / Sh {r5['sharpe']:5.3f} / MDD {r5['mdd']*100:5.1f}% / UW {r5['uw_yrs']:4.1f}y / Avgβ {r5['avg_beta']:4.2f}x / TO {r5['to']*100:3.0f}% | "
+                f"  {albl:<26} | 5bp {r5['cagr']*100:5.2f}% / Sh {r5['sharpe']:5.3f} / MDD {r5['mdd']*100:5.1f}% / UW {r5['uw_yrs']:4.1f}y / Avgβ {r5['avg_beta']:4.2f}x / TO {r5['to']*100:3.0f}% | "
                 f"20bp {r20['cagr']*100:5.2f}% / Sh {r20['sharpe']:5.3f}"
             )
 
-    print("\n=== 2. DETRENDED NDX (-4pp / -8pp): FIXED 16% vs BAYESIAN SHRINKAGE ===")
+    print("\n=== 2. DETRENDED NDX (-4pp / -8pp): FIXED 16% vs BAYESIAN SHRINKAGE vs S2m & S3a ===")
     for shift in (-0.04, -0.08):
         Dd = detrend_series(ndx, shift)
         sigs_d = compute_signals(Dd["r1"], Dd["rf_a"])
@@ -287,37 +315,52 @@ def main() -> None:
         mu_bayes = compute_bayes_mu(Dd["r1"], sigs_d["rf_lag"])
         print(f"\n--- NDX Detrended {int(shift*100)}pp/yr (end Bayes mu={mu_bayes[-1]*100:.2f}%) ---")
         for albl, sk, mu_arr, is_st in [
-            ("S2b Fixed 16% (1.0x)", "s2b_rk_kf",   mu_fixed, False),
-            ("S2b Bayes (->rf+6%)",   "s2b_rk_kf",   mu_bayes, False),
-            ("S2a Fixed 16% (Dual)",  "s2a_rk_dual", mu_fixed, False),
-            ("S2a Bayes (->rf+6%)",   "s2a_rk_dual", mu_bayes, False),
-            ("1x Buy & Hold",         "bh1",         mu_fixed, True),
+            ("S2b Fixed 16% (1.0x)",    "s2b_rk_kf",    mu_fixed, False),
+            ("S2b Bayes (->rf+6%)",      "s2b_rk_kf",    mu_bayes, False),
+            ("S2a Fixed 16% (Dual)",     "s2a_rk_dual",  mu_fixed, False),
+            ("S2a Bayes (->rf+6%)",      "s2a_rk_dual",  mu_bayes, False),
+            ("S2m Moreira-Muir (c=.055)","s2m_mm_kf",    mu_fixed, False),
+            ("S3a Lo 20%/1.2x (mu-free)","s3a_lo_20_12", mu_fixed, False),
+            ("1x Buy & Hold",            "bh1",          mu_fixed, True),
         ]:
             tgts = build_targets_mu(sigs_d, sk, mu_arr)
             r5 = simulate_range(Dd, tgts, WARMUP_DAYS, Dd["n"], cost_bps=5.0, is_static=is_st)
             r20 = simulate_range(Dd, tgts, WARMUP_DAYS, Dd["n"], cost_bps=20.0, is_static=is_st)
             print(
-                f"  {albl:<25} | 5bp {r5['cagr']*100:5.2f}% / Sh {r5['sharpe']:5.3f} / MDD {r5['mdd']*100:5.1f}% / Avgβ {r5['avg_beta']:4.2f}x / TO {r5['to']*100:3.0f}% | "
+                f"  {albl:<26} | 5bp {r5['cagr']*100:5.2f}% / Sh {r5['sharpe']:5.3f} / MDD {r5['mdd']*100:5.1f}% / Avgβ {r5['avg_beta']:4.2f}x / TO {r5['to']*100:3.0f}% | "
                 f"20bp {r20['cagr']*100:5.2f}% / Sh {r20['sharpe']:5.3f}"
             )
 
-    # ── 3. NDX 1986-2026 Historical + Paired MC + Matched In-Path ────────────
-    print("\n=== 3. NDX 1986-2026: S2b BAYES vs S2b FIXED 16% & S2a DUAL-HV ===")
+    # ── 3. NDX 1986-2026 Historical + Same-Beta + Paired MC + Matched In-Path ──
+    print("\n=== 3. NDX 1986-2026: SAME-BETA & PAIRED MC (S2b/S2a BAYES vs FIXED 16%, S2m, S3a) ===")
     sigs_n = compute_signals(ndx["r1"], ndx["rf_a"])
     mu_fixed_n = [0.16] * ndx["n"]
     mu_bayes_n = compute_bayes_mu(ndx["r1"], sigs_n["rf_lag"])
+
+    s2a_fix_5 = simulate_range(ndx, build_targets_mu(sigs_n, "s2a_rk_dual", mu_fixed_n), WARMUP_DAYS, ndx["n"], cost_bps=5.0)
+    s2b_fix_5 = simulate_range(ndx, build_targets_mu(sigs_n, "s2b_rk_kf", mu_fixed_n), WARMUP_DAYS, ndx["n"], cost_bps=5.0)
+    sc_s2b_sb_s2a = solve_same_beta_mu(ndx, sigs_n, "s2b_rk_kf", mu_bayes_n, s2a_fix_5["avg_beta"], WARMUP_DAYS, ndx["n"])
+    sc_s2b_sb_s2b = solve_same_beta_mu(ndx, sigs_n, "s2b_rk_kf", mu_bayes_n, s2b_fix_5["avg_beta"], WARMUP_DAYS, ndx["n"])
+    sc_s2a_sb_s2a = solve_same_beta_mu(ndx, sigs_n, "s2a_rk_dual", mu_bayes_n, s2a_fix_5["avg_beta"], WARMUP_DAYS, ndx["n"])
+    print(f"  [Same-Beta Scales] S2b-Bayes->S2a({s2a_fix_5['avg_beta']:.3f}x)={sc_s2b_sb_s2a:.4f}, S2b-Bayes->S2b({s2b_fix_5['avg_beta']:.3f}x)={sc_s2b_sb_s2b:.4f}, S2a-Bayes->S2a={sc_s2a_sb_s2a:.4f}")
+
     mc_specs = [
-        ("s2a_fixed", "S2a Fixed 16% (Dual)",   "s2a_rk_dual", False, 1.0),
-        ("s2b_fixed", "S2b Fixed 16% (1.0x)",   "s2b_rk_kf",   False, 1.0),
-        ("s2b_bayes", "S2b Bayes (->rf+6%)",    "s2b_rk_kf",   True,  1.0),
-        ("s2a_bayes", "S2a Bayes (->rf+6%)",    "s2a_rk_dual", True,  1.0),
+        ("s2a_fixed",    "S2a Fixed 16% (Dual)",     "s2a_rk_dual",  False, 1.0),
+        ("s2b_fixed",    "S2b Fixed 16% (1.0x)",     "s2b_rk_kf",    False, 1.0),
+        ("s2b_bayes",    "S2b Bayes (1.0x)",         "s2b_rk_kf",    True,  1.0),
+        ("s2b_bayes_sb", "S2b-β Bayes (同S2aβ)",     "s2b_rk_kf",    True,  sc_s2b_sb_s2a),
+        ("s2b_bayes_s2b","S2b-β Bayes (同S2bβ)",     "s2b_rk_kf",    True,  sc_s2b_sb_s2b),
+        ("s2a_bayes",    "S2a Bayes (1.0x)",         "s2a_rk_dual",  True,  1.0),
+        ("s2a_bayes_sb", "S2a-β Bayes (同S2aβ)",     "s2a_rk_dual",  True,  sc_s2a_sb_s2a),
+        ("s2m_mm",       "S2m Moreira-Muir (1.0x)",  "s2m_mm_kf",    False, 1.0),
+        ("s3a_lo",       "S3a Lo 20%/1.2x (mu-free)","s3a_lo_20_12", False, 1.0),
     ]
     for ak, albl, sk, use_b, sc in mc_specs:
         tgts = build_targets_mu(sigs_n, sk, mu_bayes_n if use_b else mu_fixed_n, vol_scale=sc)
         r5 = simulate_range(ndx, tgts, WARMUP_DAYS, ndx["n"], cost_bps=5.0)
         r20 = simulate_range(ndx, tgts, WARMUP_DAYS, ndx["n"], cost_bps=20.0)
         print(
-            f"  {albl:<24} | 5bp {r5['cagr']*100:5.2f}% / Sh {r5['sharpe']:5.3f} / Cal {r5['calmar']:5.3f} / MDD {r5['mdd']*100:5.1f}% / Avgβ {r5['avg_beta']:4.2f}x / TO {r5['to']*100:3.0f}% | "
+            f"  {albl:<26} | 5bp {r5['cagr']*100:5.2f}% / Sh {r5['sharpe']:5.3f} / Cal {r5['calmar']:5.3f} / MDD {r5['mdd']*100:5.1f}% / Avgβ {r5['avg_beta']:4.2f}x / TO {r5['to']*100:3.0f}% | "
             f"20bp {r20['cagr']*100:5.2f}% / Sh {r20['sharpe']:5.3f}"
         )
 
@@ -340,22 +383,17 @@ def main() -> None:
     in_map = {(m["key"], m["cost_bps"]): m for m in in_out}
 
     for mode_lbl, mp_map, n_p in [(f"Stitched {args.sims}p", mc_map, args.sims), (f"In-Path  {args.in_path_sims}p", in_map, args.in_path_sims)]:
-        print(f"\n--- {mode_lbl} vs S2a Fixed 16% (Dual) ---")
+        print(f"\n--- {mode_lbl}: Marginal Quantiles & Same-Core / Same-Beta Paired Win-Rates ---")
         for ak, albl, _, _, _ in mc_specs:
             parts = []
             for bps in (5.0, 20.0):
-                c0 = mp_map[("s2a_fixed", bps)]
                 m = mp_map[(ak, bps)]
                 c50 = _pct(m["cagr"], 0.50) * 100
                 m95 = _pct(m["mdd"], 0.05) * 100
-                if ak == "s2a_fixed":
-                    parts.append(f"{int(bps)}bp C50 {c50:4.1f}% M95 {m95:5.1f}%")
-                else:
-                    wc = sum(1 for i in range(n_p) if m["cagr"][i] > c0["cagr"][i]) / n_p * 100.0
-                    ws = sum(1 for i in range(n_p) if m["sh"][i] > c0["sh"][i]) / n_p * 100.0
-                    wm = sum(1 for i in range(n_p) if m["mdd"][i] > c0["mdd"][i]) / n_p * 100.0
-                    parts.append(f"{int(bps)}bp C/S/M: {wc:4.1f}/{ws:4.1f}/{wm:4.1f}% (C50 {c50:4.1f}% M95 {m95:5.1f}%)")
-            print(f"  {albl:<24} | " + " | ".join(parts))
+                w_s2a = _win_str(m, mp_map[("s2a_fixed", bps)], n_p)
+                w_s2b = _win_str(m, mp_map[("s2b_fixed", bps)], n_p)
+                parts.append(f"{int(bps)}bp C50 {c50:4.1f}% M95 {m95:5.1f}% | vsS2a {w_s2a} | vsS2b {w_s2b}")
+            print(f"  {albl:<26} | " + " || ".join(parts))
 
     print(f"\n[Done] Bayesian Shrinkage Secular-Bear Verification completed in {time.time() - t0:.2f}s")
 
