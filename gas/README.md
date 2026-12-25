@@ -89,3 +89,5 @@
 4. 設定完成後，未來只要修改 `gas/` 並合併 PR 進 `main`，就會自動驗證並部署到 GAS；也可於 GitHub Actions 手動點選 **GAS CI & Clasp Deploy → Run workflow** 立即同步。
 
 > ⚠️ **安全提醒**：`.clasp.json` 與 `.clasprc.json` 已加入 `.gitignore`，切勿手動提交到公開 repo。若 OAuth refresh token 日後過期（Google 測試狀態應用程式約 7 天，正式發布則長期有效），只需重新執行 `npx @google/clasp@2.4.2 login` 並更新 `CLASPRC_JSON` Secret 即可。
+>
+> ⚠️ **多市場參數提醒（Tier 1 `μ` 誤設風險）**：GAS 預設 Rate-Kelly 參數（`μ=16%`, `s=0.75%`）係針對高成長／高波動之 `NDX` 校準。依 `Track A Batch 4` 跨市場壓力測試，若未調整即套用於低成長／長期橫盤市場（如 `Nikkei`、`FTSE`、`SSE`），動態槓桿會過度加碼並落後 `1× B&H`；跨市場部署建議依資產實際風險溢酬下調 `μ`，或改採無 `μ` 依賴之防禦配置（如 `S3a Lo 20%/1.2×`）。
