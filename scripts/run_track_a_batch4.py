@@ -76,6 +76,11 @@ def load_leveraged_csv(rel_path: str) -> Dict[str, Any]:
 
 
 def detrend_series(D: Dict[str, Any], annual_shift: float) -> Dict[str, Any]:
+    """Shift daily 1x returns by annual_shift/252.
+
+    Note: Uses r2 floor -1.0 and rf_a[i]/252.0 directly (without T2's -34%
+    simulation floor) as an intentional simplification for detrended stress.
+    """
     daily_shift = annual_shift / TRADING_DAYS_PER_YEAR
     n = D["n"]
     r1 = [max(-0.99, D["r1"][i] + daily_shift) for i in range(n)]
@@ -341,7 +346,6 @@ def _mc_inpath_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
         x_hat, P = X_BAR, P_INIT
         sig_kf = math.exp(x_hat + 0.5 * P)
         hv21 = hv125 = 0.20
-        sum10 = sumsq10 = sum21 = sumsq21 = sum125 = sumsq125 = 0.0
         r_buf = [0.0] * len(path)
         v1, v2, vc = 100.0, 0.0, 0.0
         peak, mdd, prev_tv = 100.0, 0.0, 100.0
@@ -350,11 +354,15 @@ def _mc_inpath_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
 
         for t, idx in enumerate(path):
             if t >= 21:
-                m21 = sum21 / 21.0
-                hv21 = math.sqrt(max(0.0, (sumsq21 - 21.0 * m21 * m21) / 20.0)) * SQRT_252
+                w21 = r_buf[t - 21:t]
+                m21 = sum(w21) / 21.0
+                ss21 = sum((u - m21) ** 2 for u in w21)
+                hv21 = math.sqrt(ss21 / 20.0) * SQRT_252
             if t >= 125:
-                m125 = sum125 / 125.0
-                hv125 = math.sqrt(max(0.0, (sumsq125 - 125.0 * m125 * m125) / 124.0)) * SQRT_252
+                w125 = r_buf[t - 125:t]
+                m125 = sum(w125) / 125.0
+                ss125 = sum((u - m125) ** 2 for u in w125)
+                hv125 = math.sqrt(ss125 / 124.0) * SQRT_252
             if t >= 10:
                 win = r_buf[t - 10:t]
                 m10 = sum(win) / 10.0
@@ -375,7 +383,7 @@ def _mc_inpath_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
             sig_dual = max(hv21, hv125, 0.04)
 
             if t >= warm:
-                rf_t = rf_d[path[t - 1]] * TRADING_DAYS_PER_YEAR
+                rf_t = rf_a[path[t - 1]]
                 sig_use = sig_kf if strat in ("s2b_rk_kf", "s2m_mm_kf") else sig_dual
                 tgt = target_beta(strat, sig_use, rf_t, vol_scale=vol_scale)
                 gross = v1 + v2 + vc
@@ -402,26 +410,7 @@ def _mc_inpath_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
                 if dd < mdd:
                     mdd = dd
 
-            rt = r1[idx]
-            r_buf[t] = rt
-            sum10 += rt
-            sumsq10 += rt * rt
-            if t >= 10:
-                o = r_buf[t - 10]
-                sum10 -= o
-                sumsq10 -= o * o
-            sum21 += rt
-            sumsq21 += rt * rt
-            if t >= 21:
-                o = r_buf[t - 21]
-                sum21 -= o
-                sumsq21 -= o * o
-            sum125 += rt
-            sumsq125 += rt * rt
-            if t >= 125:
-                o = r_buf[t - 125]
-                sum125 -= o
-                sumsq125 -= o * o
+            r_buf[t] = r1[idx]
 
         yrs = eval_days / TRADING_DAYS_PER_YEAR
         cagr_a[s] = math.pow(prev_tv / 100.0, 1.0 / yrs) - 1.0
@@ -551,22 +540,34 @@ def main() -> None:
         mc_out = pool.map(_mc_stitched_worker, tasks)
     mc_map = {(m["key"], m["cost_bps"]): m for m in mc_out}
 
-    print(f"\n--- Paired MC Win-Rates vs S2a Dual-HV ({args.sims} paths x 20Y, L=126) ---")
+    def _pct(vals: List[float], q: float) -> float:
+        s = sorted(vals)
+        pos = q * (len(s) - 1)
+        lo = int(math.floor(pos))
+        hi = min(len(s) - 1, lo + 1)
+        return s[lo] + (pos - lo) * (s[hi] - s[lo])
+
+    print(f"\n--- Paired MC Win-Rates & Marginal Quantiles vs S2a Dual-HV ({args.sims} paths x 20Y, L=126) ---")
     for ak, albl, _, _ in audit_arms:
-        if ak == "s2a_rk_dual":
-            continue
         parts = []
         for bps in (5.0, 20.0):
             c0 = mc_map[("s2a_rk_dual", bps)]
             m = mc_map[(ak, bps)]
-            wc = sum(1 for i in range(args.sims) if m["cagr"][i] > c0["cagr"][i]) / args.sims * 100.0
-            ws = sum(1 for i in range(args.sims) if m["sh"][i] > c0["sh"][i]) / args.sims * 100.0
-            wm = sum(1 for i in range(args.sims) if m["mdd"][i] > c0["mdd"][i]) / args.sims * 100.0
-            parts.append(f"{int(bps)}bp C/S/M: {wc:4.1f}/{ws:4.1f}/{wm:4.1f}%")
+            c_q = (_pct(m["cagr"], 0.05) * 100, _pct(m["cagr"], 0.50) * 100, _pct(m["cagr"], 0.95) * 100)
+            m_q = (_pct(m["mdd"], 0.50) * 100, _pct(m["mdd"], 0.05) * 100)  # P50 & P95 worst (5th pct of negative MDD)
+            s_50 = _pct(m["sh"], 0.50)
+            if ak == "s2a_rk_dual":
+                parts.append(f"{int(bps)}bp C[P5/50/95]: {c_q[0]:4.1f}/{c_q[1]:4.1f}/{c_q[2]:4.1f}% Sh50 {s_50:.3f} MDD[50/95]: {m_q[0]:5.1f}/{m_q[1]:5.1f}%")
+            else:
+                wc = sum(1 for i in range(args.sims) if m["cagr"][i] > c0["cagr"][i]) / args.sims * 100.0
+                ws = sum(1 for i in range(args.sims) if m["sh"][i] > c0["sh"][i]) / args.sims * 100.0
+                wm = sum(1 for i in range(args.sims) if m["mdd"][i] > c0["mdd"][i]) / args.sims * 100.0
+                parts.append(f"{int(bps)}bp C/S/M: {wc:4.1f}/{ws:4.1f}/{wm:4.1f}% (C50 {c_q[1]:4.1f}% M95 {m_q[1]:5.1f}%)")
         print(f"  {albl:<26} | " + " | ".join(parts))
 
-    # 200-path Strict In-Path Filter Recompute Check
-    inpath_paths = _gen_paths(ndx["n"], WARMUP_DAYS, args.in_path_sims, 21, 126, args.seed + 999)
+    # 200-path Strict In-Path Filter Recompute Check (exact same 20Y paths + 252d warmup prefix)
+    warm_prefixes = _gen_paths(ndx["n"], WARMUP_DAYS, args.in_path_sims, 1, 126, args.seed + 1)
+    inpath_paths = [warm_prefixes[s][:WARMUP_DAYS] + paths[s] for s in range(args.in_path_sims)]
     in_tasks = []
     for bps in (5.0, 20.0):
         for ak, _, sc, _ in audit_arms:
@@ -576,18 +577,22 @@ def main() -> None:
         in_out = pool.map(_mc_inpath_worker, in_tasks)
     in_map = {(m["key"], m["cost_bps"]): m for m in in_out}
 
-    print(f"\n--- Strict In-Path Filter Recompute vs S2a Dual-HV ({args.in_path_sims} paths x 20Y + 252d warmup) ---")
+    print(f"\n--- Strict In-Path Filter Recompute vs S2a Dual-HV ({args.in_path_sims} matched paths x 20Y + 252d warmup) ---")
     for ak, albl, _, _ in audit_arms:
-        if ak == "s2a_rk_dual":
-            continue
         parts = []
         for bps in (5.0, 20.0):
             c0 = in_map[("s2a_rk_dual", bps)]
             m = in_map[(ak, bps)]
-            wc = sum(1 for i in range(args.in_path_sims) if m["cagr"][i] > c0["cagr"][i]) / args.in_path_sims * 100.0
-            ws = sum(1 for i in range(args.in_path_sims) if m["sh"][i] > c0["sh"][i]) / args.in_path_sims * 100.0
-            wm = sum(1 for i in range(args.in_path_sims) if m["mdd"][i] > c0["mdd"][i]) / args.in_path_sims * 100.0
-            parts.append(f"{int(bps)}bp C/S/M: {wc:4.1f}/{ws:4.1f}/{wm:4.1f}%")
+            c_q = (_pct(m["cagr"], 0.05) * 100, _pct(m["cagr"], 0.50) * 100, _pct(m["cagr"], 0.95) * 100)
+            m_q = (_pct(m["mdd"], 0.50) * 100, _pct(m["mdd"], 0.05) * 100)
+            s_50 = _pct(m["sh"], 0.50)
+            if ak == "s2a_rk_dual":
+                parts.append(f"{int(bps)}bp C[P5/50/95]: {c_q[0]:4.1f}/{c_q[1]:4.1f}/{c_q[2]:4.1f}% Sh50 {s_50:.3f} MDD[50/95]: {m_q[0]:5.1f}/{m_q[1]:5.1f}%")
+            else:
+                wc = sum(1 for i in range(args.in_path_sims) if m["cagr"][i] > c0["cagr"][i]) / args.in_path_sims * 100.0
+                ws = sum(1 for i in range(args.in_path_sims) if m["sh"][i] > c0["sh"][i]) / args.in_path_sims * 100.0
+                wm = sum(1 for i in range(args.in_path_sims) if m["mdd"][i] > c0["mdd"][i]) / args.in_path_sims * 100.0
+                parts.append(f"{int(bps)}bp C/S/M: {wc:4.1f}/{ws:4.1f}/{wm:4.1f}% (C50 {c_q[1]:4.1f}% M95 {m_q[1]:5.1f}%)")
         print(f"  {albl:<26} | " + " | ".join(parts))
 
     print(f"\n[Done] Track A Batch 4 completed in {time.time() - t0:.2f}s")
