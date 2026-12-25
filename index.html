@@ -3527,16 +3527,25 @@ async function buildPrintCanvas(tabId) {
   try {
     const _gp = getParams();
     const _ts = new Date().toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
-    metaLine = `匯出時間：${_ts} ｜ 模擬：${_gp.numSims} 條 × ${_gp.years} 年（${_gp.sampling}，L=${_gp.blockLen}d）｜ PRNG：Browser Math.random()（unseeded）｜ KF R₁₀=0.06218128`;
-  } catch(_) {}
+    const _blk = (_gp.sampling === 'block' || _gp.sampling === 'stationary') ? `，L=${_gp.blockLen}d` : '';
+    const _r10Str = Number.isFinite(window._KF_R_10_ACTIVE) ? window._KF_R_10_ACTIVE.toFixed(8) : 'N/A';
+    metaLine = `匯出時間：${_ts} ｜ 模擬：${_gp.numSims} 條 × ${_gp.years} 年（${_gp.sampling}${_blk}）｜ PRNG：Browser Math.random()（unseeded）｜ KF R₁₀=${_r10Str}`;
+  } catch(e) { console.warn('buildPrintCanvas metaLine:', e); }
   const rptFooter = document.createElement('div');
   rptFooter.style.cssText = 'margin-top:14px;padding-top:8px;border-top:1px solid #1f2937;font-size:7.5px;color:#374151;line-height:1.7;text-align:center';
-  rptFooter.innerHTML = `
-    ${metaLine ? `<div style="color:#6b7280;margin-bottom:3px;font-family:monospace">${metaLine}</div>` : ''}
+  if (metaLine) {
+    const metaEl = document.createElement('div');
+    metaEl.style.cssText = 'color:#6b7280;margin-bottom:3px;font-family:monospace';
+    metaEl.textContent = metaLine;
+    rptFooter.appendChild(metaEl);
+  }
+  const discEl = document.createElement('div');
+  discEl.innerHTML = `
     <div style="color:#4b5563;font-weight:600;margin-bottom:2px">⚠ 風險聲明 · Risk Disclaimer</div>
     <div>本報告由 ${ASSET_META.base} Monte Carlo Simulator 自動產生，僅供學術研究與教育用途，不構成任何投資建議或要約。槓桿投資涉及高度風險，可能導致損失超過本金。</div>
     <div>This report is for educational and research purposes only and does not constitute investment advice. Leveraged instruments involve substantial risk and may result in losses exceeding initial capital. Past performance does not guarantee future results.</div>
     <div style="margin-top:4px">© 2026 Peta Hung · ${ASSET_META.base} Monte Carlo Simulator · All rights reserved · 本工具由 Claude (Anthropic) 協作開發</div>`;
+  rptFooter.appendChild(discEl);
   wrap.appendChild(rptFooter);
 
   document.body.appendChild(wrap);
