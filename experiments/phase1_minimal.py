@@ -27,13 +27,11 @@ sys.path.insert(0, os.path.join(ROOT_DIR, "scripts"))
 
 from benchmark_strategies import (  # noqa: E402
     Dataset,
-    KFSpec,
     SQRT_252,
     TRADING_DAYS_PER_YEAR,
     WARMUP_DAYS,
     _gen_paths,
     chi2_log_std_moments,
-    compute_kalman_vol,
     load_dataset,
 )
 
@@ -253,8 +251,7 @@ def simulate_etf(
         else:
             post_b = cur_b
 
-        if control == "mpc":
-            track_errs.append(abs(post_b - w_ref))
+        track_errs.append(abs(post_b - w_ref))
 
         v1 = max(0.0, v1 * (1.0 + D.ndx_r[i]))
         v2 = max(0.0, v2 * (1.0 + D.ndx_2l_r[i]))
@@ -537,6 +534,7 @@ def run_jump_to_high_vol_test() -> List[Dict[str, Any]]:
             else:
                 w_ref = w_raw
 
+            w_prev = w
             if ctrl == "deadband":
                 if abs(w_ref - w) >= 0.15:
                     w = w_ref
@@ -550,7 +548,12 @@ def run_jump_to_high_vol_test() -> List[Dict[str, Any]]:
             if days_below_1 is None and w <= 1.0:
                 days_below_1 = d_idx + 1
 
-            eq *= (1.0 + w * r - max(0.0, w - 1.0) * (rf + 0.0075) / 252.0)
+            # 1x/2x/Cash ETF daily return matching simulate_etf (0.95% 2x ER, 5 bps one-way tx cost)
+            tx_drag = abs(w - w_prev) * (5.0 / 1e4)
+            er_drag = max(0.0, w - 1.0) * (0.0095 / 252.0)
+            borrow_drag = max(0.0, w - 1.0) * (rf + 0.0075) / 252.0
+            cash_yield = max(0.0, 1.0 - w) * (rf / 252.0)
+            eq *= max(0.0, (1.0 - tx_drag) * (1.0 + w * r + cash_yield - borrow_drag - er_drag))
             if eq > peak:
                 peak = eq
             dd = eq / peak - 1.0
@@ -566,6 +569,179 @@ def run_jump_to_high_vol_test() -> List[Dict[str, Any]]:
             "w_day1_5_10_20": [w_traj[0], w_traj[4], w_traj[9], w_traj[19]],
         })
     return out
+
+
+def _eval_inpath_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
+    D: Dataset = _MC_GB["D"]
+    paths: List[List[int]] = _MC_GB["paths"]
+    mode = spec["mode"]        # "standard" | "nosurp" | "cusum"
+    control = spec["control"]  # "deadband" | "mpc"
+    cusum_k = spec.get("cusum_k", 0.5)
+    cusum_h = spec.get("cusum_h", 3.0)
+    max_up = spec.get("max_up", None)
+    lam_dn = spec.get("lam_dn", 1.0)
+    lam_up = spec.get("lam_up", 0.5)
+    cost_frac = spec["cost_bps"] / 1e4
+    warm = WARMUP_DAYS
+
+    ns = len(paths)
+    cagr_arr = [0.0] * ns
+    sh_arr = [0.0] * ns
+    mdd_arr = [0.0] * ns
+    ndx_r = D.ndx_r
+    ndx_2l = D.ndx_2l_r
+    rf_d = D.rf_d
+    rf_ann = D.rf_ann_lag
+
+    for s, path in enumerate(paths):
+        x_hat = X_BAR
+        P = P_INIT
+        cusum_pos = 0.0
+        sig_val = math.exp(x_hat + 0.5 * P)
+        sum10 = 0.0
+        sumsq10 = 0.0
+        r_buf = [0.0] * len(path)
+
+        v1, v2, vc = 100.0, 0.0, 0.0
+        peak = 100.0
+        mdd = 0.0
+        prev_tv = 100.0
+        sum_ex = 0.0
+        sum_ex2 = 0.0
+        w_lim = 1.0
+        eval_days = len(path) - warm
+
+        for t, idx in enumerate(path):
+            if t >= 10:
+                m10 = sum10 / 10.0
+                hv10 = max(0.02, math.sqrt(max(0.0, (sumsq10 - 10.0 * m10 * m10) / 9.0)) * SQRT_252)
+                z = math.log(hv10) - BIAS_10
+                x_pred = X_BAR + PHI * (x_hat - X_BAR)
+                p_pred = PHI * PHI * P + Q_BASE
+                e = z - x_pred
+                S = p_pred + R_10
+                if mode == "standard":
+                    if e > 2.0 * math.sqrt(S):
+                        p_pred = PHI * PHI * P + Q_BASE * Q_MULT
+                        S = p_pred + R_10
+                elif mode == "cusum":
+                    cusum_pos = max(0.0, cusum_pos + e / math.sqrt(S) - cusum_k)
+                    if cusum_pos > cusum_h:
+                        p_pred = PHI * PHI * P + Q_BASE * Q_MULT
+                        S = p_pred + R_10
+                        cusum_pos = 0.0
+                K = p_pred / S
+                x_hat = x_pred + K * e
+                P = (1.0 - K) * p_pred
+                sig_val = max(0.04, min(2.50, math.exp(x_hat + 0.5 * P)))
+
+            if t >= warm:
+                rf_t = rf_ann[path[t - 1]] if t > 0 else rf_ann[idx]
+                w_raw = rk_target(sig_val, rf_t)
+                if t == warm:
+                    w_lim = w_raw
+                elif max_up is not None:
+                    w_lim = w_raw if w_raw < w_lim else min(w_raw, w_lim + max_up)
+                w_ref = w_lim if max_up is not None else w_raw
+
+                gross = v1 + v2 + vc
+                cur_b = (v1 + 2.0 * v2) / gross
+                do_trade = False
+                tgt = cur_b
+                if t == warm:
+                    do_trade = True
+                    tgt = w_ref
+                elif control == "deadband":
+                    if abs(w_ref - cur_b) >= 0.15:
+                        do_trade = True
+                        tgt = w_ref
+                elif control == "mpc":
+                    lam = lam_dn if w_ref < cur_b else lam_up
+                    w_cmd = cur_b + lam * (w_ref - cur_b)
+                    if abs(w_cmd - cur_b) >= 0.02:
+                        do_trade = True
+                        tgt = w_cmd
+
+                if do_trade:
+                    tgt = max(0.0, min(1.60, tgt))
+                    t1 = tgt if tgt <= 1.0 else (2.0 - tgt)
+                    t2 = 0.0 if tgt <= 1.0 else (tgt - 1.0)
+                    tc = (1.0 - tgt) if tgt <= 1.0 else 0.0
+                    to_abs = 0.5 * (abs(gross * t1 - v1) + abs(gross * t2 - v2) + abs(gross * tc - vc))
+                    g2 = gross if t == warm else max(0.0, gross - to_abs * cost_frac)
+                    v1, v2, vc = g2 * t1, g2 * t2, g2 * tc
+
+                v1 = max(0.0, v1 * (1.0 + ndx_r[idx]))
+                v2 = max(0.0, v2 * (1.0 + ndx_2l[idx]))
+                vc *= (1.0 + rf_d[idx])
+                tv = max(1e-9, v1 + v2 + vc)
+                rp = tv / prev_tv - 1.0
+                ex = rp - rf_d[idx]
+                sum_ex += ex
+                sum_ex2 += ex * ex
+                prev_tv = tv
+                if tv > peak:
+                    peak = tv
+                dd = tv / peak - 1.0
+                if dd < mdd:
+                    mdd = dd
+
+            rt = ndx_r[idx]
+            r_buf[t] = rt
+            sum10 += rt
+            sumsq10 += rt * rt
+            if t >= 10:
+                old = r_buf[t - 10]
+                sum10 -= old
+                sumsq10 -= old * old
+
+        yrs = eval_days / TRADING_DAYS_PER_YEAR
+        cagr_arr[s] = math.pow(prev_tv / 100.0, 1.0 / yrs) - 1.0
+        m = sum_ex / eval_days
+        sd = math.sqrt(max(1e-12, sum_ex2 / eval_days - m * m))
+        sh_arr[s] = (m / sd) * SQRT_252
+        mdd_arr[s] = mdd
+
+    return {"key": spec["key"], "cost_bps": spec["cost_bps"], "cagr": cagr_arr, "sh": sh_arr, "mdd": mdd_arr}
+
+
+def run_inpath_mc_check(D: Dataset, sims: int, years: int, block_len: int, seed: int) -> Dict[str, Any]:
+    paths = _gen_paths(D.n, WARMUP_DAYS, sims, years + 1, block_len, seed)
+    specs = [
+        {"key": "C1",             "mode": "standard", "control": "deadband"},
+        {"key": "E3_0.10",        "mode": "standard", "control": "deadband", "max_up": 0.10},
+        {"key": "E5_sym_0.50",    "mode": "standard", "control": "mpc", "lam_dn": 0.50, "lam_up": 0.50},
+        {"key": "E5_asym_0.25",   "mode": "standard", "control": "mpc", "lam_dn": 1.00, "lam_up": 0.25},
+        {"key": "C1_nosurp",      "mode": "nosurp",   "control": "deadband"},
+        {"key": "E4b_k0.5_h5",    "mode": "cusum",    "control": "deadband", "cusum_k": 0.5, "cusum_h": 5.0},
+        {"key": "E4b_k1.0_h3",    "mode": "cusum",    "control": "deadband", "cusum_k": 1.0, "cusum_h": 3.0},
+    ]
+    tasks = []
+    for bps in (5.0, 20.0):
+        for sp in specs:
+            t = dict(sp)
+            t["cost_bps"] = bps
+            tasks.append(t)
+
+    n_workers = min(mp.cpu_count() or 2, len(tasks))
+    with mp.Pool(n_workers, initializer=_init_mc, initargs=({"D": D, "paths": paths},)) as pool:
+        out = pool.map(_eval_inpath_worker, tasks)
+
+    by_key = {(r["key"], r["cost_bps"]): r for r in out}
+    summary: Dict[str, Any] = {}
+    for sp in specs:
+        k = sp["key"]
+        if k == "C1":
+            continue
+        summary[k] = {}
+        for bps in (5.0, 20.0):
+            c1 = by_key[("C1", bps)]
+            m = by_key[(k, bps)]
+            wc = sum(1 for i in range(sims) if m["cagr"][i] > c1["cagr"][i]) / sims * 100.0
+            ws = sum(1 for i in range(sims) if m["sh"][i] > c1["sh"][i]) / sims * 100.0
+            wm = sum(1 for i in range(sims) if m["mdd"][i] > c1["mdd"][i]) / sims * 100.0
+            summary[k][int(bps)] = {"cagr": round(wc, 1), "sh": round(ws, 1), "mdd": round(wm, 1)}
+    return summary
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -622,6 +798,7 @@ def evaluate_gates(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sims", type=int, default=1000)
+    parser.add_argument("--in-path-sims", type=int, default=200)
     parser.add_argument("--mc-years", type=int, default=20)
     parser.add_argument("--block-len", type=int, default=126)
     parser.add_argument("--seed", type=int, default=42)
@@ -638,9 +815,8 @@ def main() -> None:
     sig_c1 = kf_std["sig"]
     sig_dual = D.sigma_dual_lag
 
-    # P90 threshold for Crisis Slippage 2x test (evaluation stress label)
-    s_sorted = sorted(sig_c1[WARMUP_DAYS:])
-    p90_thresh = s_sorted[int(0.90 * len(s_sorted))]
+    # Fixed ex-ante high-vol threshold (sigma > 35%) for Crisis Slippage 2x test
+    p90_thresh = 0.35
 
     # Baseline C1, C2
     t_c1 = build_raw_targets(D, sig_c1, "rk")
@@ -693,7 +869,6 @@ def main() -> None:
     c1_5 = simulate_etf(D, t_c1, cost_bps=5.0, control="deadband", deadband=0.15, record_series=True)
     c1_avg_beta = c1_5["avg_beta"]
     b1_5 = simulate_etf(D, t_c1, cost_bps=5.0, control="monthly", static_beta=c1_avg_beta)
-    b1_20 = simulate_etf(D, t_c1, cost_bps=20.0, control="monthly", static_beta=c1_avg_beta)
     print(f"[Baseline] C1 AvgBeta={c1_avg_beta:.3f}x | B1(Static Monthly {c1_avg_beta:.2f}x) CAGR={b1_5['cagr']*100:.2f}%, Sh={b1_5['sharpe']:.3f}, MDD={b1_5['mdd']*100:.1f}%")
 
     results: Dict[str, Dict[str, Any]] = {}
@@ -812,9 +987,10 @@ def main() -> None:
 
     print("\n=== E4b CUSUM ABLATION (QLIKE & Trigger Diagnostics) ===")
     for a in arms:
-        if a["group"] == "E4b" or a["key"] == "C1":
+        if a["group"] == "E4b" or a["key"] in ("C1", "C2"):
             r = results[a["key"]]
-            print(f"  {r['label']:<26} | QLIKE {r['qlike']:.4f} | Triggers {r['trig_cnt']:3d} (Calm<Med: {r['trig_calm_pct']:4.1f}%) | Sh {r['sharpe_5']:.3f} | MDD {r['mdd_5']*100:.1f}%")
+            note = " (conservative envelope)" if a["key"] == "C2" else ""
+            print(f"  {r['label']:<26} | QLIKE {r['qlike']:.4f} | Triggers {r['trig_cnt']:3d} (Calm<Med: {r['trig_calm_pct']:4.1f}%) | Sh {r['sharpe_5']:.3f} | MDD {r['mdd_5']*100:.1f}%{note}")
 
     print("\n=== CRISIS SUB-PERIOD MDDs (5 bps) ===")
     for a in arms:
@@ -827,9 +1003,15 @@ def main() -> None:
     for row in jthv:
         print(f"  {row['name']:<22} | Days<=1.0x: {str(row['days_to_le_1x']):>4} | CumMDD: {row['cum_mdd']:6.2f}% | w[1,5,10,20]={row['w_day1_5_10_20']}")
 
+    inpath_res = run_inpath_mc_check(D, args.in_path_sims, args.mc_years, args.block_len, args.seed + 999)
+    print(f"\n=== STRICT IN-PATH FILTER RECOMPUTE CHECK ({args.in_path_sims} paths x 20Y + 252d warmup, vs C1) ===")
+    for k, vals in inpath_res.items():
+        w5, w20 = vals[5], vals[20]
+        print(f"  {k:<20} | 5bp C/S/M: {w5['cagr']:4.1f}/{w5['sh']:4.1f}/{w5['mdd']:4.1f}% | 20bp C/S/M: {w20['cagr']:4.1f}/{w20['sh']:4.1f}/{w20['mdd']:4.1f}%")
+
     if args.out_json:
         with open(args.out_json, "w", encoding="utf-8") as f:
-            json.dump({"results": results, "jump_to_high_vol": jthv}, f, indent=2)
+            json.dump({"results": results, "jump_to_high_vol": jthv, "inpath_mc": inpath_res}, f, indent=2)
 
     print(f"\n[Done] Completed in {time.time() - t0:.2f}s")
 
