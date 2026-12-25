@@ -74,7 +74,7 @@ function computeRefSignals(r1) {
 }
 
 function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/\/\/.*$/gm, "");
+  return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/(?<!:)\/\/.*$/gm, "");
 }
 
 test("T1.1: index.html KF_R_10 and KF_BIAS_10 exact parity", () => {

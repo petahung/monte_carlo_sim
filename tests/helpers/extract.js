@@ -14,7 +14,11 @@ function loadNdxFixture(relPath = "tests/fixtures/ndx_fixture.csv") {
   const raw = readRepoFile(relPath).trim();
   const lines = raw.split(/\r?\n/);
   const hdr = lines[0].split(",").map((s) => s.trim());
-  const idx = (k) => hdr.indexOf(k);
+  const idx = (k) => {
+    const i = hdr.indexOf(k);
+    if (i < 0) throw new Error(`Missing required CSV column: ${k}`);
+    return i;
+  };
   const iD = idx("Date");
   const iR1 = idx("NDX_DailyReturn");
   const iR2 = idx("NDX2L_Adj_DailyReturn");
