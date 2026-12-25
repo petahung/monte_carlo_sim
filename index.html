@@ -7354,10 +7354,12 @@ function drawClassicHistCharts(all) {
           `<option value="linear">線性軸</option>` +
         `</select>` +
       `</div>` +
-      `<div style="display:flex;gap:4px;margin-bottom:8px" aria-label="歷史回測期間">` +
+      `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px" aria-label="歷史回測期間">` +
         `<button class="btn-sm cls-hist-range-btn" data-range="1" onclick="setClassicHistRange(1)">1Y</button>` +
         `<button class="btn-sm cls-hist-range-btn" data-range="3" onclick="setClassicHistRange(3)">3Y</button>` +
         `<button class="btn-sm cls-hist-range-btn" data-range="5" onclick="setClassicHistRange(5)">5Y</button>` +
+        `<button class="btn-sm cls-hist-range-btn" data-range="10" onclick="setClassicHistRange(10)">10Y</button>` +
+        `<button class="btn-sm cls-hist-range-btn" data-range="15" onclick="setClassicHistRange(15)">15Y</button>` +
         `<button class="btn-sm cls-hist-range-btn" data-range="max" onclick="setClassicHistRange('max')">MAX</button>` +
       `</div>` +
       `<div id="cls-hist-range-note" style="font-size:0.7rem;color:var(--text-muted);margin:-4px 0 8px"></div>` +
@@ -7435,7 +7437,7 @@ function syncClassicHistZoom(source) {
 }
 
 function setClassicHistRange(years) {
-  if (!D || !['max', 1, 3, 5].includes(years) || !_clsResults?.length ||
+  if (!D || !['max', 1, 3, 5, 10, 15].includes(years) || !_clsResults?.length ||
       _clsRanForDataSig !== _classicDataSig()) return;
   const startIdx = classicHistStartIndex(D.dates, years);
   if (startIdx < 0 || D.N - startIdx < 10) {
