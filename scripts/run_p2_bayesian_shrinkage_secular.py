@@ -201,15 +201,16 @@ def _mc_inpath_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
 
             if t >= warm:
                 rf_t = rf_a[path[t - 1]]
+                rf_safe = rf_t if math.isfinite(rf_t) else 0.04
                 if use_bayes:
                     exp_mu = (csum_r / t) * TRADING_DAYS_PER_YEAR
-                    prior_mu = (rf_t if math.isfinite(rf_t) else 0.04) + 0.06
+                    prior_mu = rf_safe + 0.06
                     w_data = t / (t + T0_DAYS)
                     mu_t = w_data * exp_mu + (1.0 - w_data) * prior_mu
                 else:
                     mu_t = 0.16
                 sig_use = sig_kf if strat in ("s2b_rk_kf", "s2m_mm_kf") else sig_dual
-                tgt = target_beta_mu(strat, sig_use, rf_t, mu_t, vol_scale=vol_scale)
+                tgt = target_beta_mu(strat, sig_use, rf_safe, mu_t, vol_scale=vol_scale)
                 gross = v1 + v2 + vc
                 cur_b = (v1 + 2.0 * v2) / gross
                 if t == warm or abs(tgt - cur_b) >= 0.15:
@@ -382,17 +383,24 @@ def main() -> None:
     mc_map = {(m["key"], m["cost_bps"]): m for m in mc_out}
     in_map = {(m["key"], m["cost_bps"]): m for m in in_out}
 
-    for mode_lbl, mp_map, n_p in [(f"Stitched {args.sims}p", mc_map, args.sims), (f"In-Path  {args.in_path_sims}p", in_map, args.in_path_sims)]:
+    for mode_lbl, mp_map, n_p in [
+        (f"Stitched {args.sims}p [DIAGNOSTIC ONLY: w_data/exp_mu leaks historical idx]", mc_map, args.sims),
+        (f"In-Path  {args.in_path_sims}p [AUTHORITATIVE]", in_map, args.in_path_sims),
+    ]:
         print(f"\n--- {mode_lbl}: Marginal Quantiles & Same-Core / Same-Beta Paired Win-Rates ---")
         for ak, albl, _, _, _ in mc_specs:
             parts = []
             for bps in (5.0, 20.0):
                 m = mp_map[(ak, bps)]
+                c5 = _pct(m["cagr"], 0.05) * 100
                 c50 = _pct(m["cagr"], 0.50) * 100
+                c95 = _pct(m["cagr"], 0.95) * 100
+                sh50 = _pct(m["sh"], 0.50)
+                m50 = _pct(m["mdd"], 0.50) * 100
                 m95 = _pct(m["mdd"], 0.05) * 100
                 w_s2a = _win_str(m, mp_map[("s2a_fixed", bps)], n_p)
                 w_s2b = _win_str(m, mp_map[("s2b_fixed", bps)], n_p)
-                parts.append(f"{int(bps)}bp C50 {c50:4.1f}% M95 {m95:5.1f}% | vsS2a {w_s2a} | vsS2b {w_s2b}")
+                parts.append(f"{int(bps)}bp C[{c5:4.1f}/{c50:4.1f}/{c95:4.1f}%] Sh50 {sh50:.3f} M[{m50:5.1f}/{m95:5.1f}%] | vsS2a {w_s2a} | vsS2b {w_s2b}")
             print(f"  {albl:<26} | " + " || ".join(parts))
 
     print(f"\n[Done] Bayesian Shrinkage Secular-Bear Verification completed in {time.time() - t0:.2f}s")
