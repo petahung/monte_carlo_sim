@@ -24,7 +24,7 @@
 
 首先觀察下圖 JPMorgan 提供 1950–2020 之歷史資料，草綠色的股市回報率分佈不論滾動 5 年、滾動 10 年、滾動 20 年，基本上都涵蓋於圖一(a) 中 SPY 的 CAGR 箱形圖（含延伸線）內，由此推斷取 2008 年初至 2022 年末的資料作為模擬分析的母數，不失廣泛適用性而具有參考價值。
 
-*(原圖：JPMorgan 1950–2020 滾動報酬率歷史資料)*
+![JPMorgan 1950–2020 滾動報酬率歷史資料](images/19-Time-Diversification-Volatility-of-Returns.jpg)
 
 ![圖一：SPY vs TLT vs CASH](images/fig1.png)
 
