@@ -59,7 +59,7 @@ COST_BASE_BPS, COST_STRESS_BPS = 5.0, 20.0
 
 # ── 1D KF-Smooth↑ (live spec, LESSONS §1.1 footnote) ───────────────────────
 BIAS_10 = -0.05760323520651889   # E[ln s_10 - ln sigma] (chi^2 log-std moment, n=10)
-R_10 = 0.12436255151734016       # Var[ln s_10 - ln sigma]
+R_10 = 0.06218127575867008       # Exact Var[ln s_10 - ln sigma] = 0.25 * trigamma(4.5)
 PHI, Q_BASE, Q_MULT = 0.98, 0.0005, 25.0
 X_BAR = math.log(0.22)
 SIG_MIN, SIG_MAX = 0.04, 2.50
@@ -115,7 +115,7 @@ def load_data(rf_source: str) -> Dict[str, Any]:
                 v = float(r["VXN_Close"]) / 100.0
             except (TypeError, ValueError):
                 continue
-            if v > 0.01:
+            if v > 0.02:
                 vxn_map[r["Date"].strip()] = v
 
     # Deduplicate (keep last occurrence) & sort
@@ -220,6 +220,7 @@ class MultiKF:
         qd = [qx, Q_B, Q_R] if n == 3 else [qx, Q_R]
 
         has_v = self.use_vxn and math.isfinite(vxn_prev) and vxn_prev > 0.02
+        has_r = math.isfinite(rf_prev)
         z_hv = math.log(hv10) - BIAS_10
         H: List[List[float]] = []
         z: List[float] = []
@@ -229,8 +230,9 @@ class MultiKF:
         if has_v:
             hv = [1.0, 1.0, 0.0]
             H.append(hv); z.append(math.log(vxn_prev)); Rd.append(R_VXN)
-        er = [0.0] * n; er[self.ir] = 1.0
-        H.append(er); z.append(rf_prev); Rd.append(R_RF)
+        if has_r:
+            er = [0.0] * n; er[self.ir] = 1.0
+            H.append(er); z.append(rf_prev); Rd.append(R_RF)
         m = len(H)
         innov = [z[k] - sum(H[k][i] * sp[i] for i in range(n)) for k in range(m)]
 
@@ -251,8 +253,13 @@ class MultiKF:
         Si = _inv(S)
         K = [[sum(PHt[i][l] * Si[l][k] for l in range(m)) for k in range(m)] for i in range(n)]
         self.s = [sp[i] + sum(K[i][k] * innov[k] for k in range(m)) for i in range(n)]
-        # P = Pp - K (H Pp) = Pp - K PHt^T ; symmetrised
-        Pn = [[Pp[i][j] - sum(K[i][k] * PHt[j][k] for k in range(m)) for j in range(n)] for i in range(n)]
+        # True Joseph form: P = (I - K H) Pp (I - K H)^T + K R K^T ; symmetrised
+        IKH = [[(1.0 if i == j else 0.0) - sum(K[i][k] * H[k][j] for k in range(m))
+                for j in range(n)] for i in range(n)]
+        IKHP = [[sum(IKH[i][l] * Pp[l][j] for l in range(n)) for j in range(n)] for i in range(n)]
+        Pn = [[sum(IKHP[i][l] * IKH[j][l] for l in range(n)) +
+               sum(K[i][k] * Rd[k] * K[j][k] for k in range(m))
+               for j in range(n)] for i in range(n)]
         self.P = [[0.5 * (Pn[i][j] + Pn[j][i]) for j in range(n)] for i in range(n)]
         self.sig = min(SIG_MAX, max(SIG_MIN, math.exp(self.s[0] + 0.5 * max(0.0, self.P[0][0]))))
         self.rf = max(0.0, self.s[self.ir])
@@ -315,7 +322,7 @@ def compute_signals(r: Sequence[float], vxn: Sequence[float], irx: Sequence[floa
         out["1D KF raw"][i] = kf1
         for k, kf in kfs.items():
             out[k][i] = kf.sig
-            rf_hat[k][i] = kf.rf if i >= 10 else (irx[i - 1] if i >= 1 else irx[0])
+            rf_hat[k][i] = kf.rf if i >= 10 else (irx[i - 1] if i >= 1 else NAN)
         vrp3a[i] = math.exp(kfs["KF-3D A"].s[1])
         x = r[i]
         s10 += x; q10 += x * x; s21 += x; q21 += x * x; s125 += x; q125 += x * x
@@ -338,7 +345,7 @@ def kf_series(hv10_lag: Sequence[float], vxn: Sequence[float], irx: Sequence[flo
         if i >= 10:
             kf.step(hv10_lag[i], vxn[i - 1], irx[i - 1], shock[i])
         sig[i] = kf.sig
-        rf[i] = kf.rf if i >= 10 else (irx[i - 1] if i >= 1 else irx[0])
+        rf[i] = kf.rf if i >= 10 else (irx[i - 1] if i >= 1 else NAN)
     return sig, rf
 
 
@@ -587,8 +594,8 @@ def eval_window(D, base, start_date: str, args) -> Dict[str, Any]:
         s += 1  # VXN close of 2001-01-23 first enters the 2001-01-24 signal
     e = len(dates)
     sig, rfh = base["sig"], base["rf_hat"]
-    rf_lag = [rfm[i - 1] if i >= 1 else rfm[0] for i in range(e)]
-    irx_lag = [D["irx"][i - 1] if i >= 1 else D["irx"][0] for i in range(e)]
+    rf_lag = [rfm[i - 1] if i >= 1 else NAN for i in range(e)]
+    irx_lag = [D["irx"][i - 1] if i >= 1 else NAN for i in range(e)]
     base_rf = irx_lag if D["rf_source"] == "irx" else rf_lag
 
     def rf_in(k):
@@ -616,15 +623,19 @@ def eval_window(D, base, start_date: str, args) -> Dict[str, Any]:
         sb20[k] = backtest(r, rfm, sig[k], rf_in(k), s, e, COST_STRESS_BPS, m)
     W["sb_target"], W["sb_mult"], W["sb5"], W["sb20"] = tgt, mult, sb5, sb20
 
-    # Paired MC on realized 5 bps net returns (raw + Same-Beta diagnostics)
+    # Paired MC on realized 5 bps & 20 bps net returns (raw + Same-Beta diagnostics)
     t0 = time.time()
-    rets = {"B&H": bh["rets"]}
+    rets5 = {"B&H": bh["rets"]}
+    rets20 = {"B&H": bh["rets"]}
     for k in STRATS:
-        rets[k] = raw5[k]["rets"]
+        rets5[k] = raw5[k]["rets"]
+        rets20[k] = raw20[k]["rets"]
     for k in CANDIDATES:
-        rets[k + " 同β"] = sb5[k]["rets"]
+        rets5[k + " 同β"] = sb5[k]["rets"]
+        rets20[k + " 同β"] = sb20[k]["rets"]
     rfd = [rfm[i - 1] / 252.0 for i in range(s, e)]
-    W["mc"] = run_mc(rets, rfd, args.mc_paths, args.workers)
+    W["mc"] = run_mc(rets5, rfd, args.mc_paths, args.workers)
+    W["mc20"] = run_mc(rets20, rfd, args.mc_paths, args.workers)
     W["mc_secs"] = time.time() - t0
     t0 = time.time()
     W["inpath"] = run_inpath(D, s, e, args.inpath_paths, args.workers)
@@ -712,34 +723,47 @@ def _p3_market(item: Tuple[str, str]) -> Dict[str, Any]:
     rf = [rows[d][1] for d in ds]  # US ^IRX via rf_loader (USD financing convention of the repo)
     sigs = compute_signals(r, [NAN] * len(r), rf)
     s, e = P3_OOS_SKIP, len(r)
-    rets = {}
-    hist = {}
+    rets5, rets20, hist = {}, {}, {}
     for k in P3_MODELS:
         rs = sigs["rf_hat"].get(k)
         if rs is None:
-            rs = [rf[i - 1] if i >= 1 else rf[0] for i in range(e)]
-        b = backtest(r, rf, sigs["sig"][k], rs, s, e, COST_BASE_BPS)
-        rets[k] = b["rets"]
-        hist[k] = {m: b[m] for m in ("cagr", "sharpe", "mdd", "turnover")}
+            rs = [rf[i - 1] if i >= 1 else NAN for i in range(e)]
+        b5 = backtest(r, rf, sigs["sig"][k], rs, s, e, COST_BASE_BPS)
+        b20 = backtest(r, rf, sigs["sig"][k], rs, s, e, COST_STRESS_BPS)
+        rets5[k], rets20[k] = b5["rets"], b20["rets"]
+        hist[k] = {m: b5[m] for m in ("cagr", "sharpe", "mdd", "turnover")}
     rfd = [rf[i - 1] / 252.0 for i in range(s, e)]
     T = 252 * P3_YEARS
     rng = random.Random(MC_SEED + sum(ord(c) for c in name))
-    wins = {"KF-2D B": 0, "KF-2D A": 0}
+    w5 = {k: [0, 0, 0] for k in ("KF-2D A", "KF-2D B")}
+    w20 = {k: [0, 0, 0] for k in ("KF-2D A", "KF-2D B")}
     for _ in range(P3_PATHS):
         idx = _path_idx(rng, len(rfd), T, MC_BLOCK)
-        shp = {}
-        for k in P3_MODELS:
-            arr = rets[k]
-            sx = sxx = 0.0
-            for j in idx:
-                ex = arr[j] - rfd[j]
-                sx += ex; sxx += ex * ex
-            m = sx / T
-            shp[k] = m / math.sqrt(max(1e-18, sxx / T - m * m))
-        for k in wins:
-            wins[k] += shp[k] > shp["1D KF raw"]
+        for rset, wmap in ((rets5, w5), (rets20, w20)):
+            stat = {}
+            for k in P3_MODELS:
+                arr = rset[k]
+                eq = pk = 1.0
+                mdd = sx = sxx = 0.0
+                for j in idx:
+                    x = arr[j]
+                    eq *= 1.0 + x
+                    if eq > pk:
+                        pk = eq
+                    dd = eq / pk - 1.0
+                    if dd < mdd:
+                        mdd = dd
+                    ex = x - rfd[j]
+                    sx += ex; sxx += ex * ex
+                m = sx / T
+                stat[k] = (eq, m / math.sqrt(max(1e-18, sxx / T - m * m)), mdd)
+            for k in wmap:
+                for q in range(3):
+                    wmap[k][q] += stat[k][q] > stat["1D KF raw"][q]
     return {"name": name, "start": ds[s], "end": ds[-1], "years": (e - s) / 252.0, "hist": hist,
-            "win_vs_1d": {k: 100.0 * v / P3_PATHS for k, v in wins.items()}}
+            "win_vs_1d": {k: 100.0 * w5[k][1] / P3_PATHS for k in w5},
+            "win5": {k: [100.0 * v / P3_PATHS for v in w5[k]] for k in w5},
+            "win20": {k: [100.0 * v / P3_PATHS for v in w20[k]] for k in w20}}
 
 
 def run_phase3(workers: int) -> List[Dict[str, Any]]:
@@ -807,24 +831,29 @@ def placebo_section(PL) -> str:
 def phase3_section(P3) -> str:
     if not P3:
         return ""
+    def fmt3(a_):
+        return f"{a_[0]:.1f}/{a_[1]:.1f}/{a_[2]:.1f}%"
     L = ["## 3c. Phase 3 — Cross-Market Zero-Tuning OOS (VXN-free variants)", "",
          f"Protocol mirrors [`LESSONS_LEARNED.md` §3.4](./LESSONS_LEARNED.md#34-deferred-follow-up-items-completed--phase-34-2026-12-19): "
-         f"same frozen parameters (μ=16%, k=0.50, no `×1.113`), strictly OOS after first `{P3_OOS_SKIP}` days, `5 bps`, "
+         f"same frozen parameters (μ=16%, k=0.50, no `×1.113`), strictly OOS after first `{P3_OOS_SKIP}` days, `5 bps` & `20 bps` stress, "
          f"`{P3_PATHS}` paired `{P3_YEARS}y` paths (`L={MC_BLOCK}d`). `r_f`/IRX observation = file `RF_Annual_Pct` (US `^IRX`, USD financing convention). "
+         "*(註：`0050.TW` / `TAIEX TR` 未額外模擬台灣 ETF 賣出證交稅 `0.1%` 與延遲執行 `t-2` 滑價，與既有 `run_cross_market_check.py` 口徑一致。)* "
          "Pass: candidate beats `1D KF raw` on paired MC Sharpe (> 50%) in ≥ 6/10 markets.", "",
-         "| Market | OOS span | 1D KF raw CAGR / Sh / MDD | KF-2D A Sh (MC 勝率) | KF-2D B CAGR / Sh / MDD | KF-2D B MC Sh 勝率 vs 1D |",
+         "| Market | OOS span | 1D KF raw CAGR / Sh / MDD | KF-2D A Sh (5bp C/S/M · 20bp C/S/M 勝率) | KF-2D B CAGR / Sh / MDD | KF-2D B MC 勝率 vs 1D (5bp C/S/M · 20bp C/S/M) |",
          "| :--- | :---: | :---: | :---: | :---: | :---: |"]
     for m in P3:
         h = m["hist"]
         b, a_, bb = h["1D KF raw"], h["KF-2D A"], h["KF-2D B"]
         L.append(f"| {m['name']} | `{m['start']}~` ({m['years']:.1f}y) | {P(b['cagr'], 1)} / {b['sharpe']:.3f} / {P(b['mdd'], 1)} | "
-                 f"{a_['sharpe']:.3f} ({m['win_vs_1d']['KF-2D A']:.1f}%) | {P(bb['cagr'], 1)} / {bb['sharpe']:.3f} / {P(bb['mdd'], 1)} | "
-                 f"{m['win_vs_1d']['KF-2D B']:.1f}% |")
+                 f"{a_['sharpe']:.3f} ({fmt3(m['win5']['KF-2D A'])} · {fmt3(m['win20']['KF-2D A'])}) | "
+                 f"{P(bb['cagr'], 1)} / {bb['sharpe']:.3f} / {P(bb['mdd'], 1)} | "
+                 f"{fmt3(m['win5']['KF-2D B'])} · {fmt3(m['win20']['KF-2D B'])} |")
     nb = sum(1 for m in P3 if m["win_vs_1d"]["KF-2D B"] > 50)
     na = sum(1 for m in P3 if m["win_vs_1d"]["KF-2D A"] > 50)
-    L += ["", f"Markets won vs `1D KF raw`: **KF-2D B `{nb}/10`**, KF-2D A `{na}/10`.", ""]
+    nb20 = sum(1 for m in P3 if m["win20"]["KF-2D B"][1] > 50)
+    na20 = sum(1 for m in P3 if m["win20"]["KF-2D A"][1] > 50)
+    L += ["", f"Markets won vs `1D KF raw` (Sharpe): **KF-2D B `{nb}/10` (5bp) / `{nb20}/10` (20bp)**, KF-2D A `{na}/10` (5bp) / `{na20}/10` (20bp).", ""]
     return "\n".join(L)
-
 
 
 def build_report(D, W1, W2, causal, args, elapsed) -> str:
@@ -836,11 +865,11 @@ def build_report(D, W1, W2, causal, args, elapsed) -> str:
     a(f"> Generated by [`scripts/run_kf_multi_eval.py`](../scripts/run_kf_multi_eval.py) on {dt.date.today().isoformat()} "
       f"(data through `{D['dates'][-1]}`, runtime {elapsed / 60:.1f} min).")
     a("> Protocol: [`STRATEGY_BENCHMARK_SPEC.md` §1–§2](../STRATEGY_BENCHMARK_SPEC.md#1-core-backtest-invariants-non-negotiable) · "
-      "pre-registration: [`LESSONS_LEARNED.md` §3.5 Track B](./LESSONS_LEARNED.md#35-pre-registered-research-backlog-2026-12-22--pending-execution).")
+      "pre-registration: [`LESSONS_LEARNED.md` §3.5 Track B](./LESSONS_LEARNED.md#35-pre-registered-research-backlog-2026-12-22--2026-12-23).")
     a(f"> Sizing: `Rate-Kelly` μ=16%, k=0.50, s=0.75%, L_max=1.6×, δ=0.15× · cost `5 bps` (stress `20 bps`) one-way · "
       f"market r_f / financing = `{'^IRX (data/irx_history.csv, t-1, carry-forward)' if D['rf_source'] == 'irx' else 'RF_Annual_Pct (ndx_leveraged.csv)'}` · "
       f"MC: Stationary Block Bootstrap `L={MC_BLOCK}d`, `{args.mc_paths}` paired paths × `{MC_YEARS}y` (+ `{args.inpath_paths}`-path in-path filter-recompute audit).")
-    a("> **Benchmark** = ex-ante `1D KF raw` (`KF-Smooth↑`, 1.0×, no `×1.113`). Same-Beta multipliers below are ex-post, evaluation-only diagnostics.")
+    a("> **Benchmark** = ex-ante `1D KF raw` (`KF-Smooth↑`, 1.0×, no `×1.113`, exact `R_10=0.06218128`). Same-Beta multipliers below are ex-post, evaluation-only diagnostics.")
     a("")
     a("## 0. Phase 0 — Data & Causality Integrity")
     a("")
@@ -875,6 +904,9 @@ def build_report(D, W1, W2, causal, args, elapsed) -> str:
             nm = f"**{k}** *(benchmark)*" if k == BENCH else k
             a(f"| {nm} | {P(v['avg_vol'])} | {v['jump_bps']:.1f} | {v['qlike']:.4f} |")
         a("")
+        a("*(Note: `Dual-HV = max(HV21, HV125)` is an upward-biased conservative envelope that stays elevated ~6 months after spikes, "
+          "not an unbiased volatility forecast; QLIKE scores unbiased variance-forecast accuracy.)*")
+        a("")
         a("### Phase 2 — Raw performance (`5 bps`), `20 bps` stress, Same-Beta diagnostic")
         a("")
         a("| Strategy | CAGR | Sharpe | Calmar | MDD | Avg β | Trades/yr | Turnover | CAGR @20bp (Δ) | Sharpe @20bp (Δ) |")
@@ -900,27 +932,38 @@ def build_report(D, W1, W2, causal, args, elapsed) -> str:
             a(f"| {k} 同β | ×{W['sb_mult'][k]:.3f} | {P(x['cagr'])} | {S(x['sharpe'])} | {S(x['calmar'])} | {P(x['mdd'], 1)} | "
               f"{x['turnover'] * 100:.0f}% | {P(y['cagr'])} | {S(y['sharpe'])} | {x['sharpe'] - b5['sharpe']:+.3f} / {y['sharpe'] - b20['sharpe']:+.3f} |")
         a("")
-        a(f"### Paired Monte Carlo (`{args.mc_paths}` × `{MC_YEARS}y`, `L={MC_BLOCK}d`, `5 bps`, realized-return resampling)")
+        a(f"### Paired Monte Carlo (`{args.mc_paths}` × `{MC_YEARS}y`, `L={MC_BLOCK}d`, `5 bps` & `20 bps`, realized-return resampling)")
         a("")
-        a("| Strategy | CAGR P5 / P50 / P95 | Sharpe P50 | MDD P50 / P95 (worst 5%) | vs `1D KF raw`: CAGR / Sharpe / 淺MDD 勝率 | vs `Dual-HV`: CAGR / Sharpe / 淺MDD 勝率 |")
+        a("| Strategy | CAGR P5 / P50 / P95 | Sharpe P50 | MDD P50 / P95 (worst 5%) | vs `1D KF raw` (5bp · 20bp): C/S/M 勝率 | vs `Dual-HV` (5bp · 20bp): C/S/M 勝率 |")
         a("| :--- | :---: | :---: | :---: | :---: | :---: |")
         mc = W["mc"]
+        mc20 = W["mc20"]
         for k in ["B&H"] + names_all + [c + " 同β" for c in CANDIDATES]:
             st = mc[k]
+            st20 = mc20[k]
             cg = [x[0] for x in st]; sh = [x[1] for x in st]; md = [x[2] for x in st]
-            vb = "—" if k == BENCH else f"{win(st, mc[BENCH], 0):.1f}% / {win(st, mc[BENCH], 1):.1f}% / {win(st, mc[BENCH], 2):.1f}%"
-            vd = "—" if k == CTRL else f"{win(st, mc[CTRL], 0):.1f}% / {win(st, mc[CTRL], 1):.1f}% / {win(st, mc[CTRL], 2):.1f}%"
+            vb = "—" if k == BENCH else (
+                f"{win(st, mc[BENCH], 0):.1f}/{win(st, mc[BENCH], 1):.1f}/{win(st, mc[BENCH], 2):.1f}% · "
+                f"{win(st20, mc20[BENCH], 0):.1f}/{win(st20, mc20[BENCH], 1):.1f}/{win(st20, mc20[BENCH], 2):.1f}%"
+            )
+            vd = "—" if k == CTRL else (
+                f"{win(st, mc[CTRL], 0):.1f}/{win(st, mc[CTRL], 1):.1f}/{win(st, mc[CTRL], 2):.1f}% · "
+                f"{win(st20, mc20[CTRL], 0):.1f}/{win(st20, mc20[CTRL], 1):.1f}/{win(st20, mc20[CTRL], 2):.1f}%"
+            )
             a(f"| {k} | {P(pctl(cg, .05), 1)} / {P(pctl(cg, .5), 1)} / {P(pctl(cg, .95), 1)} | {pctl(sh, .5):.3f} | "
               f"{P(pctl(md, .5), 1)} / {P(pctl(md, .05), 1)} | {vb} | {vd} |")
         a("")
         a("*Ablation pairs (paired MC win-rate, row beats column; CAGR / Sharpe / 淺MDD):*")
         a("")
-        a("| Pair | Raw (5 bps) | Same-Beta |")
+        a("| Pair | Raw (5 bps · 20 bps) | Same-Beta (5 bps · 20 bps) |")
         a("| :--- | :---: | :---: |")
         for x_, y_ in (("KF-3D A", "KF-2D A"), ("KF-3D B", "KF-2D B"), ("KF-2D B", "KF-2D A"), ("KF-3D B", "KF-3D A")):
-            rw = f"{win(mc[x_], mc[y_], 0):.1f}% / {win(mc[x_], mc[y_], 1):.1f}% / {win(mc[x_], mc[y_], 2):.1f}%"
+            rw = (f"{win(mc[x_], mc[y_], 0):.1f}/{win(mc[x_], mc[y_], 1):.1f}/{win(mc[x_], mc[y_], 2):.1f}% · "
+                  f"{win(mc20[x_], mc20[y_], 0):.1f}/{win(mc20[x_], mc20[y_], 1):.1f}/{win(mc20[x_], mc20[y_], 2):.1f}%")
             sbx, sby = mc[x_ + ' 同β'], mc[y_ + ' 同β']
-            sw = f"{win(sbx, sby, 0):.1f}% / {win(sbx, sby, 1):.1f}% / {win(sbx, sby, 2):.1f}%"
+            sbx20, sby20 = mc20[x_ + ' 同β'], mc20[y_ + ' 同β']
+            sw = (f"{win(sbx, sby, 0):.1f}/{win(sbx, sby, 1):.1f}/{win(sbx, sby, 2):.1f}% · "
+                  f"{win(sbx20, sby20, 0):.1f}/{win(sbx20, sby20, 1):.1f}/{win(sbx20, sby20, 2):.1f}%")
             a(f"| {x_} vs {y_} | {rw} | {sw} |")
         a("")
         ip = W["inpath"]
@@ -928,12 +971,14 @@ def build_report(D, W1, W2, causal, args, elapsed) -> str:
             a(f"*In-path audit (`{len(ip[BENCH])}` paths; every filter, HV window, VXN-EMA and `^IRX` shock flag recomputed inside each "
               f"bootstrapped path from joint `(r, VXN, IRX)` daily tuples, `{INPATH_WARMUP}d` warm-up; stitch-boundary jumps are seen by the filters):*")
             a("")
-            a("| Strategy | Sharpe P50 | CAGR P50 | MDD P50 | Sharpe 勝率 vs `1D KF raw` | Sharpe 勝率 vs `Dual-HV` |")
+            a("| Strategy | Sharpe P50 | CAGR P50 | MDD P50 | vs `1D KF raw` C/S/M 勝率 | vs `Dual-HV` C/S/M 勝率 |")
             a("| :--- | :---: | :---: | :---: | :---: | :---: |")
             for k in names_all:
                 st = ip[k]
+                vb = "—" if k == BENCH else f"{win(st, ip[BENCH], 0):.1f}% / {win(st, ip[BENCH], 1):.1f}% / {win(st, ip[BENCH], 2):.1f}%"
+                vd = "—" if k == CTRL else f"{win(st, ip[CTRL], 0):.1f}% / {win(st, ip[CTRL], 1):.1f}% / {win(st, ip[CTRL], 2):.1f}%"
                 a(f"| {k} | {pctl([x[1] for x in st], .5):.3f} | {P(pctl([x[0] for x in st], .5), 1)} | {P(pctl([x[2] for x in st], .5), 1)} | "
-                  f"{'—' if k == BENCH else f'{win(st, ip[BENCH], 1):.1f}%'} | {'—' if k == CTRL else f'{win(st, ip[CTRL], 1):.1f}%'} |")
+                  f"{vb} | {vd} |")
             a("")
 
     # Crisis table (continuous 1986– simulation)
