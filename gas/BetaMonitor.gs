@@ -14,6 +14,7 @@
 //   FROZEN CONSTANTS (0.000% parity with index.html & benchmark_strategies.py)
 // ╚══════════════════════════════════════════════════════════════════════╝
 const MARKET_CSV_URL = "https://raw.githubusercontent.com/petahung/monte_carlo_sim/main/data/ndx_leveraged.csv";
+const VXN_CSV_URL    = "https://raw.githubusercontent.com/petahung/monte_carlo_sim/main/data/vxn_history.csv";
 
 const KF_CONST = Object.freeze({
   BIAS_10: -0.05760323520651889, // 0.5 * (digamma(4.5) - ln(4.5))
@@ -35,14 +36,14 @@ const STALE_CALENDAR_DAYS = 5; // Flag data_stale if latest CSV date is older th
 const CONFIG_HEADERS = [
   "Account", "Enabled", "IsPrimary", "NotifyAlso", "Rules",
   "mu", "kelly_k", "spread", "l_max", "deadband", "mm_c", "sr_target",
-  "lo_vol_target", "lo_l_max", "RebalAssets"
+  "lo_vol_target", "lo_l_max", "RebalAssets", "DefBuyAssets", "ExcludeAssets", "MinTradeNtd"
 ];
 
 const DEFAULT_CONFIG_ROWS = [
-  // Account, Enabled, IsPrimary, NotifyAlso, Rules, mu, kelly_k, spread, l_max, deadband, mm_c, sr_target, lo_vol_target, lo_l_max, RebalAssets
-  ["Acct1", true,  true,  "",      "beta_drift,rate_kelly_kf", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, ""],
-  ["Acct2", true,  false, "Acct1", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, ""],
-  ["Acct3", true,  false, "Acct1", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, ""]
+  // Account, Enabled, IsPrimary, NotifyAlso, Rules, mu, kelly_k, spread, l_max, deadband, mm_c, sr_target, lo_vol_target, lo_l_max, RebalAssets, DefBuyAssets, ExcludeAssets, MinTradeNtd
+  ["Acct1", true,  true,  "",      "beta_drift,rate_kelly_kf", 0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, "", "", "", 0],
+  ["Acct2", true,  false, "Acct1", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, "", "", "", 0],
+  ["Acct3", true,  false, "Acct1", "beta_drift",               0.16, 0.50, 0.0075, 1.60, 0.15, 0.055, 0.65, 0.20, 1.20, "", "", "", 0]
 ];
 
 const RULE_LABELS = Object.freeze({
@@ -152,10 +153,16 @@ function parseAccountConfigsFromValues_(values) {
       .map(s => s.trim().toLowerCase())
       .filter(Boolean);
 
-    const rawRebalAssets = String(cell_(row, ["rebalassets", "rebal_assets"], "") || "").trim();
-    const rebalAssets = rawRebalAssets
-      ? rawRebalAssets.split(/[,:;+|/\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean)
+    const parseAssetList_ = (raw) => raw
+      ? raw.split(/[,:;+|/\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean)
       : [];
+    const rawRebalAssets = String(cell_(row, ["rebalassets", "rebal_assets"], "") || "").trim();
+    const rebalAssets = parseAssetList_(rawRebalAssets);
+    const rawDefBuyAssets = String(cell_(row, ["defbuyassets", "def_buy_assets"], "") || "").trim();
+    const defBuyAssets = parseAssetList_(rawDefBuyAssets);
+    const rawExcludeAssets = String(cell_(row, ["excludeassets", "exclude_assets"], "") || "").trim();
+    const excludeAssets = parseAssetList_(rawExcludeAssets);
+    const minTradeNtd = Math.max(0, numOr_(cell_(row, ["mintradentd", "min_trade_ntd"], 0), 0));
 
     const cfg = {
       account: name,
@@ -176,7 +183,10 @@ function parseAccountConfigsFromValues_(values) {
       srTarget: numOr_(cell_(row, ["sr_target", "srtarget"], 0.65), 0.65),
       loVolTarget: numOr_(cell_(row, ["lo_vol_target", "lovoltarget"], 0.20), 0.20),
       loLMax: numOr_(cell_(row, ["lo_l_max", "lolmax"], 1.20), 1.20),
-      rebalAssets: rebalAssets
+      rebalAssets: rebalAssets,
+      defBuyAssets: defBuyAssets,
+      excludeAssets: excludeAssets,
+      minTradeNtd: minTradeNtd
     };
     list.push(cfg);
     byName[name] = cfg;
@@ -472,6 +482,41 @@ function isDataStale_(csvDateStr, nowDate) {
 // ╔══════════════════════════════════════════════════════════════════════╗
 //   MARKET DATA SYNC & STATE PERSISTENCE
 // ╚══════════════════════════════════════════════════════════════════════╝
+function parseLatestVxnFromCsv_(csvText) {
+  if (!csvText) return { date: "", vxn: null };
+  const lines = String(csvText).trim().split(/\r?\n/);
+  if (lines.length < 2) return { date: "", vxn: null };
+  const hdr = lines[0].split(",").map(s => s.trim());
+  const iDate = hdr.indexOf("Date");
+  const iVxn = hdr.indexOf("VXN_Close");
+  if (iDate < 0 || iVxn < 0) return { date: "", vxn: null };
+  for (let i = lines.length - 1; i >= 1; i--) {
+    const cols = lines[i].split(",");
+    if (cols.length <= Math.max(iDate, iVxn)) continue;
+    const d = cols[iDate].trim();
+    const v = parseFloat(cols[iVxn]);
+    if (d && isFinite(v) && v > 0) {
+      return { date: d, vxn: v / 100.0 };
+    }
+  }
+  return { date: "", vxn: null };
+}
+
+function formatVxnLagWarning_(sig) {
+  if (!sig || !isFinite(sig.vxn) || !(sig.vxn > 0) || !isFinite(sig.sigma_kf_sb) || !(sig.sigma_kf_sb > 0)) {
+    return "";
+  }
+  const diff = sig.vxn - sig.sigma_kf_sb;
+  const ratio = sig.vxn / sig.sigma_kf_sb;
+  if (diff >= 0.05 || ratio >= 1.25) {
+    const vxnPct = (sig.vxn * 100).toFixed(1);
+    const kfPct = (sig.sigma_kf_sb * 100).toFixed(1);
+    const dTag = sig.vxn_date ? (" · VXN日 " + sig.vxn_date) : "";
+    return "⚠️ 波動率滯後警戒：VXN " + vxnPct + "% 顯著高於 σ_KF " + kfPct + "%（+" + (diff * 100).toFixed(1) + "pp" + dTag + "），留意急跌去槓桿滯後風險";
+  }
+  return "";
+}
+
 function fetchAndPersistMarketState_(ss) {
   const res = UrlFetchApp.fetch(MARKET_CSV_URL, { muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) {
@@ -479,6 +524,19 @@ function fetchAndPersistMarketState_(ss) {
   }
   const prevState = readStateMap_(ss);
   const sig = computeMarketSignalsFromCsv_(res.getContentText());
+
+  let vxnInfo = { date: "", vxn: null };
+  try {
+    const vxnRes = UrlFetchApp.fetch(VXN_CSV_URL, { muteHttpExceptions: true });
+    if (vxnRes.getResponseCode() === 200) {
+      vxnInfo = parseLatestVxnFromCsv_(vxnRes.getContentText());
+    }
+  } catch (vxnErr) {
+    Logger.log("Warn: VXN CSV fetch failed (non-fatal): " + vxnErr.toString());
+  }
+  sig.vxn = vxnInfo.vxn;
+  sig.vxn_date = vxnInfo.date;
+
   const stale = isDataStale_(sig.date, new Date());
   const isNewTradingDay = String(prevState.last_date || "") !== sig.date;
 
@@ -500,6 +558,8 @@ function fetchAndPersistMarketState_(ss) {
     hv125: Number(sig.hv125.toFixed(6)),
     sigma_dual: Number(sig.sigma_dual.toFixed(6)),
     sigma_kf_sb: Number(sig.sigma_kf_sb.toFixed(6)),
+    vxn: isFinite(sig.vxn) ? Number(sig.vxn.toFixed(6)) : "",
+    vxn_date: sig.vxn_date || "",
     kf_x_hat: Number(sig.kf_x_hat.toFixed(6)),
     kf_p: Number(sig.kf_p.toFixed(6)),
     crisis_accel: sig.crisis_accel,
@@ -1433,39 +1493,73 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
       netEquityNtd: netEquity,
       cashNtd: snapshot.cashNtd || 0,
       cashDeltaNtd: 0,
+      cashDeltaByCurrency: {},
       extraCashNeededNtd: 0,
+      extraCashByCurrency: {},
       trades: []
     };
   }
 
+  const toSet_ = (arr) => {
+    const s = {};
+    if (arr && arr.length) {
+      for (let i = 0; i < arr.length; i++) {
+        const k = String(arr[i] || "").trim().toUpperCase();
+        if (k) s[k] = true;
+      }
+    }
+    return s;
+  };
   const allowList = (o.rebalAssets && o.rebalAssets.length)
     ? o.rebalAssets.map(s => String(s || "").trim().toUpperCase()).filter(Boolean)
     : [];
-  const allowSet = {};
-  for (let i = 0; i < allowList.length; i++) allowSet[allowList[i]] = true;
+  const allowSet = toSet_(allowList);
+  const excludeSet = toSet_(o.excludeAssets);
+  const defBuySet = toSet_(o.defBuyAssets);
+  const hasDefBuyList = Object.keys(defBuySet).length > 0;
+  const minTradeNtd = Math.max(0, Number(o.minTradeNtd) || 0);
 
+  const cashByCur = {};
   const pool = [];
   const bySym = {};
   for (let i = 0; i < snapshot.holdings.length; i++) {
     const h = snapshot.holdings[i];
-    if (h.isCash || h.isLoan) continue;
-    if (!(h.priceNtd > 0) || !isFinite(h.beta) || h.beta < 0) continue;
-    if (allowList.length) {
-      if (!allowSet[h.symbol]) continue;
-    } else if (h.category === "其他") {
+    const hCur = String(h.currency || "NTD").trim().toUpperCase();
+    if (h.isCash) {
+      cashByCur[hCur] = (cashByCur[hCur] || 0) + (isFinite(h.valueNtd) ? h.valueNtd : 0);
       continue;
     }
+    if (h.isLoan) continue;
+    if (excludeSet[h.symbol]) continue;
+    if (!(h.priceNtd > 0) || !isFinite(h.beta) || h.beta < 0) continue;
+
+    const isIlliquidOrMisclassified =
+      h.category === "其他" ||
+      h.category === "加密貨幣" ||
+      /crypto/i.test(h.category || "") ||
+      hCur === "CRYPTO";
+
+    if (allowList.length) {
+      if (!allowSet[h.symbol]) continue;
+    } else if (isIlliquidOrMisclassified) {
+      continue;
+    }
+
+    const initSh = Math.max(0, h.shares);
+    if (initSh <= 0 && !defBuySet[h.symbol] && !allowSet[h.symbol]) continue;
     if (bySym[h.symbol]) continue;
+
     const item = {
       symbol: h.symbol,
       name: h.name,
-      currency: h.currency,
+      currency: hCur,
       priceOrig: h.priceOrig,
       priceNtd: h.priceNtd,
-      initShares: Math.max(0, h.shares),
-      remShares: Math.max(0, h.shares),
+      initShares: initSh,
+      remShares: initSh,
       deltaShares: 0,
-      beta: h.beta
+      beta: h.beta,
+      isDefBuy: !!defBuySet[h.symbol]
     };
     pool.push(item);
     bySym[item.symbol] = item;
@@ -1475,12 +1569,21 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     return { ok: false, reason: "NO_TRADABLE_ASSETS" };
   }
 
-  const levTier  = pool.filter(a => a.beta > 1.2);
-  const coreTier = pool.filter(a => a.beta >= 0.8 && a.beta <= 1.2);
-  const defTier  = pool.filter(a => a.beta >= 0 && a.beta < 0.8);
+  // Group assets into currency-segregated pools
+  const curPoolsMap = {};
+  const curValMap = {};
+  for (let i = 0; i < pool.length; i++) {
+    const a = pool[i];
+    if (!curPoolsMap[a.currency]) {
+      curPoolsMap[a.currency] = [];
+      curValMap[a.currency] = 0;
+    }
+    curPoolsMap[a.currency].push(a);
+    curValMap[a.currency] += a.initShares * a.priceNtd;
+  }
+  const currencies = Object.keys(curPoolsMap).sort((a, b) => curValMap[b] - curValMap[a]);
 
   let remExp = deltaExpTarget;
-  let cashDeltaNtd = 0;
 
   const weightList = (list, useHoldingsOnly) => {
     const eligible = useHoldingsOnly ? list.filter(a => a.remShares * a.priceNtd > 0) : list;
@@ -1531,20 +1634,16 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     }
     if (actualSoldNtd <= 0) return;
 
-    let actualBoughtNtd = 0;
     for (let i = 0; i < buyers.length; i++) {
       const a = buyers[i].asset;
       const sh = Math.round((actualSoldNtd * buyers[i].w) / a.priceNtd);
       if (sh > 0) {
         a.remShares += sh;
         a.deltaShares += sh;
-        const amt = sh * a.priceNtd;
-        actualBoughtNtd += amt;
-        actualExpDelta += amt * a.beta;
+        actualExpDelta += sh * a.priceNtd * a.beta;
       }
     }
 
-    cashDeltaNtd += (actualSoldNtd - actualBoughtNtd);
     remExp -= actualExpDelta;
   };
 
@@ -1570,9 +1669,7 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
         if (sh > 0) {
           a.remShares -= sh;
           a.deltaShares -= sh;
-          const amt = sh * a.priceNtd;
-          cashDeltaNtd += amt;
-          actualExpDelta -= amt * a.beta;
+          actualExpDelta -= sh * a.priceNtd * a.beta;
         }
       }
       remExp -= actualExpDelta;
@@ -1590,44 +1687,62 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
         if (sh > 0) {
           a.remShares += sh;
           a.deltaShares += sh;
-          const amt = sh * a.priceNtd;
-          cashDeltaNtd -= amt;
-          actualExpDelta += amt * a.beta;
+          actualExpDelta += sh * a.priceNtd * a.beta;
         }
       }
       remExp -= actualExpDelta;
     }
   };
 
-  if (remExp < 0) {
-    // Reduce Beta: Lev -> Core -> Defensive -> Cash
-    executeSwap(levTier, coreTier);
-    executeSwap(levTier, defTier);
-    executeSwap(coreTier, defTier);
-    executeCashLeg(levTier);
-    executeCashLeg(coreTier);
-    executeCashLeg(defTier);
-  } else {
-    // Increase Beta: if target <= 1.0 prefer Core first; otherwise Core/Def -> Lev -> Cash
-    if (targetBeta <= 1.0 && coreTier.length) {
-      executeSwap(defTier, coreTier);
+  for (let c = 0; c < currencies.length; c++) {
+    if (Math.abs(remExp) < epsExp) break;
+    const cPool = curPoolsMap[currencies[c]];
+    const levTier  = cPool.filter(a => a.beta > 1.2);
+    const coreTier = cPool.filter(a => a.beta >= 0.8 && a.beta <= 1.2);
+    const defTier  = cPool.filter(a => a.beta >= 0 && a.beta < 0.8);
+    const defBuyExplicit = defTier.filter(a => a.isDefBuy);
+    const defBuyTargets = (hasDefBuyList && defBuyExplicit.length) ? defBuyExplicit : defTier;
+
+    if (remExp < 0) {
+      // P0 Guardrail: NEVER sell 2x/3x (levTier) to buy 1x (coreTier).
+      // Reduce Beta: Lev -> Defensive (if any) or Cash; Core -> Defensive or Cash.
+      if (defBuyTargets.length) {
+        executeSwap(levTier, defBuyTargets);
+        executeSwap(coreTier, defBuyTargets);
+      }
+      executeCashLeg(levTier);
       executeCashLeg(coreTier);
+      executeCashLeg(defTier);
+    } else {
+      // Increase Beta within same currency pool
+      if (targetBeta <= 1.0 && coreTier.length) {
+        executeSwap(defTier, coreTier);
+        executeCashLeg(coreTier);
+      }
+      executeSwap(coreTier, levTier);
+      executeSwap(defTier, levTier);
+      executeSwap(defTier, coreTier);
+      executeCashLeg(levTier);
+      executeCashLeg(coreTier);
+      executeCashLeg(defTier);
     }
-    executeSwap(coreTier, levTier);
-    executeSwap(defTier, levTier);
-    executeSwap(defTier, coreTier);
-    executeCashLeg(levTier);
-    executeCashLeg(coreTier);
-    executeCashLeg(defTier);
   }
 
   let totalActualExpDelta = 0;
+  let cashDeltaNtd = 0;
+  const cashDeltaByCurrency = {};
   const trades = [];
   for (let i = 0; i < pool.length; i++) {
     const a = pool[i];
     if (a.deltaShares === 0) continue;
     const amtNtd = Math.abs(a.deltaShares) * a.priceNtd;
-    totalActualExpDelta += a.deltaShares * a.priceNtd * a.beta;
+    if (minTradeNtd > 0 && amtNtd < minTradeNtd) continue;
+
+    const signedAmtNtd = a.deltaShares * a.priceNtd;
+    totalActualExpDelta += signedAmtNtd * a.beta;
+    cashDeltaNtd -= signedAmtNtd;
+    cashDeltaByCurrency[a.currency] = (cashDeltaByCurrency[a.currency] || 0) - signedAmtNtd;
+
     trades.push({
       symbol: a.symbol,
       name: a.name,
@@ -1651,6 +1766,17 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
   const availCash = Math.max(0, snapshot.cashNtd || 0);
   const extraCashNeededNtd = cashDeltaNtd < -availCash ? Math.round(-cashDeltaNtd - availCash) : 0;
 
+  const extraCashByCurrency = {};
+  const deltaCurKeys = Object.keys(cashDeltaByCurrency);
+  for (let i = 0; i < deltaCurKeys.length; i++) {
+    const k = deltaCurKeys[i];
+    cashDeltaByCurrency[k] = Math.round(cashDeltaByCurrency[k]);
+    const availCur = Math.max(0, cashByCur[k] || 0);
+    if (cashDeltaByCurrency[k] < -availCur) {
+      extraCashByCurrency[k] = Math.round(-cashDeltaByCurrency[k] - availCur);
+    }
+  }
+
   return {
     ok: true,
     targetBeta: targetBeta,
@@ -1659,7 +1785,9 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     netEquityNtd: Math.round(netEquity),
     cashNtd: Math.round(snapshot.cashNtd || 0),
     cashDeltaNtd: Math.round(cashDeltaNtd),
+    cashDeltaByCurrency: cashDeltaByCurrency,
     extraCashNeededNtd: extraCashNeededNtd,
+    extraCashByCurrency: extraCashByCurrency,
     trades: trades
   };
 }
@@ -1673,7 +1801,7 @@ function formatRebalancePlanLines_(plan, ruleObj) {
   ];
   for (let i = 0; i < plan.trades.length; i++) {
     const t = plan.trades[i];
-    lines.push("• " + t.action + " " + t.symbol + " " + formatInt_(t.shares) + " 股（約 NT$" + formatInt_(t.amountNtd) + "）");
+    lines.push("• " + t.action + " " + t.symbol + " " + formatInt_(t.shares) + " 股（" + t.currency + "｜約 NT$" + formatInt_(t.amountNtd) + "）");
   }
   let cashSummary;
   if (Math.abs(plan.cashDeltaNtd) < 1000) {
@@ -1685,6 +1813,14 @@ function formatRebalancePlanLines_(plan, ruleObj) {
     if (plan.extraCashNeededNtd > 1000) {
       cashSummary += "（⚠️ 超出帳上現金約 NT$" + formatInt_(plan.extraCashNeededNtd) + "）";
     }
+  }
+  const curKeys = plan.cashDeltaByCurrency ? Object.keys(plan.cashDeltaByCurrency) : [];
+  if (curKeys.length > 1) {
+    const poolParts = curKeys.map(k => {
+      const d = plan.cashDeltaByCurrency[k];
+      return k + " " + (d >= 0 ? "+" : "-") + "NT$" + formatInt_(Math.abs(d));
+    });
+    cashSummary += "〔分幣別：" + poolParts.join(" / ") + "〕";
   }
   lines.push("• 預估調倉後 Beta：" + plan.estimatedBeta.toFixed(3) + "｜" + cashSummary);
   return lines;
@@ -1763,10 +1899,18 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
   }
 
   const triggered = evalRes.rules.filter(r => r.triggered);
+  const rawSheetTime = readTabNamedValue_(ss, sheet, accountName, "sheetTime");
+  let sheetDateStr = "未知";
+  if (rawSheetTime) {
+    const sdt = rawSheetTime instanceof Date ? rawSheetTime : new Date(rawSheetTime);
+    if (!isNaN(sdt.getTime())) {
+      sheetDateStr = Utilities.formatDate(sdt, Session.getScriptTimeZone(), "yyyy-MM-dd");
+    }
+  }
   const lines = [
     "Hi, " + accountName + "! 👋",
     "⚠️ 觸發再平衡警報（" + triggered.length + "/" + evalRes.rules.length + " 項規則）",
-    "📊 目前 Beta：" + actualBeta.toFixed(3) + "（數據日 " + ctx.signal.date + "）"
+    "📊 目前 Beta：" + actualBeta.toFixed(3) + "（持倉日 " + sheetDateStr + "｜市場日 " + ctx.signal.date + "）"
   ];
 
   for (let i = 0; i < triggered.length; i++) {
@@ -1789,13 +1933,21 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
     try {
       const sheetValues = sheet.getDataRange().getValues();
       const snapshot = extractPortfolioSnapshotFromValues_(sheetValues, actualBeta);
-      const plan = computeRebalanceTradePlan_(snapshot, primaryRule.target_beta, { rebalAssets: cfg.rebalAssets });
+      const plan = computeRebalanceTradePlan_(snapshot, primaryRule.target_beta, {
+        rebalAssets: cfg.rebalAssets,
+        defBuyAssets: cfg.defBuyAssets,
+        excludeAssets: cfg.excludeAssets,
+        minTradeNtd: cfg.minTradeNtd
+      });
       const planLines = formatRebalancePlanLines_(plan, primaryRule);
       for (let i = 0; i < planLines.length; i++) lines.push(planLines[i]);
     } catch (planErr) {
       Logger.log("Warn: Rebalance share calculation skipped for " + accountName + ": " + planErr.toString());
     }
   }
+
+  const vxnWarnAlert = formatVxnLagWarning_(ctx.signal);
+  if (vxnWarnAlert) lines.push(vxnWarnAlert);
 
   if (ctx.stale) {
     lines.push("⏳ 注意：GitHub 市場數據已逾 " + STALE_CALENDAR_DAYS + " 日未更新，請確認 Actions 狀態。");
@@ -1849,7 +2001,7 @@ function checkEveryBeta(marketCtx, cfgBundle) {
   const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
   const fullDate = formattedDate + "（" + weekdays[dt.getDay()] + "）";
 
-  const lines = [fullDate];
+  const lines = ["🗓 持倉日期：" + fullDate];
   for (let i = 0; i < betas.length; i++) {
     const icon = medals[Math.min(i, medals.length - 1)];
     lines.push(icon + "\t" + betas[i].account + "'s Beta：" + betas[i].beta.toFixed(3));
@@ -1857,9 +2009,14 @@ function checkEveryBeta(marketCtx, cfgBundle) {
 
   if (marketCtx && marketCtx.signal) {
     const s = marketCtx.signal;
+    const vxnPart = (isFinite(s.vxn) && s.vxn > 0)
+      ? (" · VXN " + (s.vxn * 100).toFixed(1) + "%" + (s.vxn_date && s.vxn_date !== s.date ? "(" + s.vxn_date + ")" : ""))
+      : "";
     lines.push("──────────");
-    lines.push("📡 NDX (" + s.date + ") σ_KF " + (s.sigma_kf_sb * 100).toFixed(1) + "% · Dual " + (s.sigma_dual * 100).toFixed(1) + "% · ^IRX " + (s.rf_ann * 100).toFixed(2) + "%");
+    lines.push("📡 市場日 " + s.date + "｜σ_KF " + (s.sigma_kf_sb * 100).toFixed(1) + "%" + vxnPart + " · Dual " + (s.sigma_dual * 100).toFixed(1) + "% · ^IRX " + (s.rf_ann * 100).toFixed(2) + "%");
     lines.push("🎯 Top1 Rate-Kelly KF 目標：" + marketCtx.targets.rate_kelly_kf.toFixed(2) + "×（" + formatBetaAlloc_(marketCtx.targets.rate_kelly_kf) + "）");
+    const vxnWarnDaily = formatVxnLagWarning_(s);
+    if (vxnWarnDaily) lines.push(vxnWarnDaily);
     if (marketCtx.stale) {
       lines.push("⚠️ 市場數據逾 " + STALE_CALENDAR_DAYS + " 日未更新！");
     }
