@@ -3522,10 +3522,17 @@ async function buildPrintCanvas(tabId) {
     }
   }
 
-  // Report footer — license / copyright / disclaimer
+  // Report footer — metadata / seed / license / disclaimer
+  let metaLine = '';
+  try {
+    const _gp = getParams();
+    const _ts = new Date().toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
+    metaLine = `匯出時間：${_ts} ｜ 模擬：${_gp.numSims} 條 × ${_gp.years} 年（${_gp.sampling}，L=${_gp.blockLen}d）｜ PRNG：Browser Math.random()（unseeded）｜ KF R₁₀=0.06218128`;
+  } catch(_) {}
   const rptFooter = document.createElement('div');
   rptFooter.style.cssText = 'margin-top:14px;padding-top:8px;border-top:1px solid #1f2937;font-size:7.5px;color:#374151;line-height:1.7;text-align:center';
   rptFooter.innerHTML = `
+    ${metaLine ? `<div style="color:#6b7280;margin-bottom:3px;font-family:monospace">${metaLine}</div>` : ''}
     <div style="color:#4b5563;font-weight:600;margin-bottom:2px">⚠ 風險聲明 · Risk Disclaimer</div>
     <div>本報告由 ${ASSET_META.base} Monte Carlo Simulator 自動產生，僅供學術研究與教育用途，不構成任何投資建議或要約。槓桿投資涉及高度風險，可能導致損失超過本金。</div>
     <div>This report is for educational and research purposes only and does not constitute investment advice. Leveraged instruments involve substantial risk and may result in losses exceeding initial capital. Past performance does not guarantee future results.</div>
@@ -6335,13 +6342,13 @@ function drawCompBoxPlots(all) {
       `<div class="hbx-metrics" id="cmp-hbx-metrics">${metricBtnsHtml}</div>` +
       `<div class="hbx-sub">` +
         `<span id="cmp-hbx-sub"></span>` +
-        `<span class="hbx-legend"><span><i class="hbx-legend-med"></i>中位數 P50</span><span><i class="hbx-legend-mean"></i>平均值</span><span>├─┤ P5–P95</span></span>` +
+        `<span class="hbx-legend"><span><i class="hbx-legend-med"></i>中位數 P50</span><span><i class="hbx-legend-mean"></i>平均值</span><span>├─┤ P5–P95（不繪離群點；未恢復右設限為期滿）</span></span>` +
       `</div>` +
       `<div id="cmp-hbx-body"></div>` +
     `</div>` +
     `<div id="cmp-box-vert-wrap" class="hidden">` +
       `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">` +
-        `<span class="chart-title" style="margin:0">盒鬚分佈對比（舊版直式）</span>` +
+        `<span class="chart-title" style="margin:0">盒鬚分佈對比（舊版直式 · 鬚線 P5–P95，outlierRadius: 0；恢復期未回本右設限為期滿）</span>` +
         modeTogHtml('vert') +
       `</div>` +
       `<div class="cmp-box-vert-grid">` +
