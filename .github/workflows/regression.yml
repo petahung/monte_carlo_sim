@@ -1,0 +1,39 @@
+name: Numerical Regression Tests
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - "index.html"
+      - "gas/**"
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/regression.yml"
+  push:
+    branches: [ main ]
+    paths:
+      - "index.html"
+      - "gas/**"
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/regression.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: Zero-Dep Node Regression (T1-T5)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run node --test suite
+        run: node --test tests/*.test.js
