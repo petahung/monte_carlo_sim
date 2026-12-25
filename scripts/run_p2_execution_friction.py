@@ -56,6 +56,11 @@ def simulate_range_friction(
     lag_extra: int = 0,
     is_static: bool = False,
 ) -> Dict[str, Any]:
+    """Simulate 1x/2x/Cash portfolio with brokerage cost, TW ETF sell tax, and execution lag.
+
+    Note: Notional turnover/sell tax use pre-fee gross (an O(fee^2) approximation at 5-30 bps),
+    and sub-window runs (e.g., crisis slices) enter at start_idx with fee=0.0.
+    """
     v1, v2, vc = 100.0, 0.0, 0.0
     peak = 100.0
     mdd = 0.0
@@ -324,7 +329,7 @@ def main() -> None:
             r5 = simulate_range_friction(ndx, tgts, WARMUP_DAYS, ndx["n"], cost_bps=5.0, sell_tax_bps=tax_bps, lag_extra=lag_extra, is_static=is_st)
             r20 = simulate_range_friction(ndx, tgts, WARMUP_DAYS, ndx["n"], cost_bps=20.0, sell_tax_bps=tax_bps, lag_extra=lag_extra, is_static=is_st)
             print(
-                f"  {albl:<26} | 5bp {r5['cagr']*100:5.2f}% / Sh {r5['sharpe']:5.3f} / Cal {r5['calmar']:5.3f} / MDD {r5['mdd']*100:5.1f}% / TO {r5['to']*100:3.0f}% ({r5['tr_yr']:4.1f} tr) | "
+                f"  {albl:<26} | 5bp {r5['cagr']*100:5.2f}% / Sh {r5['sharpe']:5.3f} / Cal {r5['calmar']:5.3f} / MDD {r5['mdd']*100:5.1f}% / Avgβ {r5['avg_beta']:4.2f}x / TO {r5['to']*100:3.0f}% ({r5['tr_yr']:4.1f} tr) | "
                 f"20bp {r20['cagr']*100:5.2f}% / Sh {r20['sharpe']:5.3f}"
             )
 
@@ -397,7 +402,7 @@ def main() -> None:
     print(f"\n=== 4. PAIRED MC ({args.sims} paths) & MATCHED IN-PATH ({args.in_path_sims} paths) UNDER R1–R3 ===")
     for rlbl, _, _ in regimes[1:]:
         print(f"\n--- {rlbl} ---")
-        for mode_lbl, mp_map, n_p in [("Stitched 1000p", mc_map, args.sims), ("In-Path  200p", in_map, args.in_path_sims)]:
+        for mode_lbl, mp_map, n_p in [(f"Stitched {args.sims}p", mc_map, args.sims), (f"In-Path  {args.in_path_sims}p", in_map, args.in_path_sims)]:
             for ak, albl, _, _ in mc_arms:
                 parts = []
                 for bps in (5.0, 20.0):
