@@ -68,7 +68,7 @@ jobs:
             git diff --stat "${DIFF_RANGE}"
             echo ""
             echo "=== CODE & DOCS DIFF ==="
-            git diff "${DIFF_RANGE}" -- . ':!data/*.csv' ':!data/*.json' ':!ndx_strategy_report.html' ':!reports/archive/*.html'
+            git diff "${DIFF_RANGE}" -- . ':!data/*.csv' ':!data/*.json' ':!tests/fixtures/*.csv' ':!ndx_strategy_report.html' ':!reports/archive/*.html'
           } > pr_diff.patch
 
       - name: Run Two-Layer Audit
