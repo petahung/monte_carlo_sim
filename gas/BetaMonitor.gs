@@ -1000,8 +1000,9 @@ function buildAllocationTabGrid_(tabName, items, manualRows, opts) {
   const bndRow = lastRow + 3;
   const manualStart = 6 + items.length;
 
+  const fallbackFx = (isFinite(o.fallbackFx) && Number(o.fallbackFx) > 0) ? Number(Number(o.fallbackFx).toFixed(4)) : 32.0;
   const fxFormula = isPrimaryFx
-    ? '=GOOGLEFINANCE("currency:usdtwd")'
+    ? '=IFERROR(GOOGLEFINANCE("currency:usdtwd"),' + fallbackFx + ')'
     : "='" + primaryTab.replace(/'/g, "''") + "'!B3";
 
   const grid = [
@@ -1098,13 +1099,27 @@ function readPreservedTabState_(sh) {
   const preservedManual = {};
   const preservedHoldings = {};
   let preservedBounds = null;
+  let preservedFx = null;
   if (!sh || sh.getLastRow() < 6) {
-    return { preservedManual: preservedManual, preservedHoldings: preservedHoldings, preservedBounds: preservedBounds };
+    return { preservedManual: preservedManual, preservedHoldings: preservedHoldings, preservedBounds: preservedBounds, preservedFx: preservedFx };
   }
   const nRows = sh.getLastRow();
   const nCols = Math.min(18, sh.getLastColumn());
   const vals = sh.getRange(1, 1, nRows, nCols).getValues();
   const forms = sh.getRange(1, 1, nRows, nCols).getFormulas();
+
+  if (nRows >= 3 && nCols >= 2) {
+    const fxVal = Number(vals[2][1]);
+    if (typeof vals[2][1] === "number" && isFinite(fxVal) && fxVal > 10 && fxVal < 100) {
+      preservedFx = fxVal;
+    } else {
+      const fxMatch = String(forms[2][1] || "").match(/IFERROR\s*\(\s*GOOGLEFINANCE\s*\([^)]+\)\s*,\s*([0-9]+(?:\.[0-9]+)?)\s*\)/i);
+      if (fxMatch) {
+        const parsedFx = Number(fxMatch[1]);
+        if (isFinite(parsedFx) && parsedFx > 10 && parsedFx < 100) preservedFx = parsedFx;
+      }
+    }
+  }
 
   for (let r = 5; r < vals.length; r++) {
     const code = String(vals[r][0] || "").trim();
@@ -1129,7 +1144,7 @@ function readPreservedTabState_(sh) {
       preservedHoldings[code] = { beta: isFinite(betaVal) ? betaVal : NaN, targetRaw: targetRaw };
     }
   }
-  return { preservedManual: preservedManual, preservedHoldings: preservedHoldings, preservedBounds: preservedBounds };
+  return { preservedManual: preservedManual, preservedHoldings: preservedHoldings, preservedBounds: preservedBounds, preservedFx: preservedFx };
 }
 
 function writeAndFormatAllocationTab_(ss, tabName, built, isPrimary) {
@@ -1260,7 +1275,8 @@ function buildStockerXAllocationSheet(forceRebuild) {
         sourceLabel: "StockerX: " + f.getName() + " (Crypto分頁+手動現金/負債)",
         preservedManual: prev.preservedManual,
         preservedHoldings: prev.preservedHoldings,
-        preservedBounds: prev.preservedBounds
+        preservedBounds: prev.preservedBounds,
+        fallbackFx: prev.preservedFx
       });
       writeAndFormatAllocationTab_(outSS, acct, built, acct === primaryTab);
       props.setProperty("LastTranslatedFileID_" + acct, f.getId());
@@ -1852,6 +1868,60 @@ function readTabNamedValue_(ss, sh, tabName, baseName) {
   return null;
 }
 
+/**
+ * Pure scanner over a 2D sheet values grid (rows 1..N, cols A..R) to pinpoint
+ * which FX cell (B3) or holding row (E: price, I: NTD value, Q: exposure) caused #N/A.
+ */
+function findNaSourcesFromValues_(values) {
+  const rootHits = [];
+  const downstreamHits = [];
+  if (!values || !values.length) return rootHits;
+
+  const isErrStr_ = (v) => {
+    const s = String(v === null || v === undefined ? "" : v).trim();
+    return /^#(N\/A|ERROR!|VALUE!|REF!|NAME\?|DIV\/0!|NUM!|NULL!)$/i.test(s) || /^Loading\.\.\.$/i.test(s);
+  };
+
+  if (values.length >= 3 && values[2].length >= 2 && isErrStr_(values[2][1])) {
+    rootHits.push("B3 匯率 (" + String(values[2][1]).trim() + ")");
+  }
+
+  for (let r = 5; r < values.length; r++) {
+    const row = values[r];
+    if (!row || !row.length) continue;
+    const code = String(row[0] || "").trim();
+    if (!code) continue; // skip summary/blank rows (totRow, betaRow, etc.)
+
+    const pxVal = row.length > 4 ? row[4] : "";
+    const ntdVal = row.length > 8 ? row[8] : "";
+    const expVal = row.length > 16 ? row[16] : "";
+    const rowNum = r + 1;
+
+    if (isErrStr_(pxVal)) {
+      rootHits.push(code + " (第" + rowNum + "列 E欄=" + String(pxVal).trim() + ")");
+    } else if (isErrStr_(ntdVal)) {
+      downstreamHits.push(code + " (第" + rowNum + "列 I欄=" + String(ntdVal).trim() + ")");
+    } else if (isErrStr_(expVal)) {
+      downstreamHits.push(code + " (第" + rowNum + "列 Q欄=" + String(expVal).trim() + ")");
+    }
+  }
+  return rootHits.length ? rootHits : downstreamHits;
+}
+
+function diagnoseSheetNaSources_(sh) {
+  if (!sh) return [];
+  try {
+    const nRows = Math.min(sh.getLastRow(), 150);
+    const nCols = Math.min(18, sh.getLastColumn());
+    if (nRows < 3 || nCols < 5) return [];
+    const vals = sh.getRange(1, 1, nRows, nCols).getValues();
+    return findNaSourcesFromValues_(vals);
+  } catch (e) {
+    Logger.log("Warn: diagnoseSheetNaSources_ failed: " + e);
+    return [];
+  }
+}
+
 function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
   const ss = getMainSS_();
   const bundle = cfgBundle || loadAccountConfigs_(ss);
@@ -1867,18 +1937,31 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
     return;
   }
 
-  const actualBeta = readTabNamedValue_(ss, sheet, accountName, "CurrentBeta");
+  let actualBeta = readTabNamedValue_(ss, sheet, accountName, "CurrentBeta");
+  for (let retry = 0; retry < 2 && (typeof actualBeta !== "number" || !isFinite(actualBeta)); retry++) {
+    Logger.log("Info: CurrentBeta not finite for " + accountName + " (retry " + (retry + 1) + "/2); flushing and waiting 3s...");
+    Utilities.sleep(3000);
+    SpreadsheetApp.flush();
+    actualBeta = readTabNamedValue_(ss, sheet, accountName, "CurrentBeta");
+  }
   const upperLimit = readTabNamedValue_(ss, sheet, accountName, "BetaUpperBound");
   const lowerLimit = readTabNamedValue_(ss, sheet, accountName, "BetaLowerBound");
   const ctx = marketCtx || fetchAndPersistMarketState_(ss);
   if (typeof actualBeta !== "number" || !isFinite(actualBeta)) {
     const rawStr = (actualBeta === null || actualBeta === undefined || actualBeta === "") ? "空白" : String(actualBeta);
-    Logger.log("Warn: CurrentBeta is not a finite number for " + accountName + " (raw=" + rawStr + ")");
+    const naSources = diagnoseSheetNaSources_(sheet);
+    Logger.log("Warn: CurrentBeta is not a finite number for " + accountName + " (raw=" + rawStr + ", sources=" + naSources.join("; ") + ")");
     const warnLines = [
       "Hi, " + accountName + "! ⚠️",
-      "試算表「" + accountName + "」的 CurrentBeta 目前異常（讀值：" + rawStr + "），本次無法判斷是否觸發再平衡。",
-      "💡 常見原因：GOOGLEFINANCE 暫時回傳 #N/A 污染了總計列，請檢查該分頁報價公式或稍後重跑。"
+      "試算表「" + accountName + "」的 CurrentBeta 目前異常（讀值：" + rawStr + "），本次無法判斷是否觸發再平衡。"
     ];
+    if (naSources.length) {
+      const shown = naSources.slice(0, 5).join("、");
+      const suffix = naSources.length > 5 ? "…等共 " + naSources.length + " 筆" : "";
+      warnLines.push("🔍 異常來源：" + shown + suffix);
+    } else {
+      warnLines.push("💡 常見原因：GOOGLEFINANCE 暫時回傳 #N/A 污染了總計列，請檢查該分頁報價公式或稍後重跑。");
+    }
     if (ctx && ctx.signal && ctx.targets && isFinite(ctx.targets.rate_kelly_kf)) {
       warnLines.push("🎯 參考：今日 Top1 Rate-Kelly KF 目標 Beta 為 " + ctx.targets.rate_kelly_kf.toFixed(2) + "×（數據日 " + ctx.signal.date + "）");
     }
