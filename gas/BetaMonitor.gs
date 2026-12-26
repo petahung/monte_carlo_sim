@@ -2156,13 +2156,33 @@ function periodicCheckBeta() {
 function doGet(e) {
   const expectedToken = getProp_("WidgetToken", false);
   const providedToken = (e && e.parameter && e.parameter.token) ? String(e.parameter.token) : "";
-  if (expectedToken && providedToken !== expectedToken) {
+  const action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action).trim().toLowerCase() : "";
+  if ((expectedToken && providedToken !== expectedToken) || (action === "notify" && (!expectedToken || providedToken !== expectedToken))) {
     return jsonResponse_({ error: "unauthorized" });
   }
 
   try {
     const ss = getMainSS_();
     const bundle = loadAccountConfigs_(ss);
+    if (action === "notify") {
+      const marketCtx = fetchAndPersistMarketState_(ss);
+      const reqAcct = (e && e.parameter && e.parameter.account) ? String(e.parameter.account).trim() : "";
+      if (reqAcct) {
+        if (!bundle.byName[reqAcct]) {
+          return jsonResponse_({ error: "unknown_account" });
+        }
+        checkBetaAndNotify(reqAcct, marketCtx, bundle);
+      } else {
+        checkEveryBeta(marketCtx, bundle);
+      }
+      return jsonResponse_({
+        ok: true,
+        action: "notify",
+        date: marketCtx.signal ? marketCtx.signal.date : "",
+        account: reqAcct || "all"
+      });
+    }
+
     const defaultAcct = bundle.primary ? bundle.primary.account : "Acct1";
     const account = (e && e.parameter && e.parameter.account) ? String(e.parameter.account).trim() : defaultAcct;
     const cfg = bundle.byName[account];
