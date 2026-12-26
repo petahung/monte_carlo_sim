@@ -46,6 +46,10 @@
 - `mm_kf`：**Top 3** Moreira-Muir `1/σ²` (`KF-Smooth↑`，固定常數 `c`、不追蹤動態利率)
 - `rate_lo_065`：**Top 4** Rate-Lo 防禦版 (`SR=0.65, Dual-HV`)
 - `lo_20_12`：**Top 5** Lo Dual 防禦版 (`20%/1.2×, Dual-HV`，無 `μ`、無 `r_f`)
+- **多策略權重混合（選填 `:權重` 語法，完全向下相容）**：
+  - 不寫權重（如 `beta_drift,rate_kelly_kf`）維持各規則獨立通報。
+  - 加上 `:權重` 或 `:百分比%`（如 `rate_kelly_kf:0.6,beta_drift:0.4`、`rate_kelly_kf:60%,lo_20_12:40%`）時，會自動正規化權重並合併為單一 `blended` 目標 Beta，僅與 `CurrentBeta` 比對一次死區 `deadband`（`beta_drift` 納入混合時自動取靜態中點 `(BetaLowerBound + BetaUpperBound) / 2`）。
+  - 亦可混搭獨立護欄與混合規則（如 `beta_drift,rate_kelly_kf:0.6,lo_20_12:0.4`）。
 
 ### 多資產建議調倉股數試算（僅附於私人 LINE / Email 警報）
 - 觸發警報時，會以**第一條觸發的動態規則**（若僅觸發 `beta_drift`，則取被觸碰的上下限邊界值）自動計算一版建議買賣股數；`doGet()` Widget JSON 仍維持精簡，**絕不外洩資產金額或股數**。

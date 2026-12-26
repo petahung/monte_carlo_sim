@@ -75,6 +75,27 @@ jobs:
               throw new Error("Multi-rule evaluation failed: " + JSON.stringify(ev));
             }
 
+            // 4b. Verify weighted multi-strategy blending (dynamic + static midpoint & multi-dynamic)
+            const tRk = ctx.computeRuleTargetBeta_("rate_kelly_kf", sig, cfg);
+            const tLo = ctx.computeRuleTargetBeta_("lo_20_12", sig, cfg);
+            const blendStaticCfg = Object.assign({}, cfg, { rules: ["rate_kelly_kf:0.6", "beta_drift:0.4"] });
+            const evBlend1 = ctx.evaluateAccountRules_(1.20, 1.00, 1.40, sig, blendStaticCfg);
+            const expectedBlend1 = 0.6 * tRk + 0.4 * 1.20;
+            if (evBlend1.rules.length !== 1 || evBlend1.rules[0].rule !== "blended" || Math.abs(evBlend1.primaryTargetBeta - expectedBlend1) > 1e-9) {
+              throw new Error("Blended dynamic+static evaluation failed: " + JSON.stringify(evBlend1));
+            }
+            const blendDynCfg = Object.assign({}, cfg, { rules: ["beta_drift", "rate_kelly_kf:60%", "lo_20_12:40%"] });
+            const evBlend2 = ctx.evaluateAccountRules_(1.20, 1.00, 1.40, sig, blendDynCfg);
+            const expectedBlend2 = 0.6 * tRk + 0.4 * tLo;
+            const b2Rule = evBlend2.rules.find(r => r.rule === "blended");
+            if (evBlend2.rules.length !== 2 || !b2Rule || Math.abs(evBlend2.primaryTargetBeta - expectedBlend2) > 1e-9 || b2Rule.components.length !== 2) {
+              throw new Error("Mixed independent+blended evaluation failed: " + JSON.stringify(evBlend2));
+            }
+            const pickedBlend = ctx.pickRebalanceRule_(evBlend1.rules.filter(r => r.triggered));
+            if (evBlend1.anyTriggered && (!pickedBlend || pickedBlend.rule !== "blended")) {
+              throw new Error("pickRebalanceRule_ failed to pick blended rule: " + JSON.stringify(pickedBlend));
+            }
+
             // 5. Verify stale-data guard
             if (ctx.isDataStale_("2026-12-18", new Date("2026-12-19T12:00:00Z")) !== false) {
               throw new Error("Stale guard false-positive");
