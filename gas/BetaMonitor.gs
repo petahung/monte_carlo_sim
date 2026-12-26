@@ -418,15 +418,75 @@ function formatBetaAlloc_(w) {
 }
 
 /**
- * Evaluate ALL configured rules for an account (supports multi-rule alerting).
+ * Parse a rule token list (e.g. ["rate_kelly_kf:0.6", "beta_drift:0.4"] or
+ * ["beta_drift", "rate_kelly_kf"]). Entries with an explicit positive weight
+ * (`:0.6`, `:60%`, `=0.6`) are marked for blending; unweighted entries remain
+ * independent rules (100% backward compatible).
+ */
+function parseRuleEntries_(rulesList) {
+  const raw = Array.isArray(rulesList)
+    ? rulesList
+    : String(rulesList || "beta_drift").split(/[,;+|]/);
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const token = String(raw[i] || "").trim().toLowerCase();
+    if (!token) continue;
+    const m = token.match(/^([a-z0-9_]+)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)(%?)$/);
+    if (m) {
+      let w = parseFloat(m[2]);
+      if (m[3] === "%") w = w / 100.0;
+      if (isFinite(w) && w > 0) {
+        out.push({ rule: m[1], weight: w, hasWeight: true });
+        continue;
+      }
+    }
+    const cleanName = token.split(/[:=]/)[0].trim();
+    if (cleanName) {
+      out.push({ rule: cleanName, weight: null, hasWeight: false });
+    }
+  }
+  return out.length ? out : [{ rule: "beta_drift", weight: null, hasWeight: false }];
+}
+
+/**
+ * Evaluate ALL configured rules for an account.
+ *  - Unweighted entries (e.g. "beta_drift,rate_kelly_kf") are evaluated independently.
+ *  - Weighted entries (e.g. "rate_kelly_kf:0.6,beta_drift:0.4" or "rate_kelly_kf:0.6,lo_20_12:0.4")
+ *    are normalized to sum=1 and combined into a single `blended` target Beta rule checked once
+ *    against `cfg.deadband`. For `beta_drift` inside a blend, its target is the static midpoint
+ *    `(lowerLimit + upperLimit) / 2`.
  */
 function evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg) {
+  const entries = parseRuleEntries_(cfg.rules);
   const results = [];
   let anyTriggered = false;
   let primaryTargetBeta = null;
 
-  for (let i = 0; i < cfg.rules.length; i++) {
-    const rule = cfg.rules[i];
+  const blendRaw = [];
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const rule = entry.rule;
+
+    if (entry.hasWeight) {
+      let compTarget = null;
+      if (rule === "beta_drift") {
+        if (isFinite(lowerLimit) && isFinite(upperLimit)) {
+          compTarget = 0.5 * (lowerLimit + upperLimit);
+        } else if (isFinite(upperLimit)) {
+          compTarget = upperLimit;
+        } else if (isFinite(lowerLimit)) {
+          compTarget = lowerLimit;
+        }
+      } else {
+        compTarget = computeRuleTargetBeta_(rule, state, cfg);
+      }
+      if (compTarget !== null && isFinite(compTarget)) {
+        blendRaw.push({ rule: rule, rawWeight: entry.weight, target: compTarget });
+      }
+      continue;
+    }
+
     if (rule === "beta_drift") {
       const over  = isFinite(upperLimit) && actualBeta > upperLimit;
       const under = isFinite(lowerLimit) && actualBeta < lowerLimit;
@@ -458,6 +518,41 @@ function evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg) {
         diff: Number(diff.toFixed(3)),
         deadband: cfg.deadband,
         alloc_hint: formatBetaAlloc_(tgt)
+      });
+    }
+  }
+
+  if (blendRaw.length > 0) {
+    let wSum = 0;
+    for (let i = 0; i < blendRaw.length; i++) wSum += blendRaw[i].rawWeight;
+    if (wSum > 0) {
+      let blendedTarget = 0;
+      const components = [];
+      const labelParts = [];
+      for (let i = 0; i < blendRaw.length; i++) {
+        const normW = blendRaw[i].rawWeight / wSum;
+        blendedTarget += normW * blendRaw[i].target;
+        components.push({
+          rule: blendRaw[i].rule,
+          weight: Number(normW.toFixed(4)),
+          target_beta: Number(blendRaw[i].target.toFixed(3))
+        });
+        labelParts.push(Math.round(normW * 100) + "% " + blendRaw[i].rule);
+      }
+      if (primaryTargetBeta === null) primaryTargetBeta = blendedTarget;
+      const diff = blendedTarget - actualBeta;
+      const trig = Math.abs(diff) >= cfg.deadband;
+      if (trig) anyTriggered = true;
+      results.push({
+        rule: "blended",
+        label: "🔀 混合目標 (" + labelParts.join(" + ") + ")",
+        triggered: trig,
+        direction: diff > 0 ? "加碼" : "減碼",
+        target_beta: Number(blendedTarget.toFixed(3)),
+        diff: Number(diff.toFixed(3)),
+        deadband: cfg.deadband,
+        alloc_hint: formatBetaAlloc_(blendedTarget),
+        components: components
       });
     }
   }
