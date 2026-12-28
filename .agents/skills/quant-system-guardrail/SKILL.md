@@ -25,6 +25,7 @@ description: 個人量化研究與 GitHub + GAS + StockerX 自動化執行系統
 - 單一資料源：GAS 只讀 GitHub `data/`，不重複爬取外部行情。
 - 持倉同步固定採方案 B：`StockerX` 未加密 `<Account>-YYYYMMDD.csv` → Google Drive（`StockerXFolderID`）→ `syncPortfolioFromDrive_()` / `buildStockerXAllocationSheet()`（須含 `LastTranslatedFileID_<Account>` 去重、解析失敗防覆寫，並寫入獨立 `StockerXOutputSheetID`，絕不覆寫 `MainSheetID` 原表）。
 - Widget 端點 `doGet()` 僅回傳精簡唯讀狀態欄位（`date`, `account`, `target_beta`, `actual_beta`, `rebalance`, `data_stale`, `rules`），不得回傳總資產金額、持股股數或下單建議。
+- **個人財務資料去識別化（OPSEC 紅線）**：嚴禁將截圖、通知或對話中出現的任何真實個人資訊（包含帳戶姓名、真實持倉標的代號、股數、金額、Beta 精確值、現金零頭差等）寫入任何程式碼、測試檔（`tests/`）、範例文件、commit 訊息或 PR 說明；撰寫測試與範例一律使用明顯虛構的匿名佔位符與整數（如 `Acct1`、`ETF2X`、`1,000 股`、`NT$100,000`）。
 
 ## 4. 法遵與公開邊界
 - 若討論對外發布、募款、贊助或廣告牆，必須區隔「公開量化研究／方法論」與「個人自用每日調倉訊號」，並提示《投信投顧法》第 4 條與第 107 條及資料源非商用授權風險。

@@ -2029,42 +2029,666 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
   };
 }
 
-function formatRebalancePlanLines_(plan, ruleObj) {
-  if (!plan || !plan.ok || !plan.trades || !plan.trades.length) return [];
-  const ruleTitle = ruleObj ? (ruleObj.label || ruleObj.rule) : "目標";
-  const lines = [
-    "──────────",
-    "📐 建議調倉股數試算（依 " + ruleTitle + " · 目標 β " + plan.targetBeta.toFixed(2) + "）："
-  ];
-  for (let i = 0; i < plan.trades.length; i++) {
-    const t = plan.trades[i];
-    lines.push("• " + t.action + " " + t.symbol + " " + formatInt_(t.shares) + " 股（" + t.currency + "｜約 NT$" + formatInt_(t.amountNtd) + "）");
-  }
-  let cashSummary;
+function truncateAltText_(text, maxLen) {
+  const limit = maxLen || 400;
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  if (!s) return "資產配置通知";
+  return s.length <= limit ? s : (s.slice(0, limit - 1) + "…");
+}
+
+function formatPlanCashSummary_(plan) {
+  let headline;
+  let extraNeeded = false;
   if (Math.abs(plan.cashDeltaNtd) < 1000) {
-    cashSummary = "自融資置換（零頭差約 NT$" + formatInt_(Math.abs(plan.cashDeltaNtd)) + "）";
+    headline = "自融資置換（零頭差約 NT$" + formatInt_(Math.abs(plan.cashDeltaNtd)) + "）";
   } else if (plan.cashDeltaNtd > 0) {
-    cashSummary = "釋出現金約 NT$" + formatInt_(plan.cashDeltaNtd);
+    headline = "釋出現金約 NT$" + formatInt_(plan.cashDeltaNtd);
   } else {
-    cashSummary = "需用現金約 NT$" + formatInt_(-plan.cashDeltaNtd);
+    headline = "需用現金約 NT$" + formatInt_(-plan.cashDeltaNtd);
     if (plan.extraCashNeededNtd > 1000) {
-      cashSummary += "（⚠️ 超出帳上現金約 NT$" + formatInt_(plan.extraCashNeededNtd) + "）";
+      extraNeeded = true;
+      headline += "（⚠️ 超出帳上現金約 NT$" + formatInt_(plan.extraCashNeededNtd) + "）";
     }
   }
+
+  let currencyLine = "";
   const curKeys = plan.cashDeltaByCurrency ? Object.keys(plan.cashDeltaByCurrency) : [];
   if (curKeys.length > 1) {
     const poolParts = curKeys.map(k => {
       const d = plan.cashDeltaByCurrency[k];
       return k + " " + (d >= 0 ? "+" : "-") + "NT$" + formatInt_(Math.abs(d));
     });
-    cashSummary += "〔分幣別：" + poolParts.join(" / ") + "〕";
+    currencyLine = "分幣別：" + poolParts.join(" / ");
   }
-  const extraCurKeys = plan.extraCashByCurrency ? Object.keys(plan.extraCashByCurrency).filter(k => plan.extraCashByCurrency[k] > 1000) : [];
+
+  let deficitLine = "";
+  const extraCurKeys = plan.extraCashByCurrency
+    ? Object.keys(plan.extraCashByCurrency).filter(k => plan.extraCashByCurrency[k] > 1000)
+    : [];
   if (extraCurKeys.length) {
-    cashSummary += "（⚠️ 單幣別現金缺口：" + extraCurKeys.map(k => k + " NT$" + formatInt_(plan.extraCashByCurrency[k])).join("、") + "）";
+    deficitLine = "⚠️ 單幣別現金缺口：" + extraCurKeys.map(k => k + " NT$" + formatInt_(plan.extraCashByCurrency[k])).join("、");
   }
-  lines.push("• 預估調倉後 Beta：" + plan.estimatedBeta.toFixed(3) + "｜" + cashSummary);
+
+  return {
+    headline: headline,
+    extraNeeded: extraNeeded,
+    currencyLine: currencyLine,
+    deficitLine: deficitLine
+  };
+}
+
+function formatRebalancePlanLines_(plan, ruleObj) {
+  if (!plan || !plan.ok || !plan.trades || !plan.trades.length) return [];
+  const lines = [
+    "",
+    "📐 建議調倉股數（目標 β " + plan.targetBeta.toFixed(2) + "）"
+  ];
+  for (let i = 0; i < plan.trades.length; i++) {
+    const t = plan.trades[i];
+    const badge = t.action === "賣出" ? "🔴" : "🟢";
+    lines.push(
+      badge + " " + t.action + " " + t.symbol + " · " + formatInt_(t.shares) + " 股" +
+      "（約 NT$" + formatInt_(t.amountNtd) + "｜" + t.currency + "）"
+    );
+  }
+  const cashInfo = formatPlanCashSummary_(plan);
+  lines.push("• 預估調倉後 Beta：" + plan.estimatedBeta.toFixed(3));
+  lines.push("• 資金影響：" + cashInfo.headline);
+  if (cashInfo.currencyLine) lines.push("  " + cashInfo.currencyLine);
+  if (cashInfo.deficitLine) lines.push("  " + cashInfo.deficitLine);
   return lines;
+}
+
+function buildRebalanceAlertText_(params) {
+  const triggered = params.triggered || [];
+  const totalRules = params.totalRulesCount || triggered.length;
+  const primary = params.primaryRule || triggered[0] || null;
+  const dirLabel = primary && primary.direction ? ("建議" + primary.direction) : "觸發再平衡";
+  const lines = [
+    "⚠️ " + params.accountName + " 再平衡警報（" + dirLabel + "｜" + triggered.length + "/" + totalRules + " 項）",
+    "持倉日：" + params.sheetDateStr + "｜市場日：" + params.marketDateStr,
+    "目前 Beta：" + params.actualBeta.toFixed(3) + (primary && isFiniteNumber_(primary.target_beta) ? (" → 目標 " + primary.target_beta.toFixed(2)) : "")
+  ];
+
+  for (let i = 0; i < triggered.length; i++) {
+    const r = triggered[i];
+    const icon = r.direction === "加碼" ? "🟢" : "🔴";
+    if (r.rule === "beta_drift") {
+      lines.push(icon + " " + r.label + "：超出 " + r.lower + " ~ " + r.upper + " → 建議" + r.direction);
+    } else {
+      const capNote = r.capped ? "（已 cap 至 Lmax）" : "";
+      lines.push(
+        icon + " " + r.label +
+        "\n  目標 " + r.target_beta.toFixed(2) + capNote +
+        "（差 " + (r.diff >= 0 ? "+" : "") + r.diff.toFixed(2) + " ≥ δ " + r.deadband.toFixed(2) + "）" +
+        "\n  配置：" + r.alloc_hint
+      );
+    }
+  }
+
+  if (params.plan && params.plan.ok && params.plan.trades && params.plan.trades.length) {
+    const planLines = formatRebalancePlanLines_(params.plan, primary);
+    for (let i = 0; i < planLines.length; i++) lines.push(planLines[i]);
+  }
+
+  if (params.vxnWarn) lines.push("", params.vxnWarn);
+  if (params.stale) {
+    const days = params.staleCalendarDays || STALE_CALENDAR_DAYS;
+    lines.push("", "⏳ 注意：GitHub 市場數據已逾 " + days + " 日未更新，請確認 Actions 狀態。");
+  }
+  return lines.join("\n");
+}
+
+function buildRebalanceAlertFlex_(params) {
+  const triggered = params.triggered || [];
+  const totalRules = params.totalRulesCount || triggered.length;
+  const primary = params.primaryRule || triggered[0] || null;
+
+  const isBuy = primary && primary.direction === "加碼";
+  const isSell = primary && primary.direction === "減碼";
+  const themeBg = isSell ? "#B91C1C" : (isBuy ? "#047857" : "#B45309");
+  const themeAccent = isSell ? "#DC2626" : (isBuy ? "#059669" : "#D97706");
+  const themeSubText = isSell ? "#FECACA" : (isBuy ? "#A7F3D0" : "#FDE68A");
+  const dirText = primary && primary.direction ? ("建議" + primary.direction) : "觸發再平衡";
+
+  const hasTarget = primary && isFiniteNumber_(primary.target_beta);
+  const targetDisplay = hasTarget
+    ? primary.target_beta.toFixed(2)
+    : (primary && isFiniteNumber_(primary.lower) && isFiniteNumber_(primary.upper)
+      ? (primary.lower + "~" + primary.upper)
+      : "—");
+  const diffDisplay = (primary && isFiniteNumber_(primary.diff))
+    ? ((primary.diff >= 0 ? "+" : "") + primary.diff.toFixed(2))
+    : dirText;
+
+  const altSummary = "⚠️ " + params.accountName + " 再平衡警報：目前 " + params.actualBeta.toFixed(3) +
+    (hasTarget ? (" → 目標 " + primary.target_beta.toFixed(2)) : "") +
+    "（" + dirText + "）";
+
+  const bodyContents = [];
+
+  // 1. Current Beta -> Target Beta Hero Strip
+  bodyContents.push({
+    type: "box",
+    layout: "horizontal",
+    backgroundColor: "#F8FAFC",
+    cornerRadius: "10px",
+    paddingAll: "12px",
+    alignItems: "center",
+    contents: [
+      {
+        type: "box",
+        layout: "vertical",
+        flex: 4,
+        contents: [
+          { type: "text", text: "目前 Beta", size: "xxs", color: "#64748B" },
+          { type: "text", text: params.actualBeta.toFixed(3), size: "xl", weight: "bold", color: "#0F172A", margin: "xs" }
+        ]
+      },
+      {
+        type: "box",
+        layout: "vertical",
+        flex: 3,
+        alignItems: "center",
+        contents: [
+          { type: "text", text: "→", size: "lg", color: "#94A3B8", align: "center" },
+          { type: "text", text: diffDisplay, size: "xs", weight: "bold", color: themeAccent, align: "center" }
+        ]
+      },
+      {
+        type: "box",
+        layout: "vertical",
+        flex: 4,
+        alignItems: "flex-end",
+        contents: [
+          { type: "text", text: hasTarget ? "目標 Beta" : "目標區間", size: "xxs", color: "#64748B", align: "end" },
+          { type: "text", text: targetDisplay, size: hasTarget ? "xl" : "md", weight: "bold", color: themeAccent, align: "end", margin: "xs" }
+        ]
+      }
+    ]
+  });
+
+  // 2. Triggered Rule Details
+  const ruleItems = [];
+  for (let i = 0; i < triggered.length; i++) {
+    const r = triggered[i];
+    const rColor = r.direction === "加碼" ? "#047857" : "#B91C1C";
+    const detailLines = [];
+    if (r.rule === "beta_drift") {
+      detailLines.push({
+        type: "text",
+        text: "超出區間 " + r.lower + " ~ " + r.upper + " → 建議" + r.direction,
+        size: "xs",
+        color: "#475569",
+        wrap: true,
+        margin: "xs"
+      });
+    } else {
+      const capNote = r.capped ? " · 已 cap 至 Lmax" : "";
+      detailLines.push({
+        type: "text",
+        text: "目標 " + r.target_beta.toFixed(2) + "（差 " + (r.diff >= 0 ? "+" : "") + r.diff.toFixed(2) + " ≥ δ " + r.deadband.toFixed(2) + "）" + capNote,
+        size: "xs",
+        color: "#475569",
+        wrap: true,
+        margin: "xs"
+      });
+      if (r.alloc_hint) {
+        detailLines.push({
+          type: "text",
+          text: "配置參考：" + r.alloc_hint,
+          size: "xs",
+          color: rColor,
+          weight: "bold",
+          wrap: true,
+          margin: "xs"
+        });
+      }
+    }
+    ruleItems.push({
+      type: "box",
+      layout: "vertical",
+      margin: i === 0 ? "none" : "sm",
+      paddingAll: "10px",
+      backgroundColor: "#FFFFFF",
+      borderColor: "#E2E8F0",
+      borderWidth: "1px",
+      cornerRadius: "8px",
+      contents: [
+        { type: "text", text: String(r.label || r.rule), size: "xs", weight: "bold", color: "#1E293B", wrap: true }
+      ].concat(detailLines)
+    });
+  }
+  if (ruleItems.length) {
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      margin: "md",
+      contents: ruleItems
+    });
+  }
+
+  // 3. Suggested Trade Share Plan
+  const plan = params.plan;
+  if (plan && plan.ok && plan.trades && plan.trades.length) {
+    bodyContents.push({ type: "separator", margin: "lg", color: "#E2E8F0" });
+    bodyContents.push({
+      type: "box",
+      layout: "horizontal",
+      margin: "md",
+      alignItems: "center",
+      contents: [
+        { type: "text", text: "📐 建議調倉股數", size: "sm", weight: "bold", color: "#0F172A", flex: 6 },
+        { type: "text", text: "目標 β " + plan.targetBeta.toFixed(2), size: "xs", color: "#64748B", align: "end", flex: 4 }
+      ]
+    });
+
+    const tradeRows = [];
+    for (let i = 0; i < plan.trades.length; i++) {
+      const t = plan.trades[i];
+      const isSellTrade = t.action === "賣出";
+      const badgeBg = isSellTrade ? "#FEE2E2" : "#D1FAE5";
+      const badgeFg = isSellTrade ? "#B91C1C" : "#047857";
+      tradeRows.push({
+        type: "box",
+        layout: "horizontal",
+        margin: i === 0 ? "sm" : "md",
+        alignItems: "center",
+        contents: [
+          {
+            type: "box",
+            layout: "horizontal",
+            flex: 5,
+            spacing: "sm",
+            alignItems: "center",
+            contents: [
+              {
+                type: "box",
+                layout: "vertical",
+                flex: 0,
+                backgroundColor: badgeBg,
+                cornerRadius: "4px",
+                paddingTop: "2px",
+                paddingBottom: "2px",
+                paddingStart: "6px",
+                paddingEnd: "6px",
+                contents: [
+                  { type: "text", text: t.action, size: "xxs", weight: "bold", color: badgeFg }
+                ]
+              },
+              {
+                type: "box",
+                layout: "vertical",
+                flex: 1,
+                contents: [
+                  { type: "text", text: String(t.symbol), size: "sm", weight: "bold", color: "#0F172A" },
+                  { type: "text", text: String(t.currency), size: "xxs", color: "#94A3B8" }
+                ]
+              }
+            ]
+          },
+          {
+            type: "box",
+            layout: "vertical",
+            flex: 5,
+            alignItems: "flex-end",
+            contents: [
+              { type: "text", text: formatInt_(t.shares) + " 股", size: "sm", weight: "bold", color: "#0F172A", align: "end" },
+              { type: "text", text: "約 NT$" + formatInt_(t.amountNtd), size: "xs", color: "#64748B", align: "end" }
+            ]
+          }
+        ]
+      });
+    }
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      margin: "xs",
+      contents: tradeRows
+    });
+
+    const cashInfo = formatPlanCashSummary_(plan);
+    const summaryRows = [
+      {
+        type: "box",
+        layout: "horizontal",
+        contents: [
+          { type: "text", text: "預估調倉後 Beta", size: "xs", color: "#475569", flex: 5 },
+          { type: "text", text: plan.estimatedBeta.toFixed(3), size: "sm", weight: "bold", color: "#0F172A", align: "end", flex: 5 }
+        ]
+      },
+      {
+        type: "box",
+        layout: "horizontal",
+        margin: "xs",
+        contents: [
+          { type: "text", text: "資金影響", size: "xs", color: "#475569", flex: 3 },
+          { type: "text", text: cashInfo.headline, size: "xs", color: cashInfo.extraNeeded ? "#B91C1C" : "#334155", align: "end", wrap: true, flex: 7 }
+        ]
+      }
+    ];
+    if (cashInfo.currencyLine) {
+      summaryRows.push({
+        type: "text",
+        text: cashInfo.currencyLine,
+        size: "xxs",
+        color: "#64748B",
+        wrap: true,
+        margin: "xs"
+      });
+    }
+    if (cashInfo.deficitLine) {
+      summaryRows.push({
+        type: "text",
+        text: cashInfo.deficitLine,
+        size: "xs",
+        color: "#B91C1C",
+        weight: "bold",
+        wrap: true,
+        margin: "xs"
+      });
+    }
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      margin: "md",
+      backgroundColor: "#F1F5F9",
+      cornerRadius: "8px",
+      paddingAll: "10px",
+      contents: summaryRows
+    });
+  }
+
+  // 4. Optional Warnings (VXN Lag / Stale)
+  const warnTexts = [];
+  if (params.vxnWarn) warnTexts.push(params.vxnWarn);
+  if (params.stale) {
+    const days = params.staleCalendarDays || STALE_CALENDAR_DAYS;
+    warnTexts.push("⏳ GitHub 市場數據已逾 " + days + " 日未更新，請確認 Actions 狀態。");
+  }
+  if (warnTexts.length) {
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      margin: "md",
+      backgroundColor: "#FEF3C7",
+      cornerRadius: "8px",
+      paddingAll: "10px",
+      spacing: "xs",
+      contents: warnTexts.map(w => ({
+        type: "text",
+        text: w,
+        size: "xs",
+        color: "#92400E",
+        wrap: true
+      }))
+    });
+  }
+
+  return {
+    type: "flex",
+    altText: truncateAltText_(altSummary, 400),
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        backgroundColor: themeBg,
+        paddingAll: "16px",
+        contents: [
+          {
+            type: "box",
+            layout: "horizontal",
+            contents: [
+              { type: "text", text: "⚠️ 再平衡警報", size: "xs", weight: "bold", color: themeSubText, flex: 6 },
+              { type: "text", text: triggered.length + "/" + totalRules + " 項觸發", size: "xs", color: themeSubText, align: "end", flex: 4 }
+            ]
+          },
+          {
+            type: "text",
+            text: params.accountName + " · " + dirText,
+            size: "lg",
+            weight: "bold",
+            color: "#FFFFFF",
+            margin: "xs",
+            wrap: true
+          },
+          {
+            type: "text",
+            text: "持倉 " + params.sheetDateStr + "  ·  市場 " + params.marketDateStr,
+            size: "xxs",
+            color: themeSubText,
+            margin: "xs"
+          }
+        ]
+      },
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        contents: bodyContents
+      }
+    }
+  };
+}
+
+function buildDailyOverviewText_(params) {
+  const medals = ["🥇", "🥈", "🥉", "🔹"];
+  const betas = params.betas || [];
+  const lines = ["🗓 持倉日期：" + params.shortDate + "（" + params.weekdayShort + "）"];
+  for (let i = 0; i < betas.length; i++) {
+    const icon = medals[Math.min(i, medals.length - 1)];
+    lines.push(icon + " " + betas[i].account + "：" + betas[i].beta.toFixed(3));
+  }
+  const marketCtx = params.marketCtx;
+  if (marketCtx && marketCtx.signal) {
+    const s = marketCtx.signal;
+    const vxnPart = (isFinite(s.vxn) && s.vxn > 0)
+      ? ("｜VXN " + (s.vxn * 100).toFixed(1) + "%" + (s.vxn_date && s.vxn_date !== s.date ? "(" + s.vxn_date + ")" : ""))
+      : "";
+    lines.push("");
+    lines.push("📡 市場日：" + s.date);
+    lines.push("• σ_KF " + (s.sigma_kf_sb * 100).toFixed(1) + "%" + vxnPart);
+    lines.push("• Dual " + (s.sigma_dual * 100).toFixed(1) + "%｜^IRX " + (s.rf_ann * 100).toFixed(2) + "%");
+    lines.push("🎯 Top1 目標：" + marketCtx.targets.rate_kelly_kf.toFixed(2) + "×（" + formatBetaAlloc_(marketCtx.targets.rate_kelly_kf) + "）");
+    if (params.vxnWarn) lines.push(params.vxnWarn);
+    if (marketCtx.stale) {
+      const days = params.staleCalendarDays || STALE_CALENDAR_DAYS;
+      lines.push("⚠️ 市場數據逾 " + days + " 日未更新！");
+    }
+  }
+  return lines.join("\n");
+}
+
+function buildDailyOverviewFlex_(params) {
+  const medals = ["🥇", "🥈", "🥉", "🔹"];
+  const betas = params.betas || [];
+  const marketCtx = params.marketCtx;
+
+  const altParts = betas.map(b => b.account + " " + b.beta.toFixed(3));
+  let altSummary = "📊 每日配置（" + params.shortDate + "）：" + altParts.join(" / ");
+  if (marketCtx && marketCtx.targets && isFinite(marketCtx.targets.rate_kelly_kf)) {
+    altSummary += "｜Top1 " + marketCtx.targets.rate_kelly_kf.toFixed(2) + "×";
+  }
+
+  const bodyContents = [];
+
+  // 1. Account Beta Rows
+  const acctRows = betas.map((b, i) => ({
+    type: "box",
+    layout: "horizontal",
+    margin: i === 0 ? "none" : "sm",
+    alignItems: "center",
+    contents: [
+      {
+        type: "text",
+        text: medals[Math.min(i, medals.length - 1)] + " " + b.account,
+        size: "sm",
+        weight: "bold",
+        color: "#334155",
+        flex: 6
+      },
+      {
+        type: "text",
+        text: b.beta.toFixed(3),
+        size: "md",
+        weight: "bold",
+        color: "#0F172A",
+        align: "end",
+        flex: 4
+      }
+    ]
+  }));
+  if (acctRows.length) {
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      contents: acctRows
+    });
+  }
+
+  // 2. Market Metrics & Top1 Target
+  if (marketCtx && marketCtx.signal) {
+    const s = marketCtx.signal;
+    const hasVxn = isFinite(s.vxn) && s.vxn > 0;
+    const vxnVal = hasVxn ? ((s.vxn * 100).toFixed(1) + "%") : "—";
+    const vxnLabel = (hasVxn && s.vxn_date && s.vxn_date !== s.date) ? ("VXN (" + s.vxn_date + ")") : "VXN";
+
+    bodyContents.push({ type: "separator", margin: "lg", color: "#E2E8F0" });
+    bodyContents.push({
+      type: "box",
+      layout: "horizontal",
+      margin: "md",
+      alignItems: "center",
+      contents: [
+        { type: "text", text: "📡 市場指標", size: "xs", weight: "bold", color: "#475569", flex: 5 },
+        { type: "text", text: "市場日 " + s.date, size: "xs", color: "#64748B", align: "end", flex: 5 }
+      ]
+    });
+
+    const metricCell_ = (label, val) => ({
+      type: "box",
+      layout: "vertical",
+      flex: 1,
+      contents: [
+        { type: "text", text: label, size: "xxs", color: "#64748B" },
+        { type: "text", text: val, size: "sm", weight: "bold", color: "#0F172A", margin: "xs" }
+      ]
+    });
+
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      margin: "sm",
+      backgroundColor: "#F8FAFC",
+      cornerRadius: "8px",
+      paddingAll: "10px",
+      spacing: "sm",
+      contents: [
+        {
+          type: "box",
+          layout: "horizontal",
+          contents: [
+            metricCell_("σ_KF", (s.sigma_kf_sb * 100).toFixed(1) + "%"),
+            metricCell_(vxnLabel, vxnVal)
+          ]
+        },
+        {
+          type: "box",
+          layout: "horizontal",
+          contents: [
+            metricCell_("Dual-HV", (s.sigma_dual * 100).toFixed(1) + "%"),
+            metricCell_("^IRX 無風險利率", (s.rf_ann * 100).toFixed(2) + "%")
+          ]
+        }
+      ]
+    });
+
+    const tgtBeta = marketCtx.targets.rate_kelly_kf;
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      margin: "md",
+      backgroundColor: "#EFF6FF",
+      cornerRadius: "8px",
+      paddingAll: "12px",
+      contents: [
+        { type: "text", text: "🎯 Top1 Rate-Kelly KF 目標", size: "xs", weight: "bold", color: "#1D4ED8" },
+        {
+          type: "box",
+          layout: "horizontal",
+          margin: "xs",
+          alignItems: "center",
+          contents: [
+            { type: "text", text: tgtBeta.toFixed(2) + "×", size: "xl", weight: "bold", color: "#1E3A8A", flex: 4 },
+            { type: "text", text: formatBetaAlloc_(tgtBeta), size: "xs", color: "#2563EB", align: "end", wrap: true, flex: 6 }
+          ]
+        }
+      ]
+    });
+
+    const warnTexts = [];
+    if (params.vxnWarn) warnTexts.push(params.vxnWarn);
+    if (marketCtx.stale) {
+      const days = params.staleCalendarDays || STALE_CALENDAR_DAYS;
+      warnTexts.push("⚠️ 市場數據已逾 " + days + " 日未更新！");
+    }
+    if (warnTexts.length) {
+      bodyContents.push({
+        type: "box",
+        layout: "vertical",
+        margin: "md",
+        backgroundColor: "#FEF3C7",
+        cornerRadius: "8px",
+        paddingAll: "10px",
+        spacing: "xs",
+        contents: warnTexts.map(w => ({
+          type: "text",
+          text: w,
+          size: "xs",
+          color: "#92400E",
+          wrap: true
+        }))
+      });
+    }
+  }
+
+  if (!bodyContents.length) {
+    bodyContents.push({
+      type: "text",
+      text: "目前無可顯示的持倉或市場資料。",
+      size: "xs",
+      color: "#64748B",
+      wrap: true
+    });
+  }
+
+  return {
+    type: "flex",
+    altText: truncateAltText_(altSummary, 400),
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        backgroundColor: "#1E293B",
+        paddingAll: "16px",
+        contents: [
+          { type: "text", text: "DAILY PORTFOLIO BETA", size: "xxs", weight: "bold", color: "#94A3B8" },
+          { type: "text", text: "每日資產配置總覽", size: "lg", weight: "bold", color: "#FFFFFF", margin: "xs" },
+          { type: "text", text: "🗓 持倉日 " + params.shortDate + "（" + params.weekdayShort + "）", size: "xs", color: "#CBD5E1", margin: "xs" }
+        ]
+      },
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        contents: bodyContents
+      }
+    }
+  };
 }
 
 // ╔══════════════════════════════════════════════════════════════════════╗
@@ -2311,57 +2935,44 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
       sheetDateStr = Utilities.formatDate(sdt, Session.getScriptTimeZone(), "yyyy-MM-dd");
     }
   }
-  const lines = [
-    "Hi, " + accountName + "! 👋",
-    "⚠️ 觸發再平衡警報（" + triggered.length + "/" + evalRes.rules.length + " 項規則）",
-    "📊 目前 Beta：" + actualBeta.toFixed(3) + "（持倉日 " + sheetDateStr + "｜市場日 " + ctx.signal.date + "）"
-  ];
-
-  for (let i = 0; i < triggered.length; i++) {
-    const r = triggered[i];
-    const icon = r.direction === "加碼" ? "📉" : "📈";
-    if (r.rule === "beta_drift") {
-      lines.push(icon + " [" + r.label + "] 超出 " + r.lower + " ~ " + r.upper + " → 建議" + r.direction);
-    } else {
-      const capNote = r.capped ? "（已 cap 至 Lmax）" : "";
-      lines.push(
-        icon + " [" + r.label + "] 目標 " + r.target_beta.toFixed(2) + capNote +
-        "（差 " + (r.diff >= 0 ? "+" : "") + r.diff.toFixed(2) + " ≥ δ " + r.deadband.toFixed(2) + "）" +
-        " → 建議" + r.direction + "（" + r.alloc_hint + "）"
-      );
-    }
-  }
-
   // Compute multi-asset suggested trade shares for the primary triggered rule (private alert only)
   const primaryRule = pickRebalanceRule_(triggered);
+  let plan = null;
   if (primaryRule) {
     try {
       const sheetValues = sheet.getDataRange().getValues();
       const snapshot = extractPortfolioSnapshotFromValues_(sheetValues, actualBeta);
-      const plan = computeRebalanceTradePlan_(snapshot, primaryRule.target_beta, {
+      plan = computeRebalanceTradePlan_(snapshot, primaryRule.target_beta, {
         rebalAssets: cfg.rebalAssets,
         defBuyAssets: cfg.defBuyAssets,
         excludeAssets: cfg.excludeAssets,
         minTradeNtd: cfg.minTradeNtd
       });
-      const planLines = formatRebalancePlanLines_(plan, primaryRule);
-      for (let i = 0; i < planLines.length; i++) lines.push(planLines[i]);
     } catch (planErr) {
       Logger.log("Warn: Rebalance share calculation skipped for " + accountName + ": " + planErr.toString());
     }
   }
 
   const vxnWarnAlert = formatVxnLagWarning_(ctx.signal);
-  if (vxnWarnAlert) lines.push(vxnWarnAlert);
+  const alertParams = {
+    accountName: accountName,
+    actualBeta: actualBeta,
+    sheetDateStr: sheetDateStr,
+    marketDateStr: ctx.signal.date,
+    triggered: triggered,
+    totalRulesCount: evalRes.rules.length,
+    primaryRule: primaryRule,
+    plan: plan,
+    vxnWarn: vxnWarnAlert,
+    stale: Boolean(ctx.stale),
+    staleCalendarDays: STALE_CALENDAR_DAYS
+  };
 
-  if (ctx.stale) {
-    lines.push("⏳ 注意：GitHub 市場數據已逾 " + STALE_CALENDAR_DAYS + " 日未更新，請確認 Actions 狀態。");
-  }
-
-  const msg = lines.join("\n");
+  const msg = buildRebalanceAlertText_(alertParams);
+  const flexMsg = buildRebalanceAlertFlex_(alertParams);
   const recipients = resolveAlertRecipients_(cfg, bundle);
   for (let i = 0; i < recipients.length; i++) {
-    sendLineMessage(recipients[i].lineId, msg);
+    sendLineMessage(recipients[i].lineId, flexMsg, msg);
   }
 
   const emailRecipient = getProp_("AlertEmail", false);
@@ -2388,7 +2999,6 @@ function checkEveryBeta(marketCtx, cfgBundle) {
   }
 
   const primaryLineId = getProp_(bundle.primary.lineIdProp, true);
-  const medals = ["🥇", "🥈", "🥉", "🔹"];
   const betas = [];
   let rawTime = null;
 
@@ -2408,31 +3018,23 @@ function checkEveryBeta(marketCtx, cfgBundle) {
   const dt = rawTime instanceof Date ? rawTime : new Date(rawTime || new Date());
   const timezone = Session.getScriptTimeZone();
   const formattedDate = Utilities.formatDate(dt, timezone, "yyyy年MM月dd日");
-  const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
-  const fullDate = formattedDate + "（" + weekdays[dt.getDay()] + "）";
+  const shortDate = Utilities.formatDate(dt, timezone, "yyyy-MM-dd");
+  const weekdaysShort = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
+  const weekdayShort = weekdaysShort[dt.getDay()];
+  const vxnWarnDaily = (marketCtx && marketCtx.signal) ? formatVxnLagWarning_(marketCtx.signal) : "";
 
-  const lines = ["🗓 持倉日期：" + fullDate];
-  for (let i = 0; i < betas.length; i++) {
-    const icon = medals[Math.min(i, medals.length - 1)];
-    lines.push(icon + "\t" + betas[i].account + "'s Beta：" + betas[i].beta.toFixed(3));
-  }
+  const overviewParams = {
+    shortDate: shortDate,
+    weekdayShort: weekdayShort,
+    betas: betas,
+    marketCtx: marketCtx,
+    vxnWarn: vxnWarnDaily,
+    staleCalendarDays: STALE_CALENDAR_DAYS
+  };
 
-  if (marketCtx && marketCtx.signal) {
-    const s = marketCtx.signal;
-    const vxnPart = (isFinite(s.vxn) && s.vxn > 0)
-      ? (" · VXN " + (s.vxn * 100).toFixed(1) + "%" + (s.vxn_date && s.vxn_date !== s.date ? "(" + s.vxn_date + ")" : ""))
-      : "";
-    lines.push("──────────");
-    lines.push("📡 市場日 " + s.date + "｜σ_KF " + (s.sigma_kf_sb * 100).toFixed(1) + "%" + vxnPart + " · Dual " + (s.sigma_dual * 100).toFixed(1) + "% · ^IRX " + (s.rf_ann * 100).toFixed(2) + "%");
-    lines.push("🎯 Top1 Rate-Kelly KF 目標：" + marketCtx.targets.rate_kelly_kf.toFixed(2) + "×（" + formatBetaAlloc_(marketCtx.targets.rate_kelly_kf) + "）");
-    const vxnWarnDaily = formatVxnLagWarning_(s);
-    if (vxnWarnDaily) lines.push(vxnWarnDaily);
-    if (marketCtx.stale) {
-      lines.push("⚠️ 市場數據逾 " + STALE_CALENDAR_DAYS + " 日未更新！");
-    }
-  }
-
-  sendLineMessage(primaryLineId, lines.join("\n"));
+  const overviewText = buildDailyOverviewText_(overviewParams);
+  const overviewFlex = buildDailyOverviewFlex_(overviewParams);
+  sendLineMessage(primaryLineId, overviewFlex, overviewText);
   logBetaToSheet([formattedDate].concat(betas.map(x => x.beta.toFixed(3))));
   Logger.log("Info: checkEveryBeta() finished.");
   return { account: "all", status: "alert_sent", triggered_rules: [] };
@@ -2734,7 +3336,17 @@ function copySheetToAnotherSpreadsheet() {
 // ╔══════════════════════════════════════════════════════════════════════╗
 //   LINE MESSAGING API & DIAGNOSTICS
 // ╚══════════════════════════════════════════════════════════════════════╝
-function sendLineMessage(userId, message) {
+function buildLinePushPayload_(toUserId, message) {
+  const msgObj = (message && typeof message === "object" && typeof message.type === "string")
+    ? message
+    : { type: "text", text: String(message || "") };
+  return {
+    to: toUserId,
+    messages: [msgObj]
+  };
+}
+
+function sendLineMessage(userId, message, fallbackText) {
   const LINE_API_URL = "https://api.line.me/v2/bot/message/push";
   const accessToken = getProp_("LineAccessToken", true);
   const toUserId = String(userId || "").trim();
@@ -2743,27 +3355,41 @@ function sendLineMessage(userId, message) {
     return { success: false, code: "EMPTY_USER_ID", body: "" };
   }
 
-  const payload = {
-    to: toUserId,
-    messages: [{ type: "text", text: message }]
-  };
-
-  const options = {
-    method: "post",
-    contentType: "application/json",
-    headers: { Authorization: "Bearer " + accessToken },
-    payload: JSON.stringify(payload),
-    muteHttpExceptions: true
-  };
-
-  try {
+  const isFlex = Boolean(message && typeof message === "object" && message.type === "flex");
+  const postPayload_ = (msgInput) => {
+    const payload = buildLinePushPayload_(toUserId, msgInput);
+    const options = {
+      method: "post",
+      contentType: "application/json",
+      headers: { Authorization: "Bearer " + accessToken },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    };
     const response = UrlFetchApp.fetch(LINE_API_URL, options);
     const resCode = response.getResponseCode();
     const resText = response.getContentText();
     Logger.log("LINE HTTP " + resCode + ": " + resText);
     return { success: resCode === 200, code: resCode, body: resText };
+  };
+
+  try {
+    const res = postPayload_(message);
+    if (!res.success && isFlex && fallbackText && (res.code === 400 || res.code >= 500)) {
+      Logger.log("Warn: LINE Flex push failed (HTTP " + res.code + "); falling back to plain text.");
+      return postPayload_(String(fallbackText));
+    }
+    return res;
   } catch (e) {
     Logger.log("LINE fetch error: " + e.toString());
+    if (isFlex && fallbackText) {
+      try {
+        Logger.log("Warn: Retrying LINE push with plain-text fallback after fetch error.");
+        return postPayload_(String(fallbackText));
+      } catch (fallbackErr) {
+        Logger.log("LINE fallback fetch error: " + fallbackErr.toString());
+        return { success: false, code: "GAS_FETCH_ERROR", body: fallbackErr.toString() };
+      }
+    }
     return { success: false, code: "GAS_FETCH_ERROR", body: e.toString() };
   }
 }
