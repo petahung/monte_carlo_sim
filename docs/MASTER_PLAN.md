@@ -153,3 +153,5 @@
 - **`p=1` 縮放雙軌對照**：一次方定波動 vs. 二次方 Kelly 成長率。**重啟條件**：未來若有獨立「純定波動產品線」需求再測。
 - **VIX / VXN 隱含波動率觀測整合**：若未來納入前瞻 IV，**必須限定正規交易時段收盤數據**，並與近月 VIX 期貨價差做交叉檢核（防範 `2024/8/5` 盤前流動性價差失真）。
 - **GAS 實盤後續優化（P0 修補已提供）**：確保 `Config` 新增 `DefBuyAssets`、`ExcludeAssets`、`MinTradeNtd`，並落實分幣別資金池、禁止賣 2×/3× 買 1×、與 `σ_KF` vs. `VXN` 滯後警戒。
+- **OHLC 區間波動率估計器（Garman-Klass / Yang-Zhang，2026-12-28 登錄）**：以每日開高低收（`OHLC`）取代純收盤對收盤 `HV10` 作為 `1D KF` 觀測輸入（需先確認歷史 `^NDX` 乾淨無缺漏之 `OHLC` 序列，特別是 1986–2000 區間是否具備可靠 `Open/High/Low`），檢驗能否在不推升換手率下降低估計雜訊與危機初段延遲。**升版門檻**：嚴格 `t-1` 因果、`Forward-21d QLIKE < 0.295`、通過 `5/20 bps` 同 β 配對 MC（含 `200p` Strict In-Path 重算，CAGR/Sharpe/MDD 勝率全面顯著優於現行 `1D KF-Smooth↑`）且年化換手率 `< 250%`。
+- **連續平滑趨勢乘數疊加（Continuous Smooth Trend × Vol Control，2026-12-28 登錄）**：不同於已否決之二元切換（`S5a/S5b` TSMOM、`MA200`，雙巴換手 `491%–1,620%`），改以連續平滑函數（如 `tanh` / `sigmoid`）將多視窗趨勢強度連續映射至曝險乘數（如 `0.5×–1.0×`）疊加於 `Rate-Kelly (KF-Smooth↑)` 或 `Lo Dual`。**升版門檻**：嚴格 `t-1` 因果、年化換手率 `< 250%`、通過 §2.4 六項預註冊門檻（Same-Beta Sharpe `+0.02`、`20 bps` 排名不反轉、跨市場 10 大指數 OOS 檢核與 `200p` Strict In-Path 配對 MC）。
