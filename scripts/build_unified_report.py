@@ -416,6 +416,9 @@ function renderTab0(){
     ["S2 (S2a–S2d)", "#f0883e", "Rate-Kelly（利率感知不對稱半凱利，二次方分母）",
      "w_c = k·(μ − r_f) / σ²\nw_l = k·(μ − r_f − s) / σ²\nw_t = clip(w_c≤1 ? w_c : max(1, w_l), 0, L_max)",
      "核心預設 μ=16%、k=0.50（半凱利）、s=0.75%、L_max=1.6×。分母為變異數 σ²，危機期降倉最果斷且具利率感知。依波動率核心分為 S2a (Dual-HV)、S2b (KF)、S2b-β (同Beta對齊)、S2b-E (包絡線)、S2b-B (VXN雙感測器)、S2c (VXN-Hybrid)、S2d (GJR-GARCH / HAR-RV)。"],
+    ["S2m", "#fbbf24", "Moreira-Muir 1/σ²（固定常數 c，無動態利率）",
+     "w_t = min(L_max, c / σ_{t-1}²)\n凍結參數: c = 0.055, L_max = 1.6×, δ = 15%\n註: c 隱含錨定常態期 k·(μ − r_f)",
+     "經典波動率管理投組（Moreira & Muir, 2017），與 Rate-Kelly 同屬二次方分母（1/σ²），但不追蹤即時 r_f；在 2022「低短率升息熊市」可避開固定名目 μ − r_f 分子偏高導致的多餘曝險（見 Tab 5 與本頁各表）。"],
     ["S3 (S3a / S3b)", "#fb923c", "Andrew Lo 波動率目標（一次方分母）",
      "w_t = min(L_max, σ_target / σ_{t-1})\n同 Beta 版: σ_target=28%, L_max=1.6×\n防禦版:     σ_target=20%, L_max=1.2×",
      "經典波動率目標策略（Volatility Targeting），分母為 σ 一次方，不引入預期報酬 μ 與利率假設；降倉曲線較 Rate-Kelly 平緩，防禦版（20%/1.2×）提供全表最淺的長期回撤護城河之一。"],
@@ -462,6 +465,7 @@ function renderTab0(){
     s2b_rk_kff: ["已降級", "5d 快速雙向 KF；未對齊前報酬/Sharpe 最高，但換手率 392% 且 QLIKE 較差。"],
     s2b_rk_kff_sb: ["已降級", `同 Beta 對齊（×${M.same_beta_mult.kf_fast.toFixed(3)}）後全面輸給 Dual-HV，20 bps 滑價下 Sharpe 跌至 0.640。`],
     s2b_rk_kff_env: ["對照實驗", "max(KF-Fast, HV125) 包絡線；表現接近 Dual-HV 但換手率較高。"],
+    s2m_mm_kf: ["Frozen Top 5（#3）", "Moreira-Muir 1/σ²（c=0.055, KF-Smooth↑, 不追蹤動態 r_f）；Tab 0–4 為 Phase 1–2 快照口徑（2026-12-18），最新 Post-R₁₀（0.06218, 1.0×）數據見 Tab 5。"],
     s2c_rk_vxn: ["防禦實驗", "2001 起採 max(^VXN, Dual-HV)；MDD 壓至 -33.0%，但換手率高達 349%（2001–26 達 416%）。"],
     s2c_rk_vxn_e5: ["防禦選項", "以 EMA-5 平滑 ^VXN 再取 max；換手率大降至 224% 並維持 MDD -34.1%，適合極度重視淺回撤者。"],
     s2c_rk_vxn_e10: ["防禦選項", "以 EMA-10 平滑 ^VXN；換手率進一步降至 198%，MDD -34.8%。"],
@@ -706,7 +710,7 @@ function buildTab2Charts(){
         borderWidth: (k==="s2a_rk_dual"||k==="s0_bh"||k==="s0b_bh2x") ? 2.1 : 1.5,
         borderDash: (k==="s0_bh"||k==="s0b_bh2x") ? [5,4] : [],
         pointRadius: 0,
-        hidden: !["s0_bh","s0b_bh2x","s2a_rk_dual","s2b_rk_kfs","s2b_rk_kfs_sb","s2b_rk_kfs_env","s2b_rk_kff","s2c_rk_vxn_e5","s2d_rk_gjr"].includes(k)
+        hidden: !["s0_bh","s0b_bh2x","s2a_rk_dual","s2b_rk_kfs","s2b_rk_kfs_sb","s2b_rk_kfs_env","s2b_rk_kff","s2m_mm_kf","s2c_rk_vxn_e5","s2d_rk_gjr"].includes(k)
       }))
     },
     options:{
@@ -734,7 +738,7 @@ function buildTab2Charts(){
         borderColor: spMap[k].color,
         borderWidth: k==="s2a_rk_dual" ? 2.0 : 1.4,
         pointRadius: 0,
-        hidden: !["s2a_rk_dual","s2b_rk_kfs","s2b_rk_kfs_sb","s2b_rk_kfs_env","s2c_rk_vxn_e5"].includes(k)
+        hidden: !["s2a_rk_dual","s2b_rk_kfs","s2b_rk_kfs_sb","s2b_rk_kfs_env","s2m_mm_kf","s2c_rk_vxn_e5"].includes(k)
       }))
     },
     options:{
