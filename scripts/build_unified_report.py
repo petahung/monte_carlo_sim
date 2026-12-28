@@ -90,7 +90,7 @@ svg text{fill:#c9d1d9;font-size:11px}
 <body>
 <div class="topbar">
   <div class="head-row">
-    <h1>NDX 動態波動率與利率調倉 — Phase 1–2 整合驗證報告</h1>
+    <h1>NDX 動態波動率與利率調倉 — 整合研究與延伸驗證報告</h1>
     <a href="./index.html" class="nav-link" title="返回 NDX 蒙地卡羅投資組合模擬器">← 返回模擬器</a>
   </div>
   <div class="meta" id="metaLine"></div>
@@ -100,12 +100,25 @@ svg text{fill:#c9d1d9;font-size:11px}
     <button class="tab" data-tab="t2">2. 全策略回測與危機壓力測試</button>
     <button class="tab" data-tab="t3">3. MC 盒鬚圖與歷史路徑對照</button>
     <button class="tab" data-tab="t4">4. 跨市場與 μ 估計健檢 (10大市場)</button>
+    <button class="tab" data-tab="t5">5. 後期延伸壓測與消融 (P0–P2 · Blending)</button>
   </div>
 </div>
 
 <div class="wrap">
   <!-- ===================== TAB 0 ===================== -->
   <section id="t0" class="pane active">
+    <div class="card" style="border-color:#f0883e88;background:#f0883e12">
+      <h2>
+        <span>📌 實盤治理與後期延伸測試口徑說明（2026-12-21 ~ 12-28 更新）</span>
+        <button class="btn" onclick="document.querySelector('.tab[data-tab=t5]').click()">前往 Tab 5 查看完整延伸測試 →</button>
+      </h2>
+      <div class="note" style="color:#e6edf3;margin-bottom:0">
+        <b>Tab 0–4</b> 完整保留 2026-12-19 Phase 1–4 原始歸因基準（含評估用 <code>×1.113</code> 同 β 乘數與舊版 <code>R_10=0.12436</code>）。
+        自 <b>2026-12-21 / 12-23</b> 起，實盤（<code>index.html</code>、<code>gas/BetaMonitor.gs</code>）已全面移除事後常數 <code>×1.113</code> 改跑純事前未校準 <b><code>KF-Smooth↑ (1.0×)</code></b>，並校準精確 χ² 觀測變異數 <b><code>R_10 = 0.25·ψ₁(4.5) = 0.06218128</code></b>。
+        所有後期延伸驗證（<b>P0 R<sub>10</sub> 重播、Track A Batches 1–4、Track B KF-Multi、P1-A 消融、P2 摩擦與真實 QLD/TQQQ、Bayesian Shrinkage、Blending 權重混搭</b>）請切換至 <b>Tab 5</b> 檢視（SSOT：<code>reports/LESSONS_LEARNED.md</code>）。
+      </div>
+    </div>
+
     <div class="card">
       <h2><span>0.1 共通回測口徑、資產映射與零前視紀律</span></h2>
       <div class="fgrid" id="t0Protocol"></div>
@@ -274,6 +287,65 @@ svg text{fill:#c9d1d9;font-size:11px}
       <h2><span>4.3 預期報酬 μ 估計法 A/B 實證對照（NDX + 10 大市場，嚴格第 6 年後樣本外）</span></h2>
       <div class="note">所有方法皆共用凍結波動率核心 KF-Smooth↑×1.113（Rate-Kelly, δ=15%, 5 bps）。實證確認「純滾動 5Y/10Y 追蹤 μ」因 Merton's Blur 與追高殺低效應全面遜於固定 μ 與貝葉斯收縮（→ rf+6%, T₀=10Y）。</div>
       <div class="tw"><table id="tblMuAb"></table></div>
+    </div>
+  </section>
+
+  <!-- ===================== TAB 5 ===================== -->
+  <section id="t5" class="pane">
+    <div class="kpi-row" id="t5Kpis"></div>
+
+    <div class="card">
+      <h2><span>5.1 P0 R<sub>10</sub> 精確校準（0.12436 → 0.06218）與 Post-R<sub>10</sub> Top 5 重審</span></h2>
+      <div class="note">
+        全系統（<code>index.html</code>、<code>gas/BetaMonitor.gs</code>、Python）已對齊精確 χ² 觀測變異數 <code>R_10 = 0.25·ψ₁(4.5) = 0.06218128</code> 與 <code>BIAS_10 = -0.0576032</code>（差距 <code>3.94e-15</code>），且實盤移除事後 <code>×1.113</code> 改跑 <b><code>KF-Smooth↑ 1.0×</code></b>。
+        對 5 大危機降槓桿速度（達 <code>≤0.75×</code> 天數）全面改善，其中 <b>2008 GFC 由 229 天縮短至 12 天（-217 天）</b>、2022 MDD 由 <code>-38.8% → -36.0%</code>。
+      </div>
+      <div class="tw"><table id="tblT5Top5"></table></div>
+    </div>
+
+    <div class="card">
+      <h2><span>5.2 Track A 參數敏感度與低成長熊市誤設壓測（Batches 1–4）</span></h2>
+      <div class="note">
+        Batch 1–3（±25% 平台與濾波器穩定度）：濾波器 8/8 全數 <code>PASS</code>，<code>L_max=1.6×</code> 與 <code>δ=0.15×</code> 為最優點；唯一 <code>FAIL</code> 為 <code>μ=16%→20%</code> 上調（<code>S2b</code> MDD <code>-43.5%→-53.9%</code>）。
+        下表為 Batch 4（<code>scripts/run_track_a_batch4.py</code>）以 NDX 預設參數未調參直接套用至低成長市場與去趨勢 NDX（<code>-4pp / -8pp</code>）之結果：
+      </div>
+      <div class="tw"><table id="tblT5Secular"></table></div>
+    </div>
+
+    <div class="card">
+      <h2><span>5.3 延伸消融與否決總覽（Track B KF-Multi · P1-A E3/E5/E4b · P2 Bayesian Shrinkage）</span></h2>
+      <div class="note">
+        嚴格依預註冊門檻（Same-Beta Sharpe <code>+0.02</code>、MDD <code>-2pp</code>、雙重 <code>5/20 bps</code> 成本與 200p Strict In-Path MC）審查；<b>最佳 QLIKE ≠ 最佳交易控制訊號</b>，所有未過關方案皆對稱紀錄於 <code>reports/LESSONS_LEARNED.md</code> §4 並維持原凍結核心不變。
+      </div>
+      <div class="tw"><table id="tblT5Ablation" class="wrap-tbl"></table></div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2><span>5.4a P2 實盤執行摩擦壓測（台股 0.1% 賣稅 R1 · t-2 延遲 R2/R3）</span></h2>
+        <div class="note"><code>scripts/run_p2_execution_friction.py</code>（NDX 1986–2026，5/20 bps）：<code>KF-Smooth↑</code>（φ=0.98）平滑吸收 <code>t-2</code> 延遲，而 <code>Dual-HV</code> 在 <code>t-2</code> 下 MDD 加深 <code>-4.1pp</code>（<code>-36.7%→-40.8%</code>）。</div>
+        <div class="tw"><table id="tblT5Friction"></table></div>
+      </div>
+      <div class="card">
+        <h2><span>5.4b P2 真實 QLD / TQQQ 含息追蹤對照（2006–2026）</span></h2>
+        <div class="note"><code>scripts/run_p2_real_qld_tqqq_parity.py</code>：真實 <code>QLD</code>（r=0.99575，RMSE 26.7 bps；高利率 2022–26 r=0.99968，RMSE 7.9 bps）因含息使全策略 CAGR 提升 <code>+0.53~+0.64pp</code> 且排序零反轉，驗證合成序列略保守且無偏。</div>
+        <div class="tw"><table id="tblT5Qld"></table></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>
+        <span>5.5 多策略權重混搭（Blending）實證對照（對應 GAS <code>Rules</code> 混搭語法）</span>
+        <select id="t5BlendCost">
+          <option value="5">MC 單邊成本 5 bps</option>
+          <option value="20">MC 單邊成本 20 bps</option>
+        </select>
+      </h2>
+      <div class="note">
+        <code>scripts/run_blending_eval.py</code>（NDX <code>1986-09-25 ~ 2026-12-24</code>，40.24y，精確 <code>R_10=0.06218</code>，未校準 <code>KF 1.0×</code>，<code>1,000</code> 條 20Y 配對 MC）。
+        <b>核心結論：</b>混搭靜態 <code>1.2×</code> 會大幅拖深尾部回撤（<code>60% RK + 40% St1.2</code> MDD <code>-68.5%</code>），而 <b><code>60% RK + 40% Lo</code></b> 在 20 bps 下 Sharpe（<code>0.682</code>）打平純 RK（<code>0.681</code>）、週轉大降 34%（<code>231%→153%</code>）、MC MDD 淺於純 RK 的勝率達 <b>95.8–96.1%</b>。
+      </div>
+      <div class="tw"><table id="tblT5Blend"></table></div>
     </div>
   </section>
 </div>
@@ -932,20 +1004,157 @@ function renderTab4(){
   }
 }
 
-// Init Tab 0, Tab 2 tables & Tab 4 immediately (Tab 1/2 charts build lazily on first visit)
+function renderTab5(){
+  $("t5Kpis").innerHTML = [
+    {k:"P0 R₁₀ 精確校準 (2008 GFC 反應)", v:"229d → 12d", s:"-217 天達 ≤0.75× · 5/5 危機 MDD 全面改善"},
+    {k:"Track B / P1-A / P2 Bayes 消融", v:"全數未過門檻", s:"KF-Multi / E3 / E5 / E4b / Bayes 皆維持淘汰"},
+    {k:"P2 真實 QLD 含息對照 (2006–26)", v:"r = 0.99575", s:"高利率期 RMSE 7.9 bps · 策略排序 0 反轉"},
+    {k:"最佳防禦混搭 (60% RK + 40% Lo)", v:"Sh 0.682 (20bp)", s:"週轉 -34% (153%) · MC 淺 MDD 勝率 96.1%"}
+  ].map(x=>`<div class="kpi"><div class="k">${x.k}</div><div class="v">${x.v}</div><div class="s">${x.s}</div></div>`).join("");
+
+  // 5.1 Post-R10 Top 5 Re-Audit (LESSONS_LEARNED.md §3.5 Batch 4 & §5.2)
+  const top5Rows = [
+    ["S2b (1.0× 實盤)", "Rate-Kelly [KF-Smooth↑ 1.0×]", "18.44% / 18.03%", "0.696 / 0.681", "-42.5%", "1.21×", "231%", "18.5% / -57.8%", "87.5 / 67.6 / 21.2%", "87.0 / 71.5 / 19.0%"],
+    ["S2b-β (×1.0990)", "Rate-Kelly [KF 同β 評估用]", "17.01% / 16.54%", "0.684 / 0.666", "-36.3%", "1.12×", "273%", "17.1% / -52.6%", "64.1 / 62.9 / 62.7%", "71.0 / 68.0 / 49.0%"],
+    ["S2a (對照組)", "Rate-Kelly 原版 [Dual-HV]", "16.79% / 16.43%", "0.678 / 0.664", "-36.7%", "1.12×", "207%", "16.7% / -52.9%", "baseline", "baseline (M95 -51.3%)"],
+    ["S2m (1.0×)", "Moreira-Muir 1/σ² [KF 1.0×]", "17.50% / 17.05%", "0.677 / 0.660", "-41.2%", "1.18×", "258%", "17.4% / -56.4%", "46.4 / 46.4 / 46.1% (同β)", "59.5 / 54.5 / 40.5% (同β)"],
+    ["S4", "Rate-Lo 防禦 [SR=0.65, Dual]", "14.05% / 13.87%", "0.653 / 0.644", "-38.1%", "0.88×", "110%", "14.1% / -46.6%", "2.9 / 36.9 / 90.4%", "4.0 / 37.5 / 89.0%"],
+    ["S3a", "Lo 防禦 [20%/1.2×, Dual]", "14.07% / 13.93%", "0.658 / 0.651", "-39.8%", "0.87×", "86%", "14.0% / -48.3%", "4.3 / 41.0 / 84.7%", "6.5 / 36.5 / 77.5%"]
+  ];
+  let h1 = `<tr><th>代號</th><th>策略 [核心]</th><th>Hist CAGR (5/20bp)</th><th>Sharpe (5/20bp)</th><th>Hist MDD</th><th>Avg β</th><th>TO%</th><th>1,000p MC C50 / M95</th><th>1,000p 勝率 vs S2a (C/S/M)</th><th>200p In-Path 勝率 (C/S/M)</th></tr>`;
+  top5Rows.forEach((r, idx) => {
+    h1 += `<tr class="${idx===2?'ctrl':''}"><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td><td>${r[6]}</td><td>${r[7]}</td><td>${r[8]}</td><td>${r[9]}</td></tr>`;
+  });
+  h1 += `<tr><td colspan="10" class="mut" style="text-align:left;font-size:11px;white-space:normal">註：200p Strict In-Path（含 252d 暖機路徑內重算濾波器）下 <code>S2b-β</code> 對 <code>S2a</code> 的 MDD 勝率為 <code>49.0%</code>（20bp <code>48.0%</code>，M95 <code>-54.6%</code> vs <code>-51.3%</code>），顯示對 <code>Dual-HV</code> 的 MDD 優勢不應過度誇大；但 CAGR/Sharpe 勝率維持 <code>68–71%</code>。</td></tr>`;
+  $("tblT5Top5").innerHTML = h1;
+
+  // 5.2 Track A Batch 4 Secular-Bear & Detrended NDX
+  const secRows = [
+    ["NDX 2000–2012 (失落 12 年)", "-4.32% / -82.9%", "+7.27% / 7.02% (-43.8%)", "+7.00% / 6.75% (-36.7%)", "+6.26% / 5.94%", "+4.32% / 4.14%", "+3.40% / 3.29%"],
+    ["NDX 全期去趨勢 -4pp/yr", "9.61% / -84.6%", "12.86% / 12.47% (-44.0%)", "11.74% / 11.39% (-39.6%)", "12.22% / 11.78%", "9.93% / 9.76%", "10.14% / 9.99%"],
+    ["NDX 全期去趨勢 -8pp/yr", "5.31% / -89.2%", "7.58% / 7.20% (-54.7%)", "6.75% / 6.42% (-44.7%)", "7.03% / 6.61%", "6.59% / 6.42% (-39.4%)", "6.33% / 6.18%"],
+    ["Nikkei 225 (未調 μ=16%)", "6.51% / -81.9%", "5.08% / 4.60% (-92.3%)", "— (μ 偏高)", "過度槓桿", "6.55% / 6.30% (-70.0%)", "5.39% / 5.25% (-77.6%)"],
+    ["FTSE 100 (未調 μ=16%)", "5.32% / -52.6%", "3.59% / 3.39% (-72.1%)", "— (μ 偏高)", "過度槓桿 (β 1.44×)", "防禦控尾", "4.97% / 4.89% (-52.1%)"],
+    ["SSE Composite (未調 μ=16%)", "3.65% / -72.0%", "0.60% / 0.17% (-77.4%)", "— (μ 偏高)", "過度槓桿 (β 1.22×)", "防禦控尾", "2.55% / 2.40% (-53.1%)"]
+  ];
+  let h2 = `<tr><th>壓力測試情境</th><th>1× B&amp;H (CAGR / MDD)</th><th>S2b RK-KF (5/20bp · MDD)</th><th>S2a RK-Dual (5/20bp · MDD)</th><th>S2m MM (c=0.055)</th><th>S4 Rate-Lo</th><th>S3a Lo 20%/1.2× (無 μ)</th></tr>`;
+  secRows.forEach(r => {
+    h2 += `<tr><td><b>${r[0]}</b></td><td class="mut">${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td><td>${r[5]}</td><td class="pos">${r[6]}</td></tr>`;
+  });
+  h2 += `<tr><td colspan="7" class="mut" style="text-align:left;font-size:11px;white-space:normal">結論：高波動熊市（NDX 2000–2012）下 Top 5 全面正報酬且大幅擊敗 1× B&amp;H；但低成長低波動市場若沿用 NDX 預設 <code>μ=16% / c=0.055</code> 會嚴重過度槓桿，跨市場部署應下調 <code>μ</code> 或改採無 <code>μ</code> 之 <code>S3a Lo 20%/1.2×</code>。</td></tr>`;
+  $("tblT5Secular").innerHTML = h2;
+
+  // 5.3 Rejected Extended Ablations
+  const abRows = [
+    ["Track B: KF-Multi (3D HV10+VXN+IRX)", "2001–26 最佳 QLIKE 0.2728 · TO 151%", "5/20bp: 15.18%/14.92%, Sh 0.631/0.621 (vs 1D KF 16.77%/0.686)；同β MC 勝率 2.7/6.2/17.2%", "淘汰 (不升版)", "熊市反彈 VXN 快速回落＋線上 VRP 吸收高波動，造成二次下跌前過早加槓桿。"],
+    ["P1-A: E3 Slew-Rate (Δw⁺∈{0.05..0.20})", "MDD -42.5% (不變) · TO 231–234%", "SB-Sh 0.691–0.702 (Δ<+0.02)；200p In-Path C/S/M 46.0/50.5/54.5%", "淘汰 (關閉 AGC)", "KF (φ=0.98) + δ=0.15× 已具低通濾波效果，硬性斜率上限幾乎不觸發。"],
+    ["P1-A: E5 MPC 部分調倉 (λ∈{0.25..0.75})", "TO 擴增至 230–324%", "對稱版 Sh 0.676–0.692、MDD -43.4~-44.7%；MC 20bp Sharpe 勝率 17–22%", "淘汰 (維持 δ=0.15×)", "連續小額調倉反覆交易每日雜訊，週轉放大卻未外推效率前緣。"],
+    ["P1-A: E4b CUSUM (k∈{0.5,1.0}, h∈{3,5})", "最佳點 k=1,h=3 觸發 122 次 (原 92)", "18.75%, SB-Sh 0.707 (Δ+0.011 < +0.02), MDD -42.1% (Δ+0.4pp < +2pp)", "淘汰 (維持 e>2√S)", "波動群聚導致 k=0.5 假警報暴增；最佳點仍未達預註冊 G1/G2 升級門檻。"],
+    ["P2: Bayesian Shrinkage μ_t (→rf+6%)", "低成長熊市壓低 MDD (Nikkei -92→-74%)", "TO 飆至 262–346%；NDX 同β 16.91%/Sh 0.634/MDD -56.6% (vs 固定 16% 18.44%/0.696/-42.5%)；200p In-Path C/S 12%/10%", "降級 (不升版)", "多頭末期 exp_mu 追高進場、熊市後又拖累復甦 Beta；跨市場表現亦不如無 μ 之 S3a。"]
+  ];
+  let h3 = `<tr><th>實驗項目</th><th>關鍵診斷指標</th><th>對照基準績效差距</th><th>決議</th><th>歸因與不升版原因</th></tr>`;
+  abRows.forEach(r => {
+    h3 += `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td class="neg"><b>${r[3]}</b></td><td>${r[4]}</td></tr>`;
+  });
+  $("tblT5Ablation").innerHTML = h3;
+
+  // 5.4a P2 Execution Friction
+  const frRows = [
+    ["R0 基準 (t-1, 0 稅)", "18.44% / 18.03% (Sh 0.696 · -42.5%)", "16.79% / 16.43% (Sh 0.678 · -36.7%)", "64.1 / 62.9 / 62.7%"],
+    ["R1 台股 0.1% 賣稅", "18.22% / 17.81% (-0.22pp, Sh 0.688)", "16.60% / — (-0.19pp)", "S4/S3a 僅損 -0.09/-0.06pp"],
+    ["R2 t-2 執行延遲", "18.53% (MDD -44.2%, 幾乎無傷)", "16.44% (MDD -40.7%, 惡化 -4.0pp)", "Dual-HV 1987 惡化 -7.7pp"],
+    ["R3 t-2 + 0.1% 賣稅", "18.30% / 17.87% (Sh 0.686 · -44.3%)", "16.25% / 15.90% (Sh 0.653 · -40.8%)", "64.6 / 64.8 / 65.6% (勝率擴大)"]
+  ];
+  let h4a = `<tr><th>摩擦情境</th><th>S2b KF 1.0× (5/20bp)</th><th>S2a Dual-HV (5/20bp)</th><th>S2b-β vs S2a (MC 勝率/備註)</th></tr>`;
+  frRows.forEach((r, i) => {
+    h4a += `<tr class="${i===3?'ctrl':''}"><td><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>`;
+  });
+  h4a += `<tr><td colspan="4" class="mut" style="text-align:left;font-size:11px;white-space:normal">註：R3 下放寬 <code>δ=0.20/0.25</code> 雖降週轉（242%→182%），但 Sharpe（0.686→0.654）與 MDD（-44.3%→-47.5%）同步惡化，確認 <b><code>δ=0.15×</code> 維持最優</b>。</td></tr>`;
+  $("tblT5Friction").innerHTML = h4a;
+
+  // 5.4b P2 Real QLD / TQQQ Parity
+  const qldRows = [
+    ["QLD vs NDX2L_Adj (19.8y)", "r = 0.99575 · RMSE 26.7 bps", "25.04% vs 23.76% (+1.29pp/yr)", "高利率 2022–26: r=0.99968, RMSE 7.9 bps (+0.03pp)"],
+    ["TQQQ vs NDX3L_Adj (16.2y)", "r = 0.99860 · RMSE 22.4 bps", "42.39% vs 40.56% (+1.83pp/yr)", "高利率期 -0.88pp（2× 互換利差高於股息）"],
+    ["S2b (1.0×) 重播 (2006–26)", "合成 21.11% → 真實 QLD 21.75%", "Sh 0.833 → 0.859 · MDD -41.6% → -41.2%", "含息紅利 +0.64pp"],
+    ["S2b-β vs S2a 配對 MC", "1,000p: 96.9/98.1/87.3% → 96.9/98.2/87.4%", "200p In-Path: 90.0/90.5/78.5% → 89.0/91.0/79.5%", "排序完全一致，無偏"]
+  ];
+  let h4b = `<tr><th>檢核項目</th><th>相關係數 / 轉換</th><th>績效 / 勝率對照</th><th>關鍵解讀</th></tr>`;
+  qldRows.forEach(r => {
+    h4b += `<tr><td><b>${r[0]}</b></td><td>${r[1]}</td><td class="pos">${r[2]}</td><td class="mut">${r[3]}</td></tr>`;
+  });
+  $("tblT5Qld").innerHTML = h4b;
+
+  // 5.5 Multi-Strategy Blending Eval (scripts/run_blending_eval.py, 1986-09-25 ~ 2026-12-24)
+  const blendData = [
+    {n:"S2b: 100% RK-KF (Control)", c5:18.44, sh5:0.696, dsh:"+0.176", mdd:-42.5, cal:0.434, b:1.21, to:231, c20:18.03, sh20:0.681, m5y:"13.1%/-34.6%", cr:"-33.9 / -44.2 / -41.6 / -23.8 / -36.0%", mc5:"10.5/18.6% · 0.698 · -40.7/-56.2%", w5:"baseline", mc20:"9.9/18.0% · 0.679 · -41.2/-57.0%", w20:"baseline", ctrl:true},
+    {n:"S2m: 100% MM-KF", c5:17.50, sh5:0.677, dsh:"+0.150", mdd:-41.2, cal:0.425, b:1.18, to:258, c20:17.05, sh20:0.660, m5y:"14.5%/-27.2%", cr:"-38.1 / -42.7 / -37.3 / -22.3 / -29.7%", mc5:"10.0/17.4% · 0.677 · -40.0/-56.4%", w5:"14.2/26.4/49.3%", mc20:"9.4/16.9% · 0.655 · -40.6/-57.0%", w20:"12.9/24.4/50.0%"},
+    {n:"S3a: 100% Lo 20%/1.2×", c5:14.07, sh5:0.658, dsh:"+0.146", mdd:-39.8, cal:0.354, b:0.87, to:86, c20:13.93, sh20:0.651, m5y:"10.0%/-23.7%", cr:"-28.9 / -40.0 / -32.4 / -18.9 / -24.8%", mc5:"7.9/14.0% · 0.650 · -32.8/-47.9%", w5:"0.4/17.7/98.3%", mc20:"7.7/13.8% · 0.640 · -33.0/-48.3%", w20:"0.8/22.2/98.7%"},
+    {n:"Static 1.2× (δ=0.15)", c5:15.50, sh5:0.520, dsh:"+0.000", mdd:-88.0, cal:0.176, b:1.20, to:2, c20:15.50, sh20:0.520, m5y:"11.6%/-41.2%", cr:"-45.6 / -87.6 / -59.8 / -33.1 / -41.4%", mc5:"3.4/15.3% · 0.524 · -63.5/-86.8%", w5:"22.4/7.6/2.0%", mc20:"3.3/15.3% · 0.524 · -63.5/-86.8%", w20:"26.6/10.6/2.0%"},
+    {n:"Blend 80% RK + 20% St1.2", c5:17.47, sh5:0.652, dsh:"+0.131", mdd:-58.5, cal:0.299, b:1.20, to:173, c20:17.16, sh20:0.641, m5y:"12.4%/-36.9%", cr:"-37.5 / -58.5 / -45.7 / -24.4 / -38.6%", mc5:"9.1/17.9% · 0.669 · -44.1/-62.4%", w5:"21.5/16.1/12.5%", mc20:"8.7/17.5% · 0.655 · -44.5/-63.0%", w20:"27.0/20.4/13.9%"},
+    {n:"Blend 60% RK + 40% St1.2", c5:17.33, sh5:0.629, dsh:"+0.109", mdd:-68.5, cal:0.253, b:1.20, to:113, c20:17.13, sh20:0.622, m5y:"13.2%/-35.7%", cr:"-38.9 / -68.3 / -50.5 / -28.1 / -38.3%", mc5:"7.7/17.3% · 0.632 · -49.1/-68.7%", w5:"21.3/12.5/7.5%", mc20:"7.4/17.0% · 0.622 · -49.4/-68.9%", w20:"25.9/15.8/8.7%"},
+    {n:"Blend 50% RK + 50% St1.2", c5:17.00, sh5:0.610, dsh:"+0.090", mdd:-72.5, cal:0.234, b:1.20, to:86, c20:16.85, sh20:0.605, m5y:"11.6%/-39.3%", cr:"-40.7 / -73.5 / -51.3 / -26.5 / -38.9%", mc5:"7.2/17.1% · 0.615 · -51.1/-72.0%", w5:"21.9/12.9/6.8%", mc20:"7.0/16.9% · 0.609 · -51.3/-72.2%", w20:"27.6/17.2/7.7%"},
+    {n:"★ Blend 60% RK + 40% Lo", c5:16.86, sh5:0.692, dsh:"+0.174", mdd:-39.4, cal:0.427, b:1.07, to:153, c20:16.59, sh20:0.682, m5y:"12.1%/-29.5%", cr:"-32.0 / -44.3 / -38.6 / -21.8 / -31.8%", mc5:"9.3/16.7% · 0.684 · -37.5/-52.7%", w5:"1.0/24.7/95.8%", mc20:"9.0/16.3% · 0.669 · -37.8/-53.4%", w20:"1.4/31.0/96.1%", hi:true},
+    {n:"Blend 50% RK + 50% MM", c5:18.08, sh5:0.690, dsh:"+0.168", mdd:-40.3, cal:0.448, b:1.19, to:232, c20:17.67, sh20:0.675, m5y:"14.3%/-30.2%", cr:"-35.6 / -41.9 / -39.5 / -22.7 / -30.8%", mc5:"10.1/18.0% · 0.690 · -40.0/-56.3%", w5:"21.2/34.4/51.2%", mc20:"9.7/17.5% · 0.671 · -40.4/-57.0%", w20:"20.9/33.4/52.2%"},
+    {n:"Blend 50% RK + 30% MM + 20% Lo", c5:17.16, sh5:0.684, dsh:"+0.172", mdd:-42.0, cal:0.409, b:1.11, to:186, c20:16.83, sh20:0.671, m5y:"12.9%/-31.6%", cr:"-33.6 / -44.0 / -38.2 / -22.5 / -33.0%", mc5:"9.7/17.2% · 0.683 · -38.6/-54.5%", w5:"1.7/24.1/82.7%", mc20:"9.3/16.8% · 0.666 · -39.0/-55.2%", w20:"2.6/27.7/83.5%"}
+  ];
+  function drawBlend(){
+    const is20 = $("t5BlendCost").value === "20";
+    let hb = `<tr><th>策略 / 混搭組合</th><th>CAGR (5/20bp)</th><th>Sharpe (5/20bp)</th><th>SB ΔSh</th><th>Hist MDD</th><th>Calmar</th><th>Avg β</th><th>TO%</th><th>近5Y (CAGR/MDD)</th><th>5 危機 MDD (87/00/08/20/22)</th><th>MC (${is20?20:5}bp: P5/50 · Sh · M50/95)</th><th>MC 勝率 vs S2b (C/S/M)</th></tr>`;
+    blendData.forEach(x => {
+      const cls = x.ctrl ? "ctrl" : (x.hi ? "style=\"background:#3fb95018\"" : "");
+      const mddCls = x.mdd < -55 ? "neg" : (x.mdd > -40.5 ? "pos" : "");
+      hb += `<tr ${cls.startsWith("style")?cls:`class="${cls}"`}><td><b>${x.n}</b></td><td>${x.c5.toFixed(2)}% / ${x.c20.toFixed(2)}%</td><td>${x.sh5.toFixed(3)} / ${x.sh20.toFixed(3)}</td><td class="pos">${x.dsh}</td><td class="${mddCls}">${x.mdd.toFixed(1)}%</td><td>${x.cal.toFixed(3)}</td><td>${x.b.toFixed(2)}×</td><td>${x.to}%</td><td>${x.m5y}</td><td class="mut">${x.cr}</td><td>${is20?x.mc20:x.mc5}</td><td>${is20?x.w20:x.w5}</td></tr>`;
+    });
+    $("tblT5Blend").innerHTML = hb;
+  }
+  $("t5BlendCost").onchange = drawBlend;
+  drawBlend();
+}
+
+// Init Tab 0, Tab 2 tables, Tab 4 & Tab 5 immediately (Tab 1/2/3 charts build lazily on first visit)
 renderTab0();
 renderTab2Table();
 initCrises();
 renderTab4();
+renderTab5();
 </script>
 </body>
 </html>
 """
 
 
-def build_html(results_path: str, out_path: str, cross_market_path: str | None = None, mu_ab_path: str | None = None) -> None:
-    with open(results_path, encoding="utf-8") as f:
-        data = json.load(f)
+def _extract_data_from_html(html_path: str) -> dict:
+    with open(html_path, encoding="utf-8") as f:
+        text = f.read()
+    marker = "const R = "
+    idx = text.find(marker)
+    if idx < 0:
+        raise ValueError(f"Could not locate `{marker}` in {html_path}")
+    start = idx + len(marker)
+    end = text.find(";\nconst $ =", start)
+    if end < 0:
+        raise ValueError(f"Could not locate end of `const R` JSON in {html_path}")
+    return json.loads(text[start:end])
+
+
+def build_html(
+    results_path: str,
+    out_path: str,
+    cross_market_path: str | None = None,
+    mu_ab_path: str | None = None,
+    from_existing_html: str | None = None,
+) -> None:
+    if from_existing_html:
+        data = _extract_data_from_html(from_existing_html)
+    elif os.path.exists(results_path):
+        with open(results_path, encoding="utf-8") as f:
+            data = json.load(f)
+    elif os.path.exists(out_path):
+        data = _extract_data_from_html(out_path)
+    else:
+        raise FileNotFoundError(f"Neither {results_path} nor existing {out_path} found.")
+
     cm_path = cross_market_path or os.path.join(REPORTS_DIR, "cross_market_results.json")
     if os.path.exists(cm_path):
         with open(cm_path, encoding="utf-8") as f:
@@ -961,13 +1170,14 @@ def build_html(results_path: str, out_path: str, cross_market_path: str | None =
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Build unified 5-tab HTML report from phase12_results.json")
+    ap = argparse.ArgumentParser(description="Build unified 6-tab HTML report from phase12_results.json or existing HTML")
     ap.add_argument("--input", default=os.path.join(REPORTS_DIR, "phase12_results.json"))
     ap.add_argument("--cross-market", default=os.path.join(REPORTS_DIR, "cross_market_results.json"))
     ap.add_argument("--mu-ab", default=os.path.join(REPORTS_DIR, "mu_ab_results.json"))
+    ap.add_argument("--from-existing-html", default=None, help="Extract embedded `const R` payload from an existing HTML report")
     ap.add_argument("--out", default=os.path.join(ROOT_DIR, "ndx_strategy_report.html"))
     args = ap.parse_args()
-    build_html(args.input, args.out, args.cross_market, args.mu_ab)
+    build_html(args.input, args.out, args.cross_market, args.mu_ab, args.from_existing_html)
     print(f"[Done] Unified report written to {args.out}")
 
 
