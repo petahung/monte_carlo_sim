@@ -55,6 +55,9 @@ const RULE_LABELS = Object.freeze({
   lo_20_12:        "Lo Dual 防禦 (20%/1.2×)"
 });
 
+const KNOWN_RULES = Object.freeze(Object.keys(RULE_LABELS));
+const NOTIFY_RATE_LIMIT_SEC = 600; // Minimum 10 minutes between actual notify executions
+
 // ╔══════════════════════════════════════════════════════════════════════╗
 //   PROPERTIES & SPREADSHEET HELPERS
 // ╚══════════════════════════════════════════════════════════════════════╝
@@ -271,6 +274,13 @@ function writeStateMap_(ss, stateObj) {
   }
 }
 
+function mergeStateMap_(ss, updates) {
+  const cur = readStateMap_(ss);
+  const merged = Object.assign({}, cur, updates || {});
+  writeStateMap_(ss, merged);
+  return merged;
+}
+
 function numOr_(v, fallback) {
   const n = Number(v);
   return isFinite(n) && v !== "" && v !== null ? n : fallback;
@@ -417,50 +427,130 @@ function formatBetaAlloc_(w) {
   return "1x " + Math.round((2 - c) * 100) + "% / 2x " + Math.round((c - 1) * 100) + "%";
 }
 
-/**
- * Parse a rule token list (e.g. ["rate_kelly_kf:0.6", "beta_drift:0.4"] or
- * ["beta_drift", "rate_kelly_kf"]). Entries with an explicit positive weight
- * (`:0.6`, `:60%`, `=0.6`) are marked for blending; unweighted entries remain
- * independent rules (100% backward compatible).
- */
-function parseRuleEntries_(rulesList) {
-  const raw = Array.isArray(rulesList)
-    ? rulesList
-    : String(rulesList || "beta_drift").split(/[,;+|]/);
-  const out = [];
-  for (let i = 0; i < raw.length; i++) {
-    const token = String(raw[i] || "").trim().toLowerCase();
-    if (!token) continue;
-    const m = token.match(/^([a-z0-9_]+)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)(%?)$/);
-    if (m) {
-      let w = parseFloat(m[2]);
-      if (m[3] === "%") w = w / 100.0;
-      if (isFinite(w) && w > 0) {
-        out.push({ rule: m[1], weight: w, hasWeight: true });
-        continue;
-      }
-    }
-    const cleanName = token.split(/[:=]/)[0].trim();
-    if (cleanName) {
-      out.push({ rule: cleanName, weight: null, hasWeight: false });
-    }
-  }
-  return out.length ? out : [{ rule: "beta_drift", weight: null, hasWeight: false }];
+function isFiniteNumber_(v) {
+  return typeof v === "number" && isFinite(v);
 }
 
 /**
- * Evaluate ALL configured rules for an account.
- *  - Unweighted entries (e.g. "beta_drift,rate_kelly_kf") are evaluated independently.
- *  - Weighted entries (e.g. "rate_kelly_kf:0.6,beta_drift:0.4" or "rate_kelly_kf:0.6,lo_20_12:0.4")
- *    are normalized to sum=1 and combined into a single `blended` target Beta rule checked once
- *    against `cfg.deadband`. For `beta_drift` inside a blend, its target is the static midpoint
- *    `(lowerLimit + upperLimit) / 2`.
+ * Shared rule priority selector (B5):
+ *   1) blended
+ *   2) first unweighted dynamic rule (not beta_drift / config_error)
+ *   3) beta_drift edge
+ */
+function selectPrimaryRule_(rulesList) {
+  if (!rulesList || !rulesList.length) return null;
+  for (let i = 0; i < rulesList.length; i++) {
+    const r = rulesList[i];
+    if (r.rule === "blended" && isFiniteNumber_(r.target_beta)) return r;
+  }
+  for (let i = 0; i < rulesList.length; i++) {
+    const r = rulesList[i];
+    if (r.rule !== "beta_drift" && r.rule !== "config_error" && isFiniteNumber_(r.target_beta)) {
+      return r;
+    }
+  }
+  for (let i = 0; i < rulesList.length; i++) {
+    const r = rulesList[i];
+    if (r.rule === "beta_drift" && isFiniteNumber_(r.target_beta)) return r;
+  }
+  return null;
+}
+
+/**
+ * Parse a rule token list with strict fail-closed validation (B1, B2, B6):
+ *  - Known rule whitelist: KNOWN_RULES
+ *  - Any token containing `:` or `=` MUST match `^([a-z0-9_]+)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)(%?)$`
+ *    with weight > 0; malformed or <= 0 weights emit a config error (never downgraded to unweighted).
+ *  - Duplicate rule names emit a config error.
+ * Returns `{ entries, errors }`.
+ */
+function parseRuleEntries_(rulesList) {
+  const isEmptyInput = rulesList === null || rulesList === undefined ||
+    (Array.isArray(rulesList) && rulesList.length === 0) ||
+    (!Array.isArray(rulesList) && !String(rulesList).trim());
+  if (isEmptyInput) {
+    return {
+      entries: [{ rule: "beta_drift", weight: null, hasWeight: false }],
+      errors: []
+    };
+  }
+
+  const raw = Array.isArray(rulesList)
+    ? rulesList
+    : String(rulesList).split(/[,;+|]/);
+  const entries = [];
+  const errors = [];
+  const seenRules = {};
+
+  for (let i = 0; i < raw.length; i++) {
+    const token = String(raw[i] || "").trim().toLowerCase();
+    if (!token) continue;
+
+    if (token.indexOf(":") >= 0 || token.indexOf("=") >= 0) {
+      const m = token.match(/^([a-z0-9_]+)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)(%?)$/);
+      if (!m) {
+        errors.push({ token: token, reason: "invalid_weight_format" });
+        continue;
+      }
+      const ruleName = m[1];
+      let w = parseFloat(m[2]);
+      if (m[3] === "%") w = w / 100.0;
+      if (!isFinite(w) || w <= 0) {
+        errors.push({ token: token, reason: "non_positive_weight" });
+        continue;
+      }
+      if (KNOWN_RULES.indexOf(ruleName) < 0) {
+        errors.push({ token: token, reason: "unknown_rule" });
+        continue;
+      }
+      if (seenRules[ruleName]) {
+        errors.push({ token: token, reason: "duplicate_rule" });
+        continue;
+      }
+      seenRules[ruleName] = true;
+      entries.push({ rule: ruleName, weight: w, hasWeight: true });
+    } else {
+      if (KNOWN_RULES.indexOf(token) < 0) {
+        errors.push({ token: token, reason: "unknown_rule" });
+        continue;
+      }
+      if (seenRules[token]) {
+        errors.push({ token: token, reason: "duplicate_rule" });
+        continue;
+      }
+      seenRules[token] = true;
+      entries.push({ rule: token, weight: null, hasWeight: false });
+    }
+  }
+
+  if (errors.length === 0 && entries.length === 0) {
+    entries.push({ rule: "beta_drift", weight: null, hasWeight: false });
+  }
+  return { entries: entries, errors: errors };
+}
+
+/**
+ * Evaluate ALL configured rules for an account (B1-B6 fail-closed).
+ *  - Any parse error, unknown rule, malformed/<=0 weight, duplicate rule, or missing
+ *    beta_drift bounds (for weighted beta_drift) fails closed: primaryTargetBeta=null,
+ *    anyTriggered=false, single `config_error` entry in `rules`.
+ *  - Weighted entries are normalized to sum=1, combined into `blended`, and capped to
+ *    `[0, cfg.lMax]` with `capped` & `raw_target_beta` recorded for audit.
+ *  - `beta_drift` inside a blend acts as a static midpoint anchor `(lower + upper) / 2`
+ *    (explicitly labeled `beta_drift中點`; missing either bound is a config_error).
+ *  - Primary rule priority (shared with pickRebalanceRule_):
+ *    `blended > first unweighted dynamic > beta_drift edge`.
  */
 function evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg) {
-  const entries = parseRuleEntries_(cfg.rules);
+  const parsed = parseRuleEntries_(cfg.rules);
+  const configErrors = parsed.errors.slice();
+  const entries = parsed.entries;
+
   const results = [];
   let anyTriggered = false;
-  let primaryTargetBeta = null;
+  let firstUnweightedDyn = null;
+  let betaDriftEdgeVal = null;
+  let blendedTargetVal = null;
 
   const blendRaw = [];
 
@@ -471,28 +561,33 @@ function evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg) {
     if (entry.hasWeight) {
       let compTarget = null;
       if (rule === "beta_drift") {
-        if (isFinite(lowerLimit) && isFinite(upperLimit)) {
+        if (isFiniteNumber_(lowerLimit) && isFiniteNumber_(upperLimit) && lowerLimit <= upperLimit) {
           compTarget = 0.5 * (lowerLimit + upperLimit);
-        } else if (isFinite(upperLimit)) {
-          compTarget = upperLimit;
-        } else if (isFinite(lowerLimit)) {
-          compTarget = lowerLimit;
+        } else {
+          configErrors.push({ token: "beta_drift", reason: "missing_beta_bounds" });
+          continue;
         }
       } else {
         compTarget = computeRuleTargetBeta_(rule, state, cfg);
       }
-      if (compTarget !== null && isFinite(compTarget)) {
+      if (compTarget !== null && isFiniteNumber_(compTarget)) {
         blendRaw.push({ rule: rule, rawWeight: entry.weight, target: compTarget });
+      } else {
+        configErrors.push({ token: rule, reason: "target_unavailable" });
       }
       continue;
     }
 
     if (rule === "beta_drift") {
-      const over  = isFinite(upperLimit) && actualBeta > upperLimit;
-      const under = isFinite(lowerLimit) && actualBeta < lowerLimit;
+      const over  = isFiniteNumber_(upperLimit) && actualBeta > upperLimit;
+      const under = isFiniteNumber_(lowerLimit) && actualBeta < lowerLimit;
       const trig  = over || under;
       if (trig) anyTriggered = true;
-      const edgeTarget = over ? Number(upperLimit.toFixed(3)) : (under ? Number(lowerLimit.toFixed(3)) : null);
+      const edgeRaw = over ? upperLimit : (under ? lowerLimit : null);
+      const edgeTarget = edgeRaw !== null ? Number(edgeRaw.toFixed(3)) : null;
+      if (edgeRaw !== null && betaDriftEdgeVal === null) {
+        betaDriftEdgeVal = edgeRaw;
+      }
       results.push({
         rule: rule,
         label: RULE_LABELS[rule] || rule,
@@ -504,8 +599,10 @@ function evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg) {
       });
     } else {
       const tgt = computeRuleTargetBeta_(rule, state, cfg);
-      if (tgt === null) continue;
-      if (primaryTargetBeta === null) primaryTargetBeta = tgt;
+      if (tgt === null || !isFiniteNumber_(tgt)) continue;
+      if (firstUnweightedDyn === null) {
+        firstUnweightedDyn = { rule: rule, target: tgt };
+      }
       const diff = tgt - actualBeta;
       const trig = Math.abs(diff) >= cfg.deadband;
       if (trig) anyTriggered = true;
@@ -522,44 +619,84 @@ function evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg) {
     }
   }
 
+  if (configErrors.length > 0) {
+    return {
+      anyTriggered: false,
+      primaryTargetBeta: null,
+      primaryRule: null,
+      hasConfigError: true,
+      configErrors: configErrors,
+      rules: [{
+        rule: "config_error",
+        label: "⚠️ Rules 設定錯誤",
+        triggered: false,
+        errors: configErrors,
+        message: configErrors.map(e => e.token + " (" + e.reason + ")").join("; ")
+      }]
+    };
+  }
+
   if (blendRaw.length > 0) {
     let wSum = 0;
     for (let i = 0; i < blendRaw.length; i++) wSum += blendRaw[i].rawWeight;
     if (wSum > 0) {
-      let blendedTarget = 0;
+      let rawBlendedTarget = 0;
       const components = [];
       const labelParts = [];
       for (let i = 0; i < blendRaw.length; i++) {
         const normW = blendRaw[i].rawWeight / wSum;
-        blendedTarget += normW * blendRaw[i].target;
+        rawBlendedTarget += normW * blendRaw[i].target;
         components.push({
           rule: blendRaw[i].rule,
           weight: Number(normW.toFixed(4)),
           target_beta: Number(blendRaw[i].target.toFixed(3))
         });
-        labelParts.push(Math.round(normW * 100) + "% " + blendRaw[i].rule);
+        const displayName = blendRaw[i].rule === "beta_drift" ? "beta_drift中點" : blendRaw[i].rule;
+        labelParts.push(Math.round(normW * 100) + "% " + displayName);
       }
-      if (primaryTargetBeta === null) primaryTargetBeta = blendedTarget;
-      const diff = blendedTarget - actualBeta;
+      const lMaxCap = isFiniteNumber_(cfg.lMax) ? cfg.lMax : 1.60;
+      const cappedTarget = Math.max(0, Math.min(lMaxCap, rawBlendedTarget));
+      const isCapped = Math.abs(cappedTarget - rawBlendedTarget) > 1e-12;
+      blendedTargetVal = cappedTarget;
+
+      const diff = cappedTarget - actualBeta;
       const trig = Math.abs(diff) >= cfg.deadband;
       if (trig) anyTriggered = true;
       results.push({
         rule: "blended",
-        label: "🔀 混合目標 (" + labelParts.join(" + ") + ")",
+        label: "🔀 混合目標（" + labelParts.join(" + ") + "）",
         triggered: trig,
         direction: diff > 0 ? "加碼" : "減碼",
-        target_beta: Number(blendedTarget.toFixed(3)),
+        target_beta: Number(cappedTarget.toFixed(3)),
+        raw_target_beta: Number(rawBlendedTarget.toFixed(3)),
+        capped: isCapped,
         diff: Number(diff.toFixed(3)),
         deadband: cfg.deadband,
-        alloc_hint: formatBetaAlloc_(blendedTarget),
+        alloc_hint: formatBetaAlloc_(cappedTarget),
         components: components
       });
     }
   }
 
+  let primaryTargetBeta = null;
+  let primaryRule = null;
+  if (blendedTargetVal !== null) {
+    primaryTargetBeta = blendedTargetVal;
+    primaryRule = "blended";
+  } else if (firstUnweightedDyn !== null) {
+    primaryTargetBeta = firstUnweightedDyn.target;
+    primaryRule = firstUnweightedDyn.rule;
+  } else if (betaDriftEdgeVal !== null) {
+    primaryTargetBeta = betaDriftEdgeVal;
+    primaryRule = "beta_drift";
+  }
+
   return {
     anyTriggered: anyTriggered,
     primaryTargetBeta: primaryTargetBeta,
+    primaryRule: primaryRule,
+    hasConfigError: false,
+    configErrors: [],
     rules: results
   };
 }
@@ -646,7 +783,7 @@ function fetchAndPersistMarketState_(ss) {
   const top4Beta = computeRuleTargetBeta_("rate_lo_065", sig, defCfg);
   const top5Beta = computeRuleTargetBeta_("lo_20_12", sig, defCfg);
 
-  writeStateMap_(ss, {
+  writeStateMap_(ss, Object.assign({}, prevState, {
     last_date: sig.date,
     data_stale: stale,
     rf_ann: Number(sig.rf_ann.toFixed(6)),
@@ -664,7 +801,7 @@ function fetchAndPersistMarketState_(ss) {
     target_mm_kf: Number(top3Beta.toFixed(3)),
     target_rate_lo_065: Number(top4Beta.toFixed(3)),
     target_lo_20_12: Number(top5Beta.toFixed(3))
-  });
+  }));
 
   return {
     signal: sig,
@@ -1435,25 +1572,13 @@ function formatInt_(n) {
 }
 
 /**
- * Pick the single rule to drive suggested share counts:
- * 1) First triggered dynamic rule (e.g. rate_kelly_kf)
- * 2) Otherwise first triggered rule with a finite target_beta (e.g. beta_drift edge)
+ * Pick the single rule to drive suggested share counts (B5 unified priority):
+ * 1) blended
+ * 2) First triggered unweighted dynamic rule (e.g. rate_kelly_kf)
+ * 3) beta_drift edge
  */
 function pickRebalanceRule_(triggeredRules) {
-  if (!triggeredRules || !triggeredRules.length) return null;
-  for (let i = 0; i < triggeredRules.length; i++) {
-    const r = triggeredRules[i];
-    if (r.rule !== "beta_drift" && typeof r.target_beta === "number" && isFinite(r.target_beta)) {
-      return r;
-    }
-  }
-  for (let i = 0; i < triggeredRules.length; i++) {
-    const r = triggeredRules[i];
-    if (typeof r.target_beta === "number" && isFinite(r.target_beta)) {
-      return r;
-    }
-  }
-  return null;
+  return selectPrimaryRule_(triggeredRules);
 }
 
 /**
@@ -2017,19 +2142,84 @@ function diagnoseSheetNaSources_(sh) {
   }
 }
 
+/**
+ * Deterministic short hash for config_error deduplication (B1).
+ */
+function computeConfigErrorHash_(errors) {
+  const canonical = (errors || [])
+    .map(e => String(e.token || "") + ":" + String(e.reason || ""))
+    .sort()
+    .join("|");
+  let h = 2166136261;
+  for (let i = 0; i < canonical.length; i++) {
+    h ^= canonical.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16);
+}
+
+/**
+ * Dedupe config_error alerts per account per date+error_hash (B1).
+ */
+function shouldSendConfigErrorAlert_(stateMap, accountName, errHash, dateStr) {
+  const map = stateMap || {};
+  const hashKey = "config_error_hash_" + accountName;
+  const dateKey = "config_error_date_" + accountName;
+  return !(String(map[hashKey] || "") === String(errHash) && String(map[dateKey] || "") === String(dateStr));
+}
+
+/**
+ * Pure structured status classifier for an account evaluation (N3).
+ */
+function classifyAccountEvalStatus_(cfg, actualBeta, evalRes) {
+  const acct = cfg && cfg.account ? cfg.account : "";
+  if (!cfg || !cfg.enabled) {
+    return { account: acct, status: "disabled", triggered_rules: [] };
+  }
+  if (!isFiniteNumber_(actualBeta)) {
+    return { account: acct, status: "beta_unavailable", triggered_rules: [] };
+  }
+  if (!evalRes) {
+    return { account: acct, status: "beta_unavailable", triggered_rules: [] };
+  }
+  if (evalRes.hasConfigError) {
+    return { account: acct, status: "config_error", triggered_rules: [] };
+  }
+  if (!evalRes.anyTriggered) {
+    return { account: acct, status: "within_band", triggered_rules: [] };
+  }
+  const triggeredNames = (evalRes.rules || []).filter(r => r.triggered).map(r => r.rule);
+  return { account: acct, status: "alert_sent", triggered_rules: triggeredNames };
+}
+
+/**
+ * Assemble doGet(action=notify) response with ok consistent with results status (N3).
+ */
+function buildNotifyResponse_(dateStr, account, results) {
+  const list = Array.isArray(results) ? results : [];
+  const hasErr = list.some(r => r.status === "beta_unavailable" || r.status === "config_error");
+  return {
+    ok: !hasErr,
+    action: "notify",
+    date: dateStr || "",
+    account: account || "all",
+    results: list
+  };
+}
+
 function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
   const ss = getMainSS_();
   const bundle = cfgBundle || loadAccountConfigs_(ss);
   const cfg = bundle.byName[accountName];
   if (!cfg || !cfg.enabled) {
     Logger.log("Info: Account `" + accountName + "` not found or disabled in Config; skipping.");
-    return;
+    return { account: accountName, status: "disabled", triggered_rules: [] };
   }
 
   const sheet = ss.getSheetByName(accountName);
   if (!sheet) {
     Logger.log("Warn: Sheet not found for account: " + accountName);
-    return;
+    return { account: accountName, status: "beta_unavailable", triggered_rules: [] };
   }
 
   let actualBeta = readTabNamedValue_(ss, sheet, accountName, "CurrentBeta");
@@ -2071,14 +2261,45 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
     if (emailRecipient) {
       MailApp.sendEmail(emailRecipient, "⚠️ Beta 監控異常：" + accountName + " (CurrentBeta=" + rawStr + ")", warnMsg);
     }
-    return;
+    return { account: accountName, status: "beta_unavailable", triggered_rules: [] };
   }
 
   const evalRes = evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, ctx.signal, cfg);
 
+  if (evalRes.hasConfigError) {
+    const errHash = computeConfigErrorHash_(evalRes.configErrors);
+    const todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
+    const stMap = readStateMap_(ss);
+    const errDetail = evalRes.rules[0] ? evalRes.rules[0].message : "unknown_config_error";
+    Logger.log("Error: Rules config_error for " + accountName + ": " + errDetail);
+    if (shouldSendConfigErrorAlert_(stMap, accountName, errHash, todayStr)) {
+      const errMsg = [
+        "Hi, " + accountName + "! ⚠️",
+        "Config 分頁的 Rules 設定有誤（fail-closed，本次不產生目標 Beta）：",
+        "🔍 錯誤項目：" + errDetail,
+        "💡 請修正 Config 分頁的 Rules 欄位（支援：" + KNOWN_RULES.join(", ") + "；權重須 > 0 且不可重複）。"
+      ].join("\n");
+      const recipients = resolveAlertRecipients_(cfg, bundle);
+      for (let i = 0; i < recipients.length; i++) {
+        sendLineMessage(recipients[i].lineId, errMsg);
+      }
+      const emailRecipient = getProp_("AlertEmail", false);
+      if (emailRecipient) {
+        MailApp.sendEmail(emailRecipient, "⚠️ Rules 設定錯誤：" + accountName, errMsg);
+      }
+      const stateUpdate = {};
+      stateUpdate["config_error_hash_" + accountName] = errHash;
+      stateUpdate["config_error_date_" + accountName] = todayStr;
+      mergeStateMap_(ss, stateUpdate);
+    } else {
+      Logger.log("Info: Suppressed duplicate config_error alert for " + accountName + " (" + todayStr + ", hash=" + errHash + ").");
+    }
+    return { account: accountName, status: "config_error", triggered_rules: [] };
+  }
+
   if (!evalRes.anyTriggered) {
     Logger.log("Info: checkBetaAndNotify(" + accountName + ") — all rules within band.");
-    return;
+    return { account: accountName, status: "within_band", triggered_rules: [] };
   }
 
   const triggered = evalRes.rules.filter(r => r.triggered);
@@ -2102,8 +2323,9 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
     if (r.rule === "beta_drift") {
       lines.push(icon + " [" + r.label + "] 超出 " + r.lower + " ~ " + r.upper + " → 建議" + r.direction);
     } else {
+      const capNote = r.capped ? "（已 cap 至 Lmax）" : "";
       lines.push(
-        icon + " [" + r.label + "] 目標 " + r.target_beta.toFixed(2) +
+        icon + " [" + r.label + "] 目標 " + r.target_beta.toFixed(2) + capNote +
         "（差 " + (r.diff >= 0 ? "+" : "") + r.diff.toFixed(2) + " ≥ δ " + r.deadband.toFixed(2) + "）" +
         " → 建議" + r.direction + "（" + r.alloc_hint + "）"
       );
@@ -2154,13 +2376,16 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
     "Info: checkBetaAndNotify(" + accountName + ") sent alert to [" +
     recipients.map(r => r.account).join(", ") + "] for: " + triggered.map(r => r.rule).join(", ")
   );
+  return { account: accountName, status: "alert_sent", triggered_rules: triggered.map(r => r.rule) };
 }
 
 function checkEveryBeta(marketCtx, cfgBundle) {
   const ss = getMainSS_();
   const bundle = cfgBundle || loadAccountConfigs_(ss);
   const enabledAccts = bundle.list.filter(c => c.enabled);
-  if (!enabledAccts.length || !bundle.primary) return;
+  if (!enabledAccts.length || !bundle.primary) {
+    return { account: "all", status: "disabled", triggered_rules: [] };
+  }
 
   const primaryLineId = getProp_(bundle.primary.lineIdProp, true);
   const medals = ["🥇", "🥈", "🥉", "🔹"];
@@ -2170,9 +2395,11 @@ function checkEveryBeta(marketCtx, cfgBundle) {
   for (let i = 0; i < enabledAccts.length; i++) {
     const acct = enabledAccts[i].account;
     const sh = ss.getSheetByName(acct);
-    if (!sh) return;
+    if (!sh) return { account: acct, status: "beta_unavailable", triggered_rules: [] };
     const b = readTabNamedValue_(ss, sh, acct, "CurrentBeta");
-    if (typeof b !== "number" || !isFinite(b)) return;
+    if (typeof b !== "number" || !isFinite(b)) {
+      return { account: acct, status: "beta_unavailable", triggered_rules: [] };
+    }
     betas.push({ account: acct, beta: b });
     const t = readTabNamedValue_(ss, sh, acct, "sheetTime");
     if (t) rawTime = t;
@@ -2208,6 +2435,7 @@ function checkEveryBeta(marketCtx, cfgBundle) {
   sendLineMessage(primaryLineId, lines.join("\n"));
   logBetaToSheet([formattedDate].concat(betas.map(x => x.beta.toFixed(3))));
   Logger.log("Info: checkEveryBeta() finished.");
+  return { account: "all", status: "alert_sent", triggered_rules: [] };
 }
 
 function logBetaToSheet(rowValues) {
@@ -2246,36 +2474,157 @@ function periodicCheckBeta() {
 }
 
 // ╔══════════════════════════════════════════════════════════════════════╗
-//   READ-ONLY WIDGET ENDPOINT (doGet) — Minimal JSON, Zero Asset/Share PII
+//   READ-ONLY WIDGET & NOTIFY ENDPOINT (doGet) — Minimal JSON, Zero PII
 // ╚══════════════════════════════════════════════════════════════════════╝
+
+/**
+ * Constant-time string comparison for token checks (N4).
+ */
+function constantTimeEqual_(a, b) {
+  const sa = String(a === null || a === undefined ? "" : a);
+  const sb = String(b === null || b === undefined ? "" : b);
+  if (sa.length === 0 || sa.length !== sb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < sa.length; i++) {
+    diff |= (sa.charCodeAt(i) ^ sb.charCodeAt(i));
+  }
+  return diff === 0;
+}
+
+/**
+ * Pure authorization check separating read-only WidgetToken from NotifyToken (N4).
+ *  - action === "notify": requires non-empty NotifyToken AND exact match (fail-closed).
+ *  - read-only widget: if WidgetToken is configured, requires exact match.
+ */
+function authorizeDoGet_(action, providedToken, widgetToken, notifyToken) {
+  const act = String(action || "").trim().toLowerCase();
+  if (act === "notify") {
+    if (!notifyToken || !constantTimeEqual_(providedToken, notifyToken)) {
+      return { authorized: false, error: "unauthorized" };
+    }
+    return { authorized: true };
+  }
+  if (widgetToken && !constantTimeEqual_(providedToken, widgetToken)) {
+    return { authorized: false, error: "unauthorized" };
+  }
+  return { authorized: true };
+}
+
+/**
+ * Pure guard check for doGet(action=notify) (N2):
+ *  - stale_data is NEVER bypassed by force.
+ *  - weekend_guard (Sat=6 / Sun=0) blocks unless force=true.
+ *  - no_new_trading_day skips (ok:true) unless force=true.
+ */
+function evaluateNotifyGuards_(dayOfWeek, marketCtx, force) {
+  const marketDate = (marketCtx && marketCtx.signal && marketCtx.signal.date) ? String(marketCtx.signal.date) : "";
+  if (marketCtx && marketCtx.stale === true) {
+    return { allow: false, response: { ok: false, error: "stale_data", date: marketDate } };
+  }
+  if ((dayOfWeek === 0 || dayOfWeek === 6) && !force) {
+    return { allow: false, response: { ok: false, error: "weekend_guard" } };
+  }
+  if (marketCtx && marketCtx.isNewTradingDay === false && !force) {
+    return { allow: false, response: { ok: true, action: "notify", skipped: "no_new_trading_day", date: marketDate } };
+  }
+  return { allow: true };
+}
+
+/**
+ * Pure same-day deduplication & 10-minute rate limit for doGet(action=notify) (N1):
+ *  - Same market day without force -> deduped:true (ok:true).
+ *  - Within NOTIFY_RATE_LIMIT_SEC (600s) of last_notify_at -> rate_limited (even with force).
+ */
+function evaluateNotifyThrottle_(stateMap, marketDate, nowMs, force) {
+  const map = stateMap || {};
+  const lastDate = String(map.last_notify_date || "");
+  const lastAt = String(map.last_notify_at || "");
+  if (!force && marketDate && lastDate === String(marketDate)) {
+    return { allow: false, response: { ok: true, action: "notify", deduped: true, date: String(marketDate) } };
+  }
+  if (lastAt) {
+    const lastMs = Date.parse(lastAt);
+    if (isFinite(lastMs)) {
+      const elapsedSec = (nowMs - lastMs) / 1000;
+      if (elapsedSec >= 0 && elapsedSec < NOTIFY_RATE_LIMIT_SEC) {
+        return {
+          allow: false,
+          response: {
+            ok: false,
+            error: "rate_limited",
+            retry_after_sec: Math.ceil(NOTIFY_RATE_LIMIT_SEC - elapsedSec)
+          }
+        };
+      }
+    }
+  }
+  return { allow: true };
+}
+
 function doGet(e) {
-  const expectedToken = getProp_("WidgetToken", false);
+  const widgetToken = getProp_("WidgetToken", false);
+  const notifyToken = getProp_("NotifyToken", false);
   const providedToken = (e && e.parameter && e.parameter.token) ? String(e.parameter.token) : "";
   const action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action).trim().toLowerCase() : "";
-  if ((expectedToken && providedToken !== expectedToken) || (action === "notify" && (!expectedToken || providedToken !== expectedToken))) {
-    return jsonResponse_({ error: "unauthorized" });
+  const auth = authorizeDoGet_(action, providedToken, widgetToken, notifyToken);
+  if (!auth.authorized) {
+    return jsonResponse_({ ok: false, error: auth.error });
   }
 
   try {
     const ss = getMainSS_();
     const bundle = loadAccountConfigs_(ss);
     if (action === "notify") {
-      const marketCtx = fetchAndPersistMarketState_(ss);
-      const reqAcct = (e && e.parameter && e.parameter.account) ? String(e.parameter.account).trim() : "";
-      if (reqAcct) {
-        if (!bundle.byName[reqAcct]) {
-          return jsonResponse_({ error: "unknown_account" });
-        }
-        checkBetaAndNotify(reqAcct, marketCtx, bundle);
-      } else {
-        checkEveryBeta(marketCtx, bundle);
+      const lock = LockService.getScriptLock();
+      if (!lock.tryLock(0)) {
+        return jsonResponse_({ ok: false, error: "busy" });
       }
-      return jsonResponse_({
-        ok: true,
-        action: "notify",
-        date: marketCtx.signal ? marketCtx.signal.date : "",
-        account: reqAcct || "all"
-      });
+      try {
+        const force = (e && e.parameter && String(e.parameter.force || "").trim() === "1");
+        const prevState = readStateMap_(ss);
+        const marketCtx = fetchAndPersistMarketState_(ss);
+        const marketDate = marketCtx.signal ? marketCtx.signal.date : "";
+        const now = new Date();
+        const isoDay = Number(Utilities.formatDate(now, Session.getScriptTimeZone(), "u"));
+        const dayOfWeek = isoDay === 7 ? 0 : isoDay; // 0=Sun..6=Sat
+
+        // Stale & weekend guards run before throttle; dedupe/rate-limit runs before no_new_trading_day
+        if (marketCtx.stale === true) {
+          return jsonResponse_({ ok: false, error: "stale_data", date: marketDate });
+        }
+        if ((dayOfWeek === 0 || dayOfWeek === 6) && !force) {
+          return jsonResponse_({ ok: false, error: "weekend_guard" });
+        }
+        const throttle = evaluateNotifyThrottle_(prevState, marketDate, now.getTime(), force);
+        if (!throttle.allow) {
+          return jsonResponse_(throttle.response);
+        }
+        const guard = evaluateNotifyGuards_(dayOfWeek, marketCtx, force);
+        if (!guard.allow) {
+          return jsonResponse_(guard.response);
+        }
+
+        const reqAcct = (e && e.parameter && e.parameter.account) ? String(e.parameter.account).trim() : "";
+        const results = [];
+        if (reqAcct) {
+          if (!bundle.byName[reqAcct]) {
+            return jsonResponse_({ ok: false, error: "unknown_account" });
+          }
+          results.push(checkBetaAndNotify(reqAcct, marketCtx, bundle));
+        } else {
+          results.push(checkEveryBeta(marketCtx, bundle));
+        }
+
+        const resp = buildNotifyResponse_(marketDate, reqAcct || "all", results);
+        const stateUpdate = { last_notify_at: now.toISOString() };
+        if (resp.ok && marketDate) {
+          stateUpdate.last_notify_date = marketDate;
+        }
+        mergeStateMap_(ss, stateUpdate);
+        return jsonResponse_(resp);
+      } finally {
+        lock.releaseLock();
+      }
     }
 
     const defaultAcct = bundle.primary ? bundle.primary.account : "Acct1";
@@ -2295,15 +2644,16 @@ function doGet(e) {
     const stale = st.data_stale === true || String(st.data_stale).toUpperCase() === "TRUE" || isDataStale_(state.date, new Date());
 
     const sh = ss.getSheetByName(account);
-    const actualBeta = Number(readTabNamedValue_(ss, sh, account, "CurrentBeta"));
-    const lowerLimit = Number(readTabNamedValue_(ss, sh, account, "BetaLowerBound"));
-    const upperLimit = Number(readTabNamedValue_(ss, sh, account, "BetaUpperBound"));
+    const actualBeta = numOr_(readTabNamedValue_(ss, sh, account, "CurrentBeta"), NaN);
+    const lowerLimit = numOr_(readTabNamedValue_(ss, sh, account, "BetaLowerBound"), NaN);
+    const upperLimit = numOr_(readTabNamedValue_(ss, sh, account, "BetaUpperBound"), NaN);
 
     const evalRes = evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg);
     const payload = {
       date: state.date,
       account: account,
       target_beta: evalRes.primaryTargetBeta !== null ? Number(evalRes.primaryTargetBeta.toFixed(3)) : null,
+      primary_rule: evalRes.primaryRule,
       actual_beta: isFinite(actualBeta) ? Number(actualBeta.toFixed(3)) : null,
       rebalance: evalRes.anyTriggered,
       data_stale: stale,

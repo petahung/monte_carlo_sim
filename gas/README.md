@@ -19,7 +19,8 @@
 | `<Account>LineID` | 必填 | 各帳戶對應的 LINE User ID（自動以 `Config` A 欄 `Account` 為前綴組成，例如 `Acct1LineID`） |
 | `<Account>SheetID` | 選填 | 各帳戶備份試算表 ID（自動以 `Config` A 欄 `Account` 為前綴組成，未設則略過備份） |
 | `AlertEmail` | 選填 | 觸發警報時同步寄信之 Email（未設定則自動略過 Email，僅發 LINE） |
-| `WidgetToken` | 選填 | `doGet()` 唯讀 Widget JSON 的查詢金鑰 `?token=...`（建議設定） |
+| `WidgetToken` | 選填 | `doGet()` 唯讀 Widget JSON 的查詢金鑰 `?token=...`（建議設定；與 `NotifyToken` 獨立輪替） |
+| `NotifyToken` | 選填（啟用 `?action=notify` 時必填） | `doGet(?action=notify)` 主動觸發推播之獨立金鑰；未設定時 notify 端點一律 fail-closed 拒絕（`WidgetToken` 不可觸發 notify）。視同密碼，分享手機捷徑前請先移除，外洩時改此屬性即可輪替 |
 | `StockerXFolderID` | 選填 | Google Drive `StockerX` 資料夾 ID（存放 `<Account>-YYYYMMDD.csv`） |
 | `StockerXOutputSheetID` | 選填 | 轉譯輸出之資產配置試算表 ID（未填時首次執行 `buildStockerXAllocationSheet()` 會自動於 `StockerXFolderID` 內建立並回存；絕不覆寫 `MainSheetID` 原表） |
 
@@ -48,11 +49,13 @@
 - `lo_20_12`：**Top 5** Lo Dual 防禦版 (`20%/1.2×, Dual-HV`，無 `μ`、無 `r_f`)
 - **多策略權重混合（選填 `:權重` 語法，完全向下相容）**：
   - 不寫權重（如 `beta_drift,rate_kelly_kf`）維持各規則獨立通報。
-  - 加上 `:權重` 或 `:百分比%`（如 `rate_kelly_kf:0.6,beta_drift:0.4`、`rate_kelly_kf:60%,lo_20_12:40%`）時，會自動正規化權重並合併為單一 `blended` 目標 Beta，僅與 `CurrentBeta` 比對一次死區 `deadband`（`beta_drift` 納入混合時自動取靜態中點 `(BetaLowerBound + BetaUpperBound) / 2`）。
-  - 亦可混搭獨立護欄與混合規則（如 `beta_drift,rate_kelly_kf:0.6,lo_20_12:0.4`）。
+  - 加上 `:權重` 或 `:百分比%`（如 `rate_kelly_kf:0.6,beta_drift:0.4`、`rate_kelly_kf:60%,lo_20_12:40%`）時，會自動正規化權重、合併為單一 `blended` 目標 Beta，並上限截斷至 `[0, l_max]`（觸及上限時標註「已 cap 至 Lmax」），僅與 `CurrentBeta` 比對一次死區 `deadband`。
+  - **`beta_drift` 混入語意（靜態錨點）**：`beta_drift` 納入權重混合時一律以**靜態中點錨點** `(BetaLowerBound + BetaUpperBound) / 2` 參與計算（標籤明示 `beta_drift中點`，非 band 守衛）；且 `BetaLowerBound` 與 `BetaUpperBound` 必須同時有效，單缺或雙缺皆視為 `config_error`。
+  - **Fail-closed 設定防呆**：凡出現未知規則名、重複規則、`weight <= 0` 或格式錯誤（如 `rate_kelly_kf:0`、`rate_kelly_kf:abc`、`rate_kelly_kf:`）一律視為 `config_error`（本次不產出 target Beta，並同日同錯誤去重發送一次 LINE＋Email 警示）。若要停用某規則，請直接從 `Rules` 欄位移除該代碼，勿寫 `:0`。
+  - **混搭優先序**：可混搭獨立規則與混合規則（如 `beta_drift,rate_kelly_kf:0.6,lo_20_12:0.4`）；Widget `target_beta`（`primary_rule`）與調倉股數試算共用固定優先序：**`blended` > 第一條 unweighted 動態規則 > `beta_drift` 邊界**。
 
 ### 多資產建議調倉股數試算（僅附於私人 LINE / Email 警報）
-- 觸發警報時，會以**第一條觸發的動態規則**（若僅觸發 `beta_drift`，則取被觸碰的上下限邊界值）自動計算一版建議買賣股數；`doGet()` Widget JSON 仍維持精簡，**絕不外洩資產金額或股數**。
+- 觸發警報時，會依上述優先序（`blended` > 第一條觸發的 unweighted 動態規則 > `beta_drift` 邊界）自動計算一版建議買賣股數；`doGet()` Widget JSON 仍維持精簡，**絕不外洩資產金額或股數**。
 - `RebalAssets` 留空（或舊表尚未新增該欄）時，自動納入該帳戶所有可交易持倉（排除現金、場外負債與 `其他` 類別），依 Beta 分層（槓桿 `>1.2×`、核心 `0.8–1.2×`、防禦 `<0.8×`）按現有市值比例進行**自融資置換**，不足時才退回現金腿；若填入代碼清單（如 `QQQ,QLD,00662,00670L,00687B`）則僅限調整清單內標的。
 
 ---
@@ -60,17 +63,23 @@
 ## 3. 上線步驟
 
 1. 將 [`BetaMonitor.gs`](./BetaMonitor.gs) 貼入 GAS 編輯器（或透過 `clasp push` 部署）。
-2. 確認 GAS「專案設定 → 指令碼屬性」已設定所需鍵值（可另補上選配 `AlertEmail`、`WidgetToken`）。
+2. 確認 GAS「專案設定 → 指令碼屬性」已設定所需鍵值（可另補上選配 `AlertEmail`、`WidgetToken`、`NotifyToken`）。
 3. 手動執行一次 `refreshMarketState()`：自動建立 `Config` 與 `State` 分頁，再把 `Config` 中的 `Account`（`Acct1`/`Acct2`/`Acct3`）與 `NotifyAlso` 改成您實際的分頁與副通知帳戶名稱即可（`<Account>LineID` 與 `<Account>SheetID` 會自動以 A 欄為前綴對應）。
 4. 手動執行 `dbg_sendLineMessage()` 確認 LINE 推播與多規則評估正常。
 5. **設定時間驅動觸發條件（僅需 1 個）**：於 GAS 左側「觸發條件 → 新增觸發條件」設定函式 `periodicCheckBeta`（部署作業 `Head`、活動來源 `時間驅動`、類型 `日計時器`、失敗通知 `立即通知我`；程式內已自動略過週六與週日）。
    - **建議時段（`Asia/Taipei`）**：GitHub Actions `Daily Data Update` 於台灣時間 `09:00`（UTC `01:00`）更新 `data/ndx_leveraged.csv`。選 **`上午 10 點至 11 點`** 可於台股盤中當日執行；選 **`下午 7 點至 8 點`** 則台股已收盤、`GOOGLEFINANCE` 報價最穩定，且位於美股開盤（夏令 `21:30`／冬令 `22:30`）前 1.5–3.5 小時，方便當晚美股掛單與台股隔日開盤執行。
    - **勿重複建觸發器**：`refreshMarketState`、`syncPortfolioNow`、`checkEveryBeta`、`checkBetaAndNotify` 皆已由 `periodicCheckBeta` 串接，單獨排程會導致重複推播；`doGet` 走網頁應用程式部署，不需觸發條件。
-6. （選配）點選「部署 → 新增部署 → 網頁應用程式」啟用 `doGet()`，手機 Widget（iOS Scriptable / Android KWGT）即可呼叫：
-   ```
-   https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?account=<YourAccount>&token=<WidgetToken>
-   ```
-   回傳最小唯讀 JSON（絕不包含資產總額、股數或個資）。
+6. （選配）點選「部署 → 新增部署 → 網頁應用程式」啟用 `doGet()`：
+   - **唯讀 Widget**（iOS Scriptable / Android KWGT，使用 `WidgetToken`）：
+     ```
+     https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?account=<YourAccount>&token=<WidgetToken>
+     ```
+     回傳最小唯讀 JSON（含 `primary_rule`，絕不包含資產總額、股數或個資）。
+   - **手機捷徑主動推播**（使用獨立 `NotifyToken`，未設定時一律拒絕）：
+     ```
+     https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=notify&token=<NotifyToken>[&account=<YourAccount>][&force=1]
+     ```
+     內建併發鎖（`busy`）、週末／非新交易日／過期數據守衛（`stale_data` 連 `force=1` 亦不繞過）、同市場日去重（`deduped:true`）、10 分鐘最小間隔節流（`rate_limited`）與結構化 `results` 狀態（`alert_sent`/`within_band`/`disabled`/`beta_unavailable`/`config_error`，零資產／股數 PII）。Token 視同密碼，分享捷徑前務必移除。
 
 ---
 
