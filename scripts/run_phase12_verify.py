@@ -590,6 +590,7 @@ def main() -> None:
         StratDef("s2b_rk_kff",         "S2b",   "Rate-Kelly (δ=15%)",            "rate_kelly",    "kf_fast",          "KF-Fast(5d)",            deadband=0.15, color="#10b981"),
         StratDef("s2b_rk_kff_sb",      "S2b-β", f"Rate-Kelly 同Beta (×{m_kff:.2f})", "rate_kelly", "kf_fast_sb",     "KF-Fast同β",             deadband=0.15, color="#34d399"),
         StratDef("s2b_rk_kff_env",     "S2b-E", "Rate-Kelly 包絡線 (δ=15%)",      "rate_kelly",    "kf_fast_env",      "max(KF-Fast,HV125)",     deadband=0.15, color="#059669"),
+        StratDef("s2m_mm_kf",          "S2m",   "Moreira-Muir 1/σ² (c=0.055)",   "mm",            "kf_smooth",        "KF-Smooth↑(10d)",        deadband=0.15, vol_target=0.055, l_max=1.60, color="#fbbf24"),
 
         # VXN-Hybrid & Smoothed VXN-Hybrid
         StratDef("s2c_rk_vxn",         "S2c",   "Rate-Kelly VXN-Hybrid (δ=15%)", "rate_kelly",    "vxn_hybrid",       "max(VXN,Dual)",          deadband=0.15, color="#06b6d4"),
@@ -639,7 +640,7 @@ def main() -> None:
         "s2b_rk_kfs", "s2b_rk_kfs_sb", "s2b_rk_kfs_env",
         "s2b_rk_kff", "s2b_rk_kff_sb", "s2b_rk_kff_env",
         "s2c_rk_vxn", "s2c_rk_vxn_e5", "s2c_rk_vxn_e10", "s2c_rk_vxn_e5_d20",
-        "s2d_rk_gjr", "s2d_rk_har",
+        "s2d_rk_gjr", "s2d_rk_har", "s2m_mm_kf",
     ]
     slippage_rows_full = []
     slippage_rows_2001 = []
@@ -773,7 +774,7 @@ def main() -> None:
         hist_full["s0_bh"]["dates"],
         {k: hist_full[k]["eq"] for k in [
             "s0_bh", "s0b_bh2x", "s2a_rk_dual", "s2b_rk_kfs", "s2b_rk_kfs_sb", "s2b_rk_kfs_env",
-            "s2b_rk_kff", "s2c_rk_vxn_e5", "s2d_rk_gjr", "s2d_rk_har",
+            "s2b_rk_kff", "s2c_rk_vxn_e5", "s2d_rk_gjr", "s2d_rk_har", "s2m_mm_kf",
             "s3a_lo20_dual", "s4_rlo_065_dual", "s6a_rk_cf",
         ] if k in hist_full},
         max_pts=520,
@@ -782,7 +783,7 @@ def main() -> None:
         hist_full["s0_bh"]["dates"],
         {k: hist_full[k]["beta"] for k in [
             "s2a_rk_dual", "s2b_rk_kfs", "s2b_rk_kfs_sb", "s2b_rk_kfs_env",
-            "s2b_rk_kff", "s2c_rk_vxn_e5", "s2d_rk_gjr", "s2d_rk_har",
+            "s2b_rk_kff", "s2c_rk_vxn_e5", "s2d_rk_gjr", "s2d_rk_har", "s2m_mm_kf",
         ] if k in hist_full},
         max_pts=520,
     )
