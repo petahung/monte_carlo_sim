@@ -200,6 +200,9 @@ jobs:
             if (!defBuyPlan.ok || !defBuyPlan.trades.some(t => t.symbol === "00687B" && t.action === "買入")) {
               throw new Error("P0 DefBuyAssets NTD swap failed: " + JSON.stringify(defBuyPlan));
             }
+            if (defBuyPlan.trades.some(t => t.currency === "NTD" && t.shares % 1000 !== 0)) {
+              throw new Error("NTD rebalance trades must be multiples of 1,000 shares: " + JSON.stringify(defBuyPlan.trades));
+            }
             // P0 Guardrail: VXN parsing (including BOM and empty) and lag warning (including null safety)
             const vxnParsed = ctx.parseLatestVxnFromCsv_("\uFEFFDate,VXN_Close,Source\n2026-12-23,28.50,yfinance_vxn\n");
             if (!vxnParsed || vxnParsed.date !== "2026-12-23" || Math.abs(vxnParsed.vxn - 0.285) > 1e-9) {
