@@ -68,6 +68,7 @@ QLIKE_DEGRADE_THR = 0.08
 VOL_REGIME_SHARPE_THR = 0.0
 ATTR_SHARPE_THR = -0.05
 ATTR_MDD_PP_THR = -3.0  # S2b MDD - Static MDD < -3.0pp means S2b drawdown is >3pp deeper
+RED_MIN_DAYS_GAP = 60   # Minimum calendar days between runs to count as 2 consecutive quarters
 
 CSV_FIELDS = [
     "run_date_utc",
@@ -91,7 +92,9 @@ CSV_FIELDS = [
     "s2b_vs_static_dmdd_5y_pp",
     "s2b_avg_beta_5y",
     "s2a_sharpe_5y_5bp",
+    "s2a_sharpe_5y_20bp",
     "s3a_sharpe_5y_5bp",
+    "s3a_sharpe_5y_20bp",
     "acf_abs_r_lag5_5y",
     "hv10_rv10_r2_nonov_5y",
     "hv10_rv10_slope_nonov_5y",
@@ -236,7 +239,9 @@ def evaluate_window(
     s2b_5 = simulate_range(D, targets_map["s2b_rk_kf"], start_idx, end_idx, cost_bps=5.0, deadband=0.15)
     s2b_20 = simulate_range(D, targets_map["s2b_rk_kf"], start_idx, end_idx, cost_bps=20.0, deadband=0.15)
     s2a_5 = simulate_range(D, targets_map["s2a_rk_dual"], start_idx, end_idx, cost_bps=5.0, deadband=0.15)
+    s2a_20 = simulate_range(D, targets_map["s2a_rk_dual"], start_idx, end_idx, cost_bps=20.0, deadband=0.15)
     s3a_5 = simulate_range(D, targets_map["s3a_lo_20_12"], start_idx, end_idx, cost_bps=5.0, deadband=0.15)
+    s3a_20 = simulate_range(D, targets_map["s3a_lo_20_12"], start_idx, end_idx, cost_bps=20.0, deadband=0.15)
 
     # Same-Beta Static Control: constant target = S2b window avg_beta with identical deadband=0.15
     avg_b = s2b_5["avg_beta"]
@@ -255,7 +260,9 @@ def evaluate_window(
         "s2b_5bp": s2b_5,
         "s2b_20bp": s2b_20,
         "s2a_5bp": s2a_5,
+        "s2a_20bp": s2a_20,
         "s3a_5bp": s3a_5,
+        "s3a_20bp": s3a_20,
         "static_sb_5bp": static_5,
         "static_sb_20bp": static_20,
         "dsharpe_5bp": s2b_5["sharpe"] - static_5["sharpe"],
@@ -265,21 +272,40 @@ def evaluate_window(
     }
 
 
-def read_previous_log(csv_path: str, current_as_of: str) -> Tuple[List[Dict[str, str]], Optional[Dict[str, str]]]:
+def _days_between(older_iso: str, newer_iso: str) -> Optional[int]:
+    try:
+        d_old = datetime.strptime(older_iso, "%Y-%m-%d").date()
+        d_new = datetime.strptime(newer_iso, "%Y-%m-%d").date()
+        return (d_new - d_old).days
+    except (TypeError, ValueError):
+        return None
+
+
+def read_previous_log(
+    csv_path: str, current_as_of: str
+) -> Tuple[List[Dict[str, str]], Optional[Dict[str, str]], Optional[Dict[str, str]]]:
+    """Return (all_rows, latest_prior_row, latest_prior_quarter_row >= RED_MIN_DAYS_GAP earlier)."""
     if not os.path.exists(csv_path):
-        return [], None
+        return [], None, None
     with open(csv_path, "r", encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
     prev = None
+    prev_quarter = None
     for row in reversed(rows):
-        if row.get("as_of_date") != current_as_of:
+        d = row.get("as_of_date", "")
+        if d == current_as_of:
+            continue
+        if prev is None:
             prev = row
+        gap = _days_between(d, current_as_of)
+        if prev_quarter is None and gap is not None and gap >= RED_MIN_DAYS_GAP:
+            prev_quarter = row
             break
-    return rows, prev
+    return rows, prev, prev_quarter
 
 
 def classify_status(
-    w5: Dict[str, Any], wfull: Dict[str, Any], prev_row: Optional[Dict[str, str]]
+    w5: Dict[str, Any], wfull: Dict[str, Any], prev_quarter_row: Optional[Dict[str, str]]
 ) -> Tuple[str, List[str]]:
     triggers: List[str] = []
     if w5["kf_qlike"] > wfull["kf_qlike"] + QLIKE_DEGRADE_THR:
@@ -293,8 +319,8 @@ def classify_status(
         return "GREEN", triggers
 
     prev_trig_count = 0
-    if prev_row and prev_row.get("triggers_5y") and prev_row["triggers_5y"] != "NONE":
-        prev_trig_count = len(prev_row["triggers_5y"].split(";"))
+    if prev_quarter_row and prev_quarter_row.get("triggers_5y") and prev_quarter_row["triggers_5y"] != "NONE":
+        prev_trig_count = len(prev_quarter_row["triggers_5y"].split(";"))
 
     if len(triggers) >= 2 and prev_trig_count >= 2:
         return "RED", triggers
@@ -342,19 +368,21 @@ def format_markdown(
         _row("Rolling 10Y", w10),
         _row("Full Sample", wfull),
         "",
+        "*(Note: `Dual-HV` = `max(21d, 125d)` is a conservative upper envelope, not an unbiased variance forecast, so its higher QLIKE reflects intentional crash buffer rather than pure forecast error. Metrics exclude TW `0.1%` ETF sell tax and `t-2` execution delay.)*",
+        "",
         "## 2. Rolling 5Y Strategy Snapshot (`5 bps` / `20 bps`)",
         "",
         "| Strategy | CAGR (`5bp` / `20bp`) | Sharpe (`5bp` / `20bp`) | MDD | Avg Beta | Turnover/yr |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",
         f"| **`S2b` Rate-Kelly (`KF-Smooth↑ 1.0×`)** | `{w5['s2b_5bp']['cagr']*100:.2f}%` / `{w5['s2b_20bp']['cagr']*100:.2f}%` | `{w5['s2b_5bp']['sharpe']:.3f}` / `{w5['s2b_20bp']['sharpe']:.3f}` | `{w5['s2b_5bp']['mdd']*100:.1f}%` | `{w5['s2b_5bp']['avg_beta']:.2f}×` | `{w5['s2b_5bp']['to']*100:.0f}%` |",
         f"| **Same-Beta Static Control (`β={w5['s2b_5bp']['avg_beta']:.2f}×`)** | `{w5['static_sb_5bp']['cagr']*100:.2f}%` / `{w5['static_sb_20bp']['cagr']*100:.2f}%` | `{w5['static_sb_5bp']['sharpe']:.3f}` / `{w5['static_sb_20bp']['sharpe']:.3f}` | `{w5['static_sb_5bp']['mdd']*100:.1f}%` | `{w5['static_sb_5bp']['avg_beta']:.2f}×` | `{w5['static_sb_5bp']['to']*100:.0f}%` |",
-        f"| **`S2a` Rate-Kelly (`Dual-HV`)** | `{w5['s2a_5bp']['cagr']*100:.2f}%` / — | `{w5['s2a_5bp']['sharpe']:.3f}` / — | `{w5['s2a_5bp']['mdd']*100:.1f}%` | `{w5['s2a_5bp']['avg_beta']:.2f}×` | `{w5['s2a_5bp']['to']*100:.0f}%` |",
-        f"| **`S3a` Lo Defensive (`20%/1.2×`, `μ`-free)** | `{w5['s3a_5bp']['cagr']*100:.2f}%` / — | `{w5['s3a_5bp']['sharpe']:.3f}` / — | `{w5['s3a_5bp']['mdd']*100:.1f}%` | `{w5['s3a_5bp']['avg_beta']:.2f}×` | `{w5['s3a_5bp']['to']*100:.0f}%` |",
+        f"| **`S2a` Rate-Kelly (`Dual-HV`)** | `{w5['s2a_5bp']['cagr']*100:.2f}%` / `{w5['s2a_20bp']['cagr']*100:.2f}%` | `{w5['s2a_5bp']['sharpe']:.3f}` / `{w5['s2a_20bp']['sharpe']:.3f}` | `{w5['s2a_5bp']['mdd']*100:.1f}%` | `{w5['s2a_5bp']['avg_beta']:.2f}×` | `{w5['s2a_5bp']['to']*100:.0f}%` |",
+        f"| **`S3a` Lo Defensive (`20%/1.2×`, `μ`-free)** | `{w5['s3a_5bp']['cagr']*100:.2f}%` / `{w5['s3a_20bp']['cagr']*100:.2f}%` | `{w5['s3a_5bp']['sharpe']:.3f}` / `{w5['s3a_20bp']['sharpe']:.3f}` | `{w5['s3a_5bp']['mdd']*100:.1f}%` | `{w5['s3a_5bp']['avg_beta']:.2f}×` | `{w5['s3a_5bp']['to']*100:.0f}%` |",
         "",
         "## 3. Pre-Registered Governance Rules",
         "",
         "- **YELLOW (Watch):** Any 1 of the 3 rolling-5Y triggers fires: (1) `KF QLIKE > Full + 0.08`, (2) `Vol-Regime ΔSharpe (Low − High) < 0.0`, or (3) `S2b` trails Same-Beta Static on both Sharpe (`< -0.05`) and MDD (`< -3.0pp`).",
-        "- **RED (Review Required):** `>= 2` triggers fire simultaneously for **2 consecutive quarterly runs**.",
+        f"- **RED (Review Required):** `>= 2` triggers fire simultaneously for **2 consecutive quarterly runs** (spaced at least `{RED_MIN_DAYS_GAP}` calendar days apart to prevent repeated manual `workflow_dispatch` runs from triggering false escalation).",
         "- **Action Discipline:** This check **never auto-modifies live parameters**. A `RED` alert triggers a formal Phase 1–4 review per `STRATEGY_BENCHMARK_SPEC.md` and evaluates defensive fallback to `μ`-free `S3a Lo 20%/1.2×`.",
         "",
     ]
@@ -392,9 +420,9 @@ def main() -> int:
 
     log_path = os.path.join(ROOT_DIR, args.log_csv)
     md_path = os.path.join(ROOT_DIR, args.report_md)
-    existing_rows, prev_row = read_previous_log(log_path, as_of_date)
+    existing_rows, prev_row, prev_quarter_row = read_previous_log(log_path, as_of_date)
 
-    status, triggers = classify_status(w5, wfull, prev_row)
+    status, triggers = classify_status(w5, wfull, prev_quarter_row)
     prev_status = prev_row["status"] if prev_row else "NONE"
     status_changed = (prev_row is not None) and (status != prev_status)
 
@@ -420,7 +448,9 @@ def main() -> int:
         "s2b_vs_static_dmdd_5y_pp": f"{w5['dmdd_5bp_pp']:.2f}",
         "s2b_avg_beta_5y": f"{w5['s2b_5bp']['avg_beta']:.4f}",
         "s2a_sharpe_5y_5bp": f"{w5['s2a_5bp']['sharpe']:.4f}",
+        "s2a_sharpe_5y_20bp": f"{w5['s2a_20bp']['sharpe']:.4f}",
         "s3a_sharpe_5y_5bp": f"{w5['s3a_5bp']['sharpe']:.4f}",
+        "s3a_sharpe_5y_20bp": f"{w5['s3a_20bp']['sharpe']:.4f}",
         "acf_abs_r_lag5_5y": f"{w5['clustering']['acf_abs_r_lag5']:.4f}",
         "hv10_rv10_r2_nonov_5y": f"{w5['clustering']['r2_nonov']:.4f}",
         "hv10_rv10_slope_nonov_5y": f"{w5['clustering']['slope_nonov']:.4f}",
@@ -439,7 +469,7 @@ def main() -> int:
         updated_rows = [r for r in existing_rows if r.get("as_of_date") != as_of_date]
         updated_rows.append(row_dict)
         with open(log_path, "w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+            writer = csv.DictWriter(f, fieldnames=CSV_FIELDS, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(updated_rows)
         with open(md_path, "w", encoding="utf-8") as f:
