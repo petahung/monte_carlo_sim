@@ -1,0 +1,65 @@
+name: Quarterly Strategy Health Check
+
+on:
+  schedule:
+    # Run quarterly on Jan 2, Apr 2, Jul 2, Oct 2 at 02:00 UTC (10:00 CST, after daily data update)
+    - cron: '0 2 2 1,4,7,10 *'
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5.6.0
+        with:
+          python-version: '3.11'
+
+      - name: Run 3-Pillar Quarterly Strategy Health Check
+        id: health
+        run: |
+          python scripts/quarterly_health_check.py --write
+          cat reports/strategy_health_latest.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit updated health log and summary
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add reports/strategy_health_log.csv reports/strategy_health_latest.md
+          git diff --cached --quiet || git commit -m "chore(health): quarterly strategy health check ${{ steps.health.outputs.as_of_date }} [${{ steps.health.outputs.status }}]"
+          git push
+
+      - name: Open GitHub Issue on Alert or Status Change
+        if: steps.health.outputs.should_notify == 'true'
+        uses: actions/github-script@v7
+        env:
+          HEALTH_STATUS: ${{ steps.health.outputs.status }}
+          HEALTH_PREV_STATUS: ${{ steps.health.outputs.prev_status }}
+          HEALTH_AS_OF: ${{ steps.health.outputs.as_of_date }}
+          HEALTH_TRIGGERS: ${{ steps.health.outputs.triggers }}
+        with:
+          script: |
+            const fs = require('fs');
+            const status = process.env.HEALTH_STATUS;
+            const prevStatus = process.env.HEALTH_PREV_STATUS;
+            const asOf = process.env.HEALTH_AS_OF;
+            const triggers = process.env.HEALTH_TRIGGERS;
+            const body = fs.readFileSync('reports/strategy_health_latest.md', 'utf8');
+            const title = `[Strategy Health] ${status} (${asOf}) — ${triggers}`;
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body: `Status transition: \`${prevStatus}\` → \`${status}\`\n\n${body}`,
+            });
