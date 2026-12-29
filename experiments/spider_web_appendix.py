@@ -261,7 +261,7 @@ def _eval_stitched_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
         p_cur = 100.0
         p_ref = 100.0
         w_sp = max(l_min, min(L_MAX, w_init))
-        pk_dq: deque = deque()
+        pk_dq: deque = deque([(-1, 100.0)]) if kind == "spider_dd" else deque()
 
         for step, idx in enumerate(path):
             gross = v1 + v2 + vc
@@ -419,7 +419,7 @@ def _eval_inpath_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
                 w_sp = max(l_min, min(L_MAX, w_init))
 
             if t >= warm:
-                rf_t = rf_ann[path[t - 1]] if t > 0 else rf_ann[idx]
+                rf_t = rf_ann[idx]
                 if kind == "s2b_kf":
                     w_ref = rk_target(sig_kf * vol_scale, rf_t)
                     eff_db = 0.15

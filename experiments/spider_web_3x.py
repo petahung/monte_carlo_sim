@@ -377,9 +377,208 @@ def _eval_mc(spec: Dict[str, Any]) -> Dict[str, Any]:
     return {"key": spec["key"], "cost_bps": spec["cost_bps"], "cagr": cagr_arr, "sh": sh_arr, "mdd": mdd_arr}
 
 
+def _eval_inpath_3x_worker(spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Strict in-path recompute MC worker (200p × 20Y + 252d warmup).
+    Recomputes Dual-HV, KF, expanding log-drift, and rolling 21d vol strictly inside each path.
+    """
+    from phase1_minimal import PHI, P_INIT, Q_BASE, Q_MULT, X_BAR, rk_target
+    from benchmark_strategies import chi2_log_std_moments
+    bias_10, r_10 = chi2_log_std_moments(10)
+
+    D: Dataset = _MC_GB["D"]
+    paths: List[List[int]] = _MC_GB["paths"]
+    engine = spec["engine"]  # "12c" | "3c"
+    mode = spec["mode"]      # "s2a" | "s2b" | "lf" | "df" | "dv"
+    cost_frac = spec["cost_bps"] / 1e4
+    db = spec["deadband"]
+    l_max = spec["l_max"]
+    l_min = spec.get("l_min", 0.0)
+    w_init = spec.get("w_init", 1.0)
+    delta = spec.get("delta", 0.0)
+    ln_band = math.log(1.0 + delta) if delta > 0 else 0.0
+    step_beta = spec.get("step_beta", 0.15)
+    anchor_3l = spec.get("anchor_3l", False)
+    warm = WARMUP_DAYS
+
+    ndx_r = D.ndx_r
+    ndx_2l = D.ndx_2l_r
+    ndx_3l = D.ndx_3l_r
+    rf_d = D.rf_d
+    rf_ann = D.rf_ann_lag
+
+    ns = len(paths)
+    cagr_arr = [0.0] * ns
+    sh_arr = [0.0] * ns
+    mdd_arr = [0.0] * ns
+
+    for s, path in enumerate(paths):
+        n_p = len(path)
+        eval_days = n_p - warm
+        x_hat = X_BAR
+        P = P_INIT
+        sig_kf = math.exp(x_hat + 0.5 * P)
+
+        r_buf = [0.0] * n_p
+        sum10 = sumsq10 = 0.0
+        sum21 = sumsq21 = 0.0
+        sum125 = sumsq125 = 0.0
+        sum_log_anchor = 0.0
+        log_p = 0.0
+        log_p_ref = 0.0
+        t_ref = warm
+        w_sp = max(l_min, min(l_max, w_init))
+
+        v1, v2, v3, vc = (100.0, 0.0, 0.0, 0.0) if engine == "12c" else (0.0, 0.0, 100.0, 0.0)
+        peak = 100.0
+        mdd = 0.0
+        prev_tv = 100.0
+        sum_ex = sum_ex2 = 0.0
+
+        for t, idx in enumerate(path):
+            if mode == "s2b" and t >= 10:
+                m10 = sum10 / 10.0
+                hv10 = max(0.02, math.sqrt(max(0.0, (sumsq10 - 10.0 * m10 * m10) / 9.0)) * SQRT_252)
+                z = math.log(hv10) - bias_10
+                x_pred = X_BAR + PHI * (x_hat - X_BAR)
+                p_pred = PHI * PHI * P + Q_BASE
+                e = z - x_pred
+                S = p_pred + r_10
+                if e > 2.0 * math.sqrt(S):
+                    p_pred = PHI * PHI * P + Q_BASE * Q_MULT
+                    S = p_pred + r_10
+                K = p_pred / S
+                x_hat = x_pred + K * e
+                P = (1.0 - K) * p_pred
+                sig_kf = max(0.04, min(2.50, math.exp(x_hat + 0.5 * P)))
+
+            if t == warm:
+                log_p_ref = log_p
+                t_ref = warm
+                w_sp = max(l_min, min(l_max, w_init))
+
+            if t >= warm:
+                rf_t = rf_ann[idx]
+                if mode == "s2b":
+                    w_ref = rk_target(sig_kf, rf_t, l_max=l_max)
+                elif mode == "s2a":
+                    m21 = sum21 / 21.0
+                    hv21 = math.sqrt(max(0.0, (sumsq21 - 21.0 * m21 * m21) / 20.0)) * SQRT_252
+                    m125 = sum125 / 125.0
+                    hv125 = math.sqrt(max(0.0, (sumsq125 - 125.0 * m125 * m125) / 124.0)) * SQRT_252
+                    w_ref = rk_target(max(0.04, max(hv21, hv125)), rf_t, l_max=l_max)
+                else:
+                    if t > warm:
+                        log_move = log_p - log_p_ref
+                        if mode == "lf":
+                            if log_move <= -ln_band:
+                                w_sp = min(l_max, w_sp + step_beta)
+                                log_p_ref, t_ref = log_p, t
+                            elif log_move >= ln_band:
+                                w_sp = max(l_min, w_sp - step_beta)
+                                log_p_ref, t_ref = log_p, t
+                        elif mode == "df":
+                            mu_d = sum_log_anchor / t
+                            e = log_move - mu_d * (t - t_ref)
+                            if e <= -ln_band:
+                                w_sp = min(l_max, w_sp + step_beta)
+                                log_p_ref, t_ref = log_p, t
+                            elif e >= ln_band:
+                                w_sp = max(l_min, w_sp - step_beta)
+                                log_p_ref, t_ref = log_p, t
+                        elif mode == "dv":
+                            mu_d = sum_log_anchor / t
+                            m21 = sum21 / 21.0
+                            sig_d = max(0.002, math.sqrt(max(0.0, (sumsq21 - 21.0 * m21 * m21) / 20.0)))
+                            e = log_move - mu_d * (t - t_ref)
+                            band = max(0.01, min(0.45, Z_SIG * sig_d * SQRT_H))
+                            if e <= -band:
+                                w_sp = min(l_max, w_sp + step_beta)
+                                log_p_ref, t_ref = log_p, t
+                            elif e >= band:
+                                w_sp = max(l_min, w_sp - step_beta)
+                                log_p_ref, t_ref = log_p, t
+                    w_ref = w_sp
+
+                gross = (v1 + v2 + vc) if engine == "12c" else (v3 + vc)
+                cur_b = ((v1 + 2.0 * v2) / gross) if engine == "12c" else ((3.0 * v3) / gross)
+                if t == warm or abs(w_ref - cur_b) >= db:
+                    w_ref = max(0.0, min(l_max, w_ref))
+                    if engine == "12c":
+                        t1 = w_ref if w_ref <= 1.0 else (2.0 - w_ref)
+                        t2 = 0.0 if w_ref <= 1.0 else (w_ref - 1.0)
+                        tc = (1.0 - w_ref) if w_ref <= 1.0 else 0.0
+                        to_abs = 0.5 * (abs(gross * t1 - v1) + abs(gross * t2 - v2) + abs(gross * tc - vc))
+                        g2 = gross if t == warm else max(0.0, gross - to_abs * cost_frac)
+                        v1, v2, vc = g2 * t1, g2 * t2, g2 * tc
+                    else:
+                        t3 = w_ref / 3.0
+                        tc = 1.0 - t3
+                        to_abs = 0.5 * (abs(gross * t3 - v3) + abs(gross * tc - vc))
+                        g2 = gross if t == warm else max(0.0, gross - to_abs * cost_frac)
+                        v3, vc = g2 * t3, g2 * tc
+
+                if engine == "12c":
+                    v1 = max(0.0, v1 * (1.0 + ndx_r[idx]))
+                    v2 = max(0.0, v2 * (1.0 + ndx_2l[idx]))
+                    vc *= (1.0 + rf_d[idx])
+                    tv = max(1e-9, v1 + v2 + vc)
+                else:
+                    v3 = max(0.0, v3 * (1.0 + ndx_3l[idx]))
+                    vc *= (1.0 + rf_d[idx])
+                    tv = max(1e-9, v3 + vc)
+
+                rp = tv / prev_tv - 1.0
+                ex = rp - rf_d[idx]
+                sum_ex += ex
+                sum_ex2 += ex * ex
+                prev_tv = tv
+                if tv > peak:
+                    peak = tv
+                dd = tv / peak - 1.0
+                if dd < mdd:
+                    mdd = dd
+
+            rt = ndx_3l[idx] if anchor_3l else ndx_r[idx]
+            r_buf[t] = rt
+            if mode == "s2b":
+                sum10 += rt
+                sumsq10 += rt * rt
+                if t >= 10:
+                    old = r_buf[t - 10]
+                    sum10 -= old
+                    sumsq10 -= old * old
+            if mode in ("s2a", "dv"):
+                sum21 += rt
+                sumsq21 += rt * rt
+                if t >= 21:
+                    old = r_buf[t - 21]
+                    sum21 -= old
+                    sumsq21 -= old * old
+            if mode == "s2a":
+                sum125 += rt
+                sumsq125 += rt * rt
+                if t >= 125:
+                    old = r_buf[t - 125]
+                    sum125 -= old
+                    sumsq125 -= old * old
+            lr = math.log(1.0 + max(-0.999999, rt))
+            sum_log_anchor += lr
+            log_p += lr
+
+        yrs = eval_days / TRADING_DAYS_PER_YEAR
+        cagr_arr[s] = math.pow(prev_tv / 100.0, 1.0 / yrs) - 1.0
+        m = sum_ex / eval_days
+        sd = math.sqrt(max(1e-12, sum_ex2 / eval_days - m * m))
+        sh_arr[s] = (m / sd) * SQRT_252
+        mdd_arr[s] = mdd
+
+    return {"key": spec["key"], "cost_bps": spec["cost_bps"], "cagr": cagr_arr, "sh": sh_arr, "mdd": mdd_arr}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mc-sims", type=int, default=1000)
+    parser.add_argument("--in-path-sims", type=int, default=200)
     parser.add_argument("--mc-years", type=int, default=20)
     parser.add_argument("--block-len", type=int, default=126)
     parser.add_argument("--seed", type=int, default=42)
@@ -412,33 +611,35 @@ def main() -> None:
 
     def mk(key: str, label: str, engine: str, mode: str, targets: List[float], db: float,
            l_max: float, l_min: float = 0.0, w_init: float = 1.0, delta: float = 0.05,
-           step_beta: float = 0.15, anchor_3l: bool = False, zpct: float = 0.0) -> Dict[str, Any]:
+           step_beta: float = 0.15, anchor_3l: bool = False, zpct: float = 0.0,
+           ip_mode: str = "") -> Dict[str, Any]:
         return {
-            "key": key, "label": label, "engine": engine, "mode": mode, "targets": targets,
-            "deadband": db, "l_max": l_max, "l_min": l_min, "w_init": w_init,
+            "key": key, "label": label, "engine": engine, "mode": mode, "ip_mode": ip_mode or mode,
+            "targets": targets, "deadband": db, "l_max": l_max, "l_min": l_min, "w_init": w_init,
             "delta": delta, "step_beta": step_beta, "anchor_3l": anchor_3l, "zero_pct": zpct,
         }
 
     t_lf16, z_lf16 = build_grid_targets(D.close, mu_1x, sig_1x, WARMUP_DAYS, "lf", 0.05, 0.15, max(1.0, lf_16_lmin), lf_16_lmin, 1.60)
     t_df16, z_df16 = build_grid_targets(D.close, mu_1x, sig_1x, WARMUP_DAYS, "df", 0.05, 0.15, max(1.0, df_16_lmin), df_16_lmin, 1.60)
-    t_dv16, z_dv16 = build_grid_targets(D.close, mu_1x, sig_1x, WARMUP_DAYS, "dv", 0.05, 0.15, max(1.0, dv_16_lmin), dv_16_lmin, 1.60)
+    t_dv16, z_dv16 = build_grid_targets(D.close, mu_1x, sig_1x, WARMUP_DAYS, "dv", 0.0, 0.15, max(1.0, dv_16_lmin), dv_16_lmin, 1.60)
     t_3l_d5, z_3l_d5 = build_grid_targets(p_3l, mu_3l, sig_3l, WARMUP_DAYS, "lf", 0.05, 0.30, 1.50, 0.0, 3.00)
     t_3l_d10, z_3l_d10 = build_grid_targets(p_3l, mu_3l, sig_3l, WARMUP_DAYS, "lf", 0.10, 0.30, 1.50, 0.0, 3.00)
-    t_3l_dv, z_3l_dv = build_grid_targets(p_3l, mu_3l, sig_3l, WARMUP_DAYS, "dv", 0.10, 0.30, 1.50, 0.0, 3.00)
+    t_3l_dv, z_3l_dv = build_grid_targets(p_3l, mu_3l, sig_3l, WARMUP_DAYS, "dv", 0.0, 0.30, 1.50, 0.0, 3.00)
     t_3l_sb, z_3l_sb = build_grid_targets(p_3l, mu_3l, sig_3l, WARMUP_DAYS, "lf", 0.10, 0.30, max(1.0, p3l_d10_lmin), p3l_d10_lmin, 3.00)
 
     strategies = [
         mk("S0a", "S0a 1× B&H", "12c", "target_db", [1.0] * D.n, 999.0, 1.60),
         mk("S0c", "S0c 3× NDX3L B&H", "3c", "target_db", [3.0] * D.n, 999.0, 3.00),
-        mk("S2a", "S2a Dual-HV (1×/2×)", "12c", "target_db", tgts_s2a, 0.15, 1.60),
-        mk("S2a_3X", "S2a Dual-HV (3×+Cash)", "3c", "target_db", tgts_s2a, 0.15, 1.60),
-        mk("S2b", "S2b KF 1.0× (1×/2×)", "12c", "target_db", tgts_s2b, 0.15, 1.60),
+        mk("S2a", "S2a Dual-HV (1×/2×)", "12c", "target_db", tgts_s2a, 0.15, 1.60, ip_mode="s2a"),
+        mk("S2a_3X", "S2a Dual-HV (3×+Cash)", "3c", "target_db", tgts_s2a, 0.15, 1.60, ip_mode="s2a"),
+        mk("S2b", "S2b KF 1.0× (1×/2×)", "12c", "target_db", tgts_s2b, 0.15, 1.60, ip_mode="s2b"),
         mk("O3_3X_LF_sb", f"O3-3X-LF-β (Lmin={lf_16_lmin:.2f}×)", "3c", "lf", t_lf16, 0.01, 1.60, lf_16_lmin, max(1.0, lf_16_lmin), 0.05, 0.15, False, z_lf16),
+        mk("O3_3X_LF_db15", f"O3-3X-LF-β (db=.15)", "3c", "lf", t_lf16, 0.15, 1.60, lf_16_lmin, max(1.0, lf_16_lmin), 0.05, 0.15, False, z_lf16),
         mk("O3_3X_DF_sb", f"O3-3X-DF-β (Lmin={df_16_lmin:.2f}×)", "3c", "df", t_df16, 0.01, 1.60, df_16_lmin, max(1.0, df_16_lmin), 0.05, 0.15, False, z_df16),
-        mk("O3_3X_DV_sb", f"O3-3X-DV-β (Lmin={dv_16_lmin:.2f}×)", "3c", "dv", t_dv16, 0.01, 1.60, dv_16_lmin, max(1.0, dv_16_lmin), 0.05, 0.15, False, z_dv16),
+        mk("O3_3X_DV_sb", f"O3-3X-DV-β (Lmin={dv_16_lmin:.2f}×)", "3c", "dv", t_dv16, 0.01, 1.60, dv_16_lmin, max(1.0, dv_16_lmin), 0.0, 0.15, False, z_dv16),
         mk("O3_3L_d5", "O3-3L (P3L δ=5%, ±10%w)", "3c", "lf", t_3l_d5, 0.01, 3.00, 0.0, 1.50, 0.05, 0.30, True, z_3l_d5),
         mk("O3_3L_d10", "O3-3L (P3L δ=10%, ±10%w)", "3c", "lf", t_3l_d10, 0.01, 3.00, 0.0, 1.50, 0.10, 0.30, True, z_3l_d10),
-        mk("O3_3L_DV", "O3-3L-DV (P3L σ√10,±10%w)", "3c", "dv", t_3l_dv, 0.01, 3.00, 0.0, 1.50, 0.10, 0.30, True, z_3l_dv),
+        mk("O3_3L_DV", "O3-3L-DV (P3L σ√10,±10%w)", "3c", "dv", t_3l_dv, 0.01, 3.00, 0.0, 1.50, 0.0, 0.30, True, z_3l_dv),
         mk("O3_3L_d10_sb", f"O3-3L-β (P3L δ=10%,{p3l_d10_lmin:.2f}×)", "3c", "lf", t_3l_sb, 0.01, 3.00, p3l_d10_lmin, max(1.0, p3l_d10_lmin), 0.10, 0.30, True, z_3l_sb),
     ]
 
@@ -483,7 +684,7 @@ def main() -> None:
         cm = hist[st["key"]]["crises"]
         print(f"{st['label']:<30} " + " ".join(f"{cm[c]*100:8.1f}%" for c in c_names))
 
-    # Paired MC (1,000p x 20Y)
+    # Paired Stitched MC (1,000p x 20Y)
     n_cpu = max(1, min(os.cpu_count() or 2, 8))
     paths = _gen_paths(D.n, WARMUP_DAYS, args.mc_sims, args.mc_years, args.block_len, args.seed)
     specs = []
@@ -529,12 +730,62 @@ def main() -> None:
                 f"{wb[0]*100:4.1f}/{wb[1]*100:4.1f}/{wb[2]*100:4.1f}%"
             )
 
+    # Strict In-Path Recompute MC (200p x 20Y + 252d warmup)
+    paths_ip = _gen_paths(D.n, WARMUP_DAYS, args.in_path_sims, args.mc_years + 1, args.block_len, args.seed + 999)
+    ip_keys = ["S2a", "S2a_3X", "S2b", "O3_3X_LF_sb", "O3_3X_LF_db15", "O3_3X_DF_sb", "O3_3X_DV_sb", "O3_3L_d5", "O3_3L_DV", "O3_3L_d10_sb"]
+    specs_ip = []
+    for st in strategies:
+        if st["key"] not in ip_keys:
+            continue
+        for bps in (5.0, 20.0):
+            specs_ip.append({
+                "key": st["key"], "engine": st["engine"], "mode": st["ip_mode"],
+                "cost_bps": bps, "deadband": st["deadband"], "l_max": st["l_max"],
+                "l_min": st["l_min"], "w_init": st["w_init"], "delta": st["delta"],
+                "step_beta": st["step_beta"], "anchor_3l": st["anchor_3l"],
+            })
+
+    with mp.Pool(n_cpu, initializer=_init_mc, initargs=({"D": D, "paths": paths_ip},)) as pool:
+        ip_raw = pool.map(_eval_inpath_3x_worker, specs_ip)
+    ip_map = {(r["key"], r["cost_bps"]): r for r in ip_raw}
+
+    inpath_summary: Dict[str, Any] = {}
+    print(f"\n=== STRICT IN-PATH RECOMPUTE MC ({args.in_path_sims} paths × {args.mc_years}Y + {WARMUP_DAYS}d warmup) ===")
+    for bps in (5.0, 20.0):
+        print(f"\n--- Cost: {int(bps)} bps one-way ---")
+        ctrl_a = ip_map[("S2a", bps)]
+        ctrl_b = ip_map[("S2b", bps)]
+        ihdr = f"{'Strategy':<30} {'CAGR P5/50/95':>19} {'Sh50':>6} {'MDD P50/95':>13} {'vs S2a C/S/M':>16} {'vs S2b C/S/M':>16}"
+        print(ihdr)
+        print("-" * len(ihdr))
+        for st in strategies:
+            if st["key"] not in ip_keys:
+                continue
+            r = ip_map[(st["key"], bps)]
+            c5, c50, c95 = pct(r["cagr"], 0.05), pct(r["cagr"], 0.50), pct(r["cagr"], 0.95)
+            sh50 = pct(r["sh"], 0.50)
+            m50, m95 = pct(r["mdd"], 0.50), pct(r["mdd"], 0.05)
+            wa = paired_win_rate(r, ctrl_a)
+            wb = paired_win_rate(r, ctrl_b)
+            inpath_summary[f"{st['key']}_{int(bps)}"] = {
+                "c5": c5, "c50": c50, "c95": c95, "sh50": sh50, "m50": m50, "m95": m95,
+                "win_s2a": list(wa), "win_s2b": list(wb),
+            }
+            print(
+                f"{st['label']:<30} "
+                f"{c5*100:5.1f}/{c50*100:4.1f}/{c95*100:4.1f}% "
+                f"{sh50:6.3f} "
+                f"{m50*100:5.1f}/{m95*100:5.1f}% "
+                f"{wa[0]*100:4.1f}/{wa[1]*100:4.1f}/{wa[2]*100:4.1f}% "
+                f"{wb[0]*100:4.1f}/{wb[1]*100:4.1f}/{wb[2]*100:4.1f}%"
+            )
+
     if args.json_out:
         out_dir = os.path.dirname(os.path.abspath(args.json_out))
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
         with open(args.json_out, "w", encoding="utf-8") as f:
-            json.dump({"historical": hist, "mc_stitched": mc_summary}, f, indent=2)
+            json.dump({"historical": hist, "mc_stitched": mc_summary, "mc_inpath": inpath_summary}, f, indent=2)
         print(f"\nSaved JSON summary to {args.json_out}")
 
     print(f"\nCompleted in {time.time() - t0:.1f}s")
