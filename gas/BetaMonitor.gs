@@ -1755,6 +1755,11 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
   const defBuySet = toSet_(o.defBuyAssets);
   const hasDefBuyList = Object.keys(defBuySet).length > 0;
   const minTradeNtd = Math.max(0, Number(o.minTradeNtd) || 0);
+  const twLotSize = (o.twLotSize != null && isFinite(Number(o.twLotSize)) && Number(o.twLotSize) >= 1)
+    ? Math.floor(Number(o.twLotSize))
+    : 1000;
+  const floorToLot_ = (sh, lot) => (lot > 1 ? Math.floor(sh / lot) * lot : Math.floor(sh));
+  const roundToLot_ = (sh, lot) => (lot > 1 ? Math.round(sh / lot) * lot : Math.round(sh));
 
   const cashByCur = {};
   const pool = [];
@@ -1786,10 +1791,12 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     if (initSh <= 0 && !defBuySet[h.symbol] && !allowSet[h.symbol]) continue;
     if (bySym[h.symbol]) continue;
 
+    const lotSize = (hCur === "NTD" || hCur === "TWD") ? twLotSize : 1;
     const item = {
       symbol: h.symbol,
       name: h.name,
       currency: hCur,
+      lotSize: lotSize,
       priceOrig: h.priceOrig,
       priceNtd: h.priceNtd,
       initShares: initSh,
@@ -1823,14 +1830,24 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
   let remExp = deltaExpTarget;
 
   const weightList = (list, useHoldingsOnly) => {
-    const eligible = useHoldingsOnly ? list.filter(a => a.remShares * a.priceNtd > 0) : list;
+    const eligible = useHoldingsOnly
+      ? list.filter(a => floorToLot_(a.remShares, a.lotSize) * a.priceNtd > 0)
+      : list;
     if (!eligible.length) return [];
     let totV = 0;
-    for (let i = 0; i < eligible.length; i++) totV += eligible[i].remShares * eligible[i].priceNtd;
-    return eligible.map(a => ({
-      asset: a,
-      w: totV > 0 ? (a.remShares * a.priceNtd) / totV : (1 / eligible.length)
-    }));
+    for (let i = 0; i < eligible.length; i++) {
+      const effSh = useHoldingsOnly
+        ? floorToLot_(eligible[i].remShares, eligible[i].lotSize)
+        : eligible[i].remShares;
+      totV += effSh * eligible[i].priceNtd;
+    }
+    return eligible.map(a => {
+      const effSh = useHoldingsOnly ? floorToLot_(a.remShares, a.lotSize) : a.remShares;
+      return {
+        asset: a,
+        w: totV > 0 ? (effSh * a.priceNtd) / totV : (1 / eligible.length)
+      };
+    });
   };
 
   const executeSwap = (sellTier, buyTier) => {
@@ -1841,8 +1858,9 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
 
     let betaSell = 0, totalSellVal = 0;
     for (let i = 0; i < sellers.length; i++) {
-      betaSell += sellers[i].w * sellers[i].asset.beta;
-      totalSellVal += sellers[i].asset.remShares * sellers[i].asset.priceNtd;
+      const sAsset = sellers[i].asset;
+      betaSell += sellers[i].w * sAsset.beta;
+      totalSellVal += floorToLot_(sAsset.remShares, sAsset.lotSize) * sAsset.priceNtd;
     }
     let betaBuy = 0;
     for (let i = 0; i < buyers.length; i++) {
@@ -1860,7 +1878,8 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     let actualExpDelta = 0;
     for (let i = 0; i < sellers.length; i++) {
       const a = sellers[i].asset;
-      const sh = Math.min(Math.floor(a.remShares), Math.round((swapVal * sellers[i].w) / a.priceNtd));
+      const maxSell = floorToLot_(a.remShares, a.lotSize);
+      const sh = Math.min(maxSell, roundToLot_((swapVal * sellers[i].w) / a.priceNtd, a.lotSize));
       if (sh > 0) {
         a.remShares -= sh;
         a.deltaShares -= sh;
@@ -1873,7 +1892,7 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
 
     for (let i = 0; i < buyers.length; i++) {
       const a = buyers[i].asset;
-      const sh = Math.round((actualSoldNtd * buyers[i].w) / a.priceNtd);
+      const sh = roundToLot_((actualSoldNtd * buyers[i].w) / a.priceNtd, a.lotSize);
       if (sh > 0) {
         a.remShares += sh;
         a.deltaShares += sh;
@@ -1894,15 +1913,17 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
       if (!sellers.length) return;
       let betaAvg = 0, totalVal = 0;
       for (let i = 0; i < sellers.length; i++) {
-        betaAvg += sellers[i].w * sellers[i].asset.beta;
-        totalVal += sellers[i].asset.remShares * sellers[i].asset.priceNtd;
+        const sAsset = sellers[i].asset;
+        betaAvg += sellers[i].w * sAsset.beta;
+        totalVal += floorToLot_(sAsset.remShares, sAsset.lotSize) * sAsset.priceNtd;
       }
       if (betaAvg <= 1e-6) return;
       const sellVal = Math.min(Math.abs(remExp) / betaAvg, totalVal);
       let actualExpDelta = 0;
       for (let i = 0; i < sellers.length; i++) {
         const a = sellers[i].asset;
-        const sh = Math.min(Math.floor(a.remShares), Math.round((sellVal * sellers[i].w) / a.priceNtd));
+        const maxSell = floorToLot_(a.remShares, a.lotSize);
+        const sh = Math.min(maxSell, roundToLot_((sellVal * sellers[i].w) / a.priceNtd, a.lotSize));
         if (sh > 0) {
           a.remShares -= sh;
           a.deltaShares -= sh;
@@ -1920,7 +1941,7 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
       let actualExpDelta = 0;
       for (let i = 0; i < buyers.length; i++) {
         const a = buyers[i].asset;
-        const sh = Math.round((buyVal * buyers[i].w) / a.priceNtd);
+        const sh = roundToLot_((buyVal * buyers[i].w) / a.priceNtd, a.lotSize);
         if (sh > 0) {
           a.remShares += sh;
           a.deltaShares += sh;
