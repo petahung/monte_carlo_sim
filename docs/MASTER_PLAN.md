@@ -1,22 +1,23 @@
 # `petahung/monte_carlo_sim` 整合研究與工程總計畫（Master Plan）
 
-> **日期**：2026-12-24
-> **基準版本**：HEAD `a3dab50`（含 PR #61 `R_10 = 0.06218128` 合併後）
-> **現行主力 SSOT**：`Rate-Kelly (KF-Smooth↑)`（`10d`、`μ=16.0%`、`k=0.50`、`Spread=0.75%`、`δ=0.15×`、`L_max=1.6×`）
-> **執行順序**：**`P0（GAS 防護）→ P1-B（CI 回歸）→ P1-C（文獻盤點）→ P1-A（E3 → E5 → E4b 最小實驗）→ Track A Batch 4`**
-> **總體策略**：**先鎖住數值地基（GAS 實盤防護＋CI 回歸），再執行高紀律的最小版控制律／濾波消融實驗（E3 → E5 → E4b），同步完成文獻溯源盤點；其餘高自由度候選（AGC、IMM、p=1/p=2 雙軌）暫列 Backlog，避免過度擬合與無法歸因的實驗矩陣。**
+> **更新日期**：2026-12-29（v1.0 路線圖已結案，現行焦點轉入 §5 Active Backlog 2027）
+> **現行主力 SSOT**：`Rate-Kelly (KF-Smooth↑)`（`10d`、`μ=16.0%`、`k=0.50`、`Spread=0.75%`、`δ=0.15×`、`L_max=1.6×`、`R_10=0.06218128`）
+> **v1.0 執行順序（已全數完成）**：**`P0（GAS 防護）→ P1-B（CI 回歸）→ P1-C（文獻盤點）→ P1-A（E3 → E5 → E4b）→ Track A Batch 4 → P2/P3 → E2 IMM / O3 附錄`**
+> **總體策略**：**v1.0 數值地基、CI 回歸與核心消融驗證均已結案；後續僅推進 §5 Active Backlog（具明確預註冊與推翻條件之候選）與前瞻 `strategy_health_log.csv` 季度健檢。**
 
 ---
 
 ## 0. 執行路線圖與優先級（Executive Summary）
 
-| 優先級 | 工作流（Workstream） | 狀態／定位 | 核心目標 | 預計工時 |
-| :---: | :--- | :--- | :--- | :---: |
-| **P0** | **GAS 實盤通知與調倉邏輯修補** | 待部署 | 排除非流動／錯分類資產、分幣別資金池、禁止賣 2×/3× 買 1×、補齊 `σ_KF` vs. `VXN` 與日期分離顯示 | 已提供修補碼 |
-| **P1-B** | **最小 CI 回歸測試（T1–T5）** | **規格就緒，分 3 PR** | 用零依賴 `node --test` ＋凍結 fixture 鎖住常數 parity、槓桿成本、強平、TWR 與因果性 | 1.5 天 |
-| **P1-C** | **引用文獻盤點 → `docs/REFERENCES.md`** | **指令就緒** | 掃描全 repo 產出嚴格去重且標明定位的文獻表，消除未標註來源的學術模型 | 0.5 天 |
-| **P1-A** | **Phase 1 最小版實驗（E3 + E5 + E4b）** | **預註冊待執行** | 回答三個正交問題：非對稱限速（E3）、MPC 控制律效率（E5）、CUSUM 累積重置 vs. 單期 Surprise（E4b） | 1.5–2 天 |
-| **P2 (Backlog)** | **原 Phase 1 擴充組（AGC / IMM / p=1 雙軌）** | **暫時擱置** | 僅在 P1-A 證明「非對稱」或「狀態切換」具備明確價值且有別於既有否決理由時才重啟 | 視 P1-A 決定 |
+| 優先級 | 工作流（Workstream） | 狀態／定位 | 核心結果與參考 |
+| :---: | :--- | :--- | :--- |
+| **P0** | **GAS 實盤通知與調倉邏輯修補** | ✅ **已完成**（PR #73 / #92） | 排除非流動資產、分幣別資金池、fail-closed 混搭與通知防護、`R_10=0.06218128` Parity |
+| **P1-B** | **最小 CI 回歸測試（T1–T6）** | ✅ **已完成**（PR #72/#74/#75/#92） | 零依賴 `node --test` ＋凍結 fixture 鎖住常數 parity、槓桿成本、強平、TWR、因果性與 GAS 防護 |
+| **P1-C** | **引用文獻盤點 → `docs/REFERENCES.md`** | ✅ **已完成**（PR #76） | 全 repo 去重文獻表與未標註引用模型盤點完成 |
+| **P1-A** | **Phase 1 最小版實驗（E3 + E5 + E4b）** | ✅ **已完成（全數否決）**（PR #77） | `E3` / `E5` / `E4b` 未達 §2.4 門檻，維持 `C1`（`Q×25` + `δ=0.15×`）；詳見 `LESSONS_LEARNED.md §4` |
+| **Track A** | **Batch 4 失落十年／去趨勢／Post-`R_10` 重審** | ✅ **已完成**（PR #80/#82） | 確認 `L_max=1.6×` 與 Post-`R_10` Top 5 基準（`LESSONS_LEARNED.md §3.5`） |
+| **P2 / P3** | **摩擦稅負 / `QLD/TQQQ` / 前端揭露** | ✅ **已完成**（PR #83/#85） | `R1–R3` 台灣賣稅與 `t-2` 延遲、合成 vs. 實盤 Parity、前端 PRNG 與截尾揭露完成 |
+| **Backlog** | **`E2a/E2b IMM` 與 `O3` 蜘蛛網附錄** | ✅ **已完成（全數結案）**（PR #95/#102） | 兩者皆未晉升；`Active Backlog (2027)` 見 §5.1 |
 
 ### 0.1 與既有工作流程整合守則（Workflow Alignment）
 1. **PR 審查與 Diff 截斷防護（[`.github/workflows/llm_audit.yml`](../.github/workflows/llm_audit.yml)）**：在 P1-B1 PR 同步於 `git diff` 排除清單補上 `:!tests/fixtures/*.csv`，避免凍結測試資料撐爆 `scripts/run_audit.py` 的 `MAX_DIFF_CHARS` 上限。
@@ -146,12 +147,17 @@
 
 ---
 
-## 5. Backlog（暫時擱置項目與重啟條件）
+## 5. Backlog（2027 Active vs. Closed / Shelved）
 
-- **`E1a / E1b`（Asymmetric AGC）**：連續型雙衰減係數濾波（快充慢放 `N_fast / N_slow`）。**重啟條件**：`E3` 在最小版實驗中顯著勝出。
-- **`E2a / E2b`（2-State IMM）**：並行 Low-Q / High-Q 雙 KF ＋ 馬可夫轉移機率軟切換。**重啟條件**：`E3/E4b/E5` 顯示狀態切換仍有未被捕捉的價值，且能提出與先前否決 `KF-Multi` 不同的新假說。
-- **`p=1` 縮放雙軌對照**：一次方定波動 vs. 二次方 Kelly 成長率。**重啟條件**：未來若有獨立「純定波動產品線」需求再測。
-- **VIX / VXN 隱含波動率觀測整合**：若未來納入前瞻 IV，**必須限定正規交易時段收盤數據**，並與近月 VIX 期貨價差做交叉檢核（防範 `2024/8/5` 盤前流動性價差失真）。
-- **GAS 實盤後續優化（P0 修補已提供）**：確保 `Config` 新增 `DefBuyAssets`、`ExcludeAssets`、`MinTradeNtd`，並落實分幣別資金池、禁止賣 2×/3× 買 1×、與 `σ_KF` vs. `VXN` 滯後警戒。
-- **OHLC 區間波動率估計器（Garman-Klass / Yang-Zhang，2026-12-28 登錄）**：以每日開高低收（`OHLC`）取代純收盤對收盤 `HV10` 作為 `1D KF` 觀測輸入（需先確認歷史 `^NDX` 乾淨無缺漏之 `OHLC` 序列，特別是 1986–2000 區間是否具備可靠 `Open/High/Low`），檢驗能否在不推升換手率下降低估計雜訊與危機初段延遲。**升版門檻**：嚴格 `t-1` 因果、`Forward-21d QLIKE < 0.295`、通過 `5/20 bps` 同 β 配對 MC（含 `200p` Strict In-Path 重算，CAGR/Sharpe/MDD 勝率全面顯著優於現行 `1D KF-Smooth↑`）且年化換手率 `< 250%`。
-- **連續平滑趨勢乘數疊加（Continuous Smooth Trend × Vol Control，2026-12-28 登錄）**：不同於已否決之二元切換（`S5a/S5b` TSMOM、`MA200`，雙巴換手 `491%–1,620%`），改以連續平滑函數（如 `tanh` / `sigmoid`）將多視窗趨勢強度連續映射至曝險乘數（如 `0.5×–1.0×`）疊加於 `Rate-Kelly (KF-Smooth↑)` 或 `Lo Dual`。**升版門檻**：嚴格 `t-1` 因果、年化換手率 `< 250%`、通過 §2.4 六項預註冊門檻（Same-Beta Sharpe `+0.02`、`20 bps` 排名不反轉、跨市場 10 大指數 OOS 檢核與 `200p` Strict In-Path 配對 MC）。
+### 5.1 Active Backlog（2027 尚待執行）
+- **Forward OOS Shadow Period（1–2 季實盤對照，`reports/strategy_health_log.csv`）**：持續追蹤 `beta_drift,rate_kelly_kf` 平行運行與季度三支柱健檢（PR #98/#99）。**推翻／檢討條件**：觸發 RED 警戒（依 60d gap 護欄）或實盤追蹤誤差／摩擦顯著偏離 `R3` 預期。
+- **OHLC 區間波動率估計器（Garman-Klass / Yang-Zhang，2026-12-28 登錄）**：以每日 `OHLC` 取代純收盤 `HV10` 作為 `1D KF` 觀測輸入（須先確認 `1986–2000` 區間 `Open/High/Low` 完整度）。**升版門檻**：嚴格 `t-1` 因果、`Forward-21d QLIKE < 0.295`、`5/20 bps` 同 β 配對 MC（權威基準為 `200p` Strict In-Path 重算）全面勝過 `1D KF-Smooth↑`，且年化換手 `< 250%`。**推翻條件**：`QLIKE ≥ 0.295`、`TO ≥ 250%`，或 `20 bps` In-Path Sharpe 勝率 `≤ 50%`。
+- **連續平滑趨勢乘數疊加（Continuous Smooth Trend × Vol Control，2026-12-28 登錄）**：改以連續平滑函數（`tanh` / `sigmoid`）將多視窗趨勢強度連續映射至曝險乘數（如 `0.5×–1.0×`）疊加於 `Rate-Kelly (KF-Smooth↑)` 或 `Lo Dual`。**升版門檻**：嚴格 `t-1` 因果、年化換手 `< 250%`、通過 §2.4 六項門檻（Same-Beta Sharpe `+0.02`、`20 bps` 排名不反轉、跨市場 10 大指數 OOS 與 `200p` Strict In-Path MC）。**推翻條件**：`TO ≥ 250%`、`ΔSB-Sh < +0.02`，或跨市場勝出 `< 6 / 10`。
+
+### 5.2 Closed / Shelved Items（已結案或擱置）
+- **`E1a / E1b`（Asymmetric AGC）**：**Closed（不再重啟）** — `E3` 三個 plateau 點已全數淘汰（PR #77），`LESSONS_LEARNED.md §4`。
+- **`E2a / E2b`（2-State IMM）**：**Closed（已驗證並淘汰，PR #95）** — `experiments/e2_imm_verify.py` 確認 `E2a` 劣化 QLIKE、`E2b` 推升 TO 至 `315%–358%` 並於 `20 bps` 反轉；詳見 `LESSONS_LEARNED.md §4`。
+- **`O3`（Proportional Spider-Web / Drift / 3×）**：**Closed（附錄對照組，PR #102/#103）** — 純價格逆勢無熔斷網格家族 MDD `-91.8%~-99.5%`，永久保留作為反面教材。
+- **`p=1` 縮放雙軌對照**：**Shelved** — 一次方定波動 vs. 二次方 Kelly；僅在未來有獨立「純定波動產品線」需求時重啟。
+- **VIX / VXN 隱含波動率觀測整合**：**Shelved** — `KF-Multi` 已否決；若重啟須限定正規時段收盤數據並與近月期貨價差交叉檢核（防範 `2024/8/5` 盤前失真）。
+- **GAS 實盤防護（P0）**：**Completed（PR #73 / #92）** — `Config` 防護與 `doGet(notify)` / blending fail-closed 已由 `tests/t6_blending_notify.test.js` 鎖死。
