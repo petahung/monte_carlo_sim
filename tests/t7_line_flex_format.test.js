@@ -76,7 +76,13 @@ test("T7-1: Daily overview Flex & plain text pass LINE schema and contain all me
         vxn: 0.200,
         vxn_date: "2026-12-24",
       },
-      targets: { rate_kelly_kf: 0.600 },
+      targets: {
+        rate_kelly_kf: 0.600,
+        rate_kelly_dual: 0.750,
+        mm_kf: 0.550,
+        rate_lo_065: 0.650,
+        lo_20_12: 0.700,
+      },
       stale: false,
     },
     vxnWarn: "",
@@ -91,11 +97,23 @@ test("T7-1: Daily overview Flex & plain text pass LINE schema and contain all me
   assert.ok(serialized.includes("30.0%"));
   assert.ok(serialized.includes("20.0%"));
   assert.ok(serialized.includes("0.60×"));
+  assert.ok(serialized.includes("Rate-Kelly (Dual-HV)"));
+  assert.ok(serialized.includes("0.75×"));
+  assert.ok(serialized.includes("Moreira-Muir (KF)"));
+  assert.ok(serialized.includes("0.55×"));
+  assert.ok(serialized.includes("Rate-Lo (SR=0.65)"));
+  assert.ok(serialized.includes("0.65×"));
+  assert.ok(serialized.includes("Lo Dual (20%/1.2×)"));
+  assert.ok(serialized.includes("0.70×"));
 
   const text = ctx.buildDailyOverviewText_(params);
   assert.ok(text.includes("2026-12-25（週五）"));
   assert.ok(text.includes("Acct1：0.900"));
   assert.ok(text.includes("Top1 目標：0.60×"));
+  assert.ok(text.includes("Rate-Kelly (Dual-HV)：0.75×"));
+  assert.ok(text.includes("Moreira-Muir (KF)：0.55×"));
+  assert.ok(text.includes("Rate-Lo (SR=0.65)：0.65×"));
+  assert.ok(text.includes("Lo Dual (20%/1.2×)：0.70×"));
 });
 
 test("T7-2: Sell rebalance alert Flex & plain text (blended + multi-asset trades)", () => {
