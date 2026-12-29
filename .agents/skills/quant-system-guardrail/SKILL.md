@@ -48,5 +48,9 @@ description: 個人量化研究與 GitHub + GAS + StockerX 自動化執行系統
      - `FAIL`：**嚴禁未查核即盲改**，必須先逐條比對原始檔、完整 diff 與三份 SSOT 核心 MD，將每項指摘分類為：
        - **真缺陷（True Positive）**：立即修正程式碼／文件 → 執行對應本地確定性驗證（語法檢查、單元測試或回測驗證）→ commit 並 push 至同一 PR 分支 → 回到步驟 1 重新確認。
        - **誤報（False Positive，如超過 `scripts/run_audit.py` 的 `MAX_DIFF_CHARS` 截斷上限或語境不足）** 或 **涉及核心門檻／權限紅線變更**：停止自動 push，整理程式碼行號與反證回報使用者裁決。
+     - **OPSEC 疑似洩漏升級（無論結論為 `PASS` 或 `FAIL`，凡報告提及疑似真實私人財務資料／PII 皆強制觸發）**：
+       1. 立即以純虛構佔位符與整數覆寫檔案，使用 `git commit --amend` + `git push --force-with-lease` 移除分支上的原值（嚴禁只開新 commit 追加修改）。
+       2. 立即透過 `gh api` 刪除含有舊版編輯歷史的 `github-actions[bot]` Audit 留言，以及舊 commit SHA 對應的所有 GitHub Actions 執行紀錄與日誌。
+       3. 主動明確通報使用者：舊 dangling commit SHA（需至 GitHub Support 申請 purge 快取／GC）與個人 Email 通知信（需手動刪除），不得隱匿或等待使用者發現。
   3. **迴圈上限（Loop Guard）**：單次任務最多自動修正並重推 **2 輪**；若第 2 輪後仍為 `FAIL`，立即停止自動修正並將剩餘問題整理給使用者決策。
 
