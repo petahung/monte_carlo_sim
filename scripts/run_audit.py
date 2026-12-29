@@ -222,6 +222,9 @@ def build_prompt(diff: str, blockers: list[str], warnings: list[str]) -> str:
    - `doGet()` 是否外洩總資產金額或持股股數
    - `syncPortfolioFromDrive_()` 是否具備 `FILE_ID` 去重與解析失敗防覆寫機制
 7. **[COMPLIANCE_BOUNDARY] 法遵與公開邊界**：公開端（GitHub Pages）是否混入個人持倉或付費／廣告牆訊號邏輯，破壞 GitHub(公開) / GAS(私有) 邊界？
+8. **[OPSEC_PRIVACY] 個人財務資料去識別化與禁重印紅線**：程式碼、測試檔（`tests/`）、範例或文件中是否出現疑似真實的個人姓名／帳戶名、持倉標的代號、精確股數、金額或現金零頭差？
+   - **只要發現疑似真實私人財務資料，結論一律必須判為 `FAIL`（列入 Blockers）**，不得僅列為 Suggestion。
+   - **嚴禁在公開核察報告中重印或引用任何疑似真實的原始代號、股數、金額、Email 或 User ID**；舉證時**僅可標註檔案路徑與行號**（例如「`tests/foo.test.js:120–135` 疑似含真實持倉數值，已略去原值」）。
 
 ## 輸出格式（嚴格遵守，簡潔直接，第一行必須為結論）
 - **結論**：`PASS` 或 `FAIL`
@@ -235,9 +238,10 @@ def build_prompt(diff: str, blockers: list[str], warnings: list[str]) -> str:
 | `[FRONT_END_DISCLOSURE]` | ... | ... |
 | `[GAS_SECURITY]` | ... | ... |
 | `[COMPLIANCE_BOUNDARY]` | ... | ... |
+| `[OPSEC_PRIVACY]` | ... | ... |
 
 ### 關鍵問題（Blockers）
-- 列出檔案與行號、違反項目、風險說明（無則填「無」）
+- 列出檔案與行號、違反項目、風險說明（若涉 `[OPSEC_PRIVACY]` 嚴禁重印原值；無則填「無」）
 
 ### 建議（Suggestions）
 - 簡短具體的改善建議（無則填「無」）
