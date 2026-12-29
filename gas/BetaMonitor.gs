@@ -2473,6 +2473,13 @@ function buildRebalanceAlertFlex_(params) {
   };
 }
 
+const OVERVIEW_OTHER_TARGETS = Object.freeze([
+  { key: "rate_kelly_dual", label: "Rate-Kelly (Dual-HV)" },
+  { key: "mm_kf",           label: "Moreira-Muir (KF)" },
+  { key: "rate_lo_065",     label: "Rate-Lo (SR=0.65)" },
+  { key: "lo_20_12",        label: "Lo Dual (20%/1.2×)" }
+]);
+
 function buildDailyOverviewText_(params) {
   const medals = ["🥇", "🥈", "🥉", "🔹"];
   const betas = params.betas || [];
@@ -2491,7 +2498,17 @@ function buildDailyOverviewText_(params) {
     lines.push("📡 市場日：" + s.date);
     lines.push("• σ_KF " + (s.sigma_kf_sb * 100).toFixed(1) + "%" + vxnPart);
     lines.push("• Dual " + (s.sigma_dual * 100).toFixed(1) + "%｜^IRX " + (s.rf_ann * 100).toFixed(2) + "%");
-    lines.push("🎯 Top1 目標：" + marketCtx.targets.rate_kelly_kf.toFixed(2) + "×（" + formatBetaAlloc_(marketCtx.targets.rate_kelly_kf) + "）");
+    const targets = marketCtx.targets || {};
+    if (isFinite(targets.rate_kelly_kf)) {
+      lines.push("🎯 Top1 目標：" + targets.rate_kelly_kf.toFixed(2) + "×（" + formatBetaAlloc_(targets.rate_kelly_kf) + "）");
+    }
+    for (let i = 0; i < OVERVIEW_OTHER_TARGETS.length; i++) {
+      const item = OVERVIEW_OTHER_TARGETS[i];
+      const val = targets[item.key];
+      if (typeof val === "number" && isFinite(val)) {
+        lines.push("• " + item.label + "：" + val.toFixed(2) + "×");
+      }
+    }
     if (params.vxnWarn) lines.push(params.vxnWarn);
     if (marketCtx.stale) {
       const days = params.staleCalendarDays || STALE_CALENDAR_DAYS;
@@ -2605,15 +2622,11 @@ function buildDailyOverviewFlex_(params) {
       ]
     });
 
-    const tgtBeta = marketCtx.targets.rate_kelly_kf;
-    bodyContents.push({
-      type: "box",
-      layout: "vertical",
-      margin: "md",
-      backgroundColor: "#EFF6FF",
-      cornerRadius: "8px",
-      paddingAll: "12px",
-      contents: [
+    const targets = marketCtx.targets || {};
+    const targetBoxContents = [];
+    if (typeof targets.rate_kelly_kf === "number" && isFinite(targets.rate_kelly_kf)) {
+      const tgtBeta = targets.rate_kelly_kf;
+      targetBoxContents.push(
         { type: "text", text: "🎯 Top1 Rate-Kelly KF 目標", size: "xs", weight: "bold", color: "#1D4ED8" },
         {
           type: "box",
@@ -2625,8 +2638,50 @@ function buildDailyOverviewFlex_(params) {
             { type: "text", text: formatBetaAlloc_(tgtBeta), size: "xs", color: "#2563EB", align: "end", wrap: true, flex: 6 }
           ]
         }
-      ]
-    });
+      );
+    }
+
+    const otherTargetRows = [];
+    for (let i = 0; i < OVERVIEW_OTHER_TARGETS.length; i++) {
+      const item = OVERVIEW_OTHER_TARGETS[i];
+      const val = targets[item.key];
+      if (typeof val !== "number" || !isFinite(val)) continue;
+      otherTargetRows.push({
+        type: "box",
+        layout: "horizontal",
+        alignItems: "center",
+        contents: [
+          { type: "text", text: item.label, size: "xs", color: "#334155", flex: 7 },
+          { type: "text", text: val.toFixed(2) + "×", size: "xs", weight: "bold", color: "#1E3A8A", align: "end", flex: 3 }
+        ]
+      });
+    }
+    if (otherTargetRows.length) {
+      if (targetBoxContents.length) {
+        targetBoxContents.push({ type: "separator", margin: "sm", color: "#BFDBFE" });
+      } else {
+        targetBoxContents.push({ type: "text", text: "🎯 各策略目標 Beta", size: "xs", weight: "bold", color: "#1D4ED8" });
+      }
+      targetBoxContents.push({
+        type: "box",
+        layout: "vertical",
+        margin: "sm",
+        spacing: "xs",
+        contents: otherTargetRows
+      });
+    }
+
+    if (targetBoxContents.length) {
+      bodyContents.push({
+        type: "box",
+        layout: "vertical",
+        margin: "md",
+        backgroundColor: "#EFF6FF",
+        cornerRadius: "8px",
+        paddingAll: "12px",
+        contents: targetBoxContents
+      });
+    }
 
     const warnTexts = [];
     if (params.vxnWarn) warnTexts.push(params.vxnWarn);
