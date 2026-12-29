@@ -16,11 +16,13 @@
    - Live strategies MUST use only ex-ante parameters or strictly causal (`<= t-1`) online state estimators.
 3. **Standardized Friction & Financing Protocol:**
    - **Transaction Cost:** `5 bps` one-way baseline; `20 bps` one-way stress test.
+   - **Live Execution Friction Stress (`R1–R3`, mandatory for production promotion):** TW ETF sell tax `0.1%` (`10 bps` on ETF sell notional, `R1`), `t-2` execution delay (`R2`), and combined `t-2 + 0.1%` sell tax (`R3`).
    - **Financing Spread:** `0.75%` annual borrow spread baseline (`r_borrow = r_f + spread`); `1.50%` stress test.
    - **Exposure Caps & Deadband:** `L_max = 1.60×` (defensive cap `1.20×`), non-negative (`w_t >= 0`), absolute Beta deadband `δ = 0.15×` baseline.
 4. **Paired Monte Carlo Protocol:**
    - Stationary Block Bootstrap with `L = 126` trading days: `1,000` paired `20y` paths on NDX; `500` paired `10y` strictly OOS paths on cross-market indices.
-   - Always report **paired win-rates** (CAGR, Sharpe, shallower MDD on identical paths) alongside marginal P5 / P50 / P95 quantiles.
+   - **Authoritative In-Path Rule (Stateful Strategies):** For any strategy with path-dependent states (e.g., `KF`, expanding `μ`, rolling peak, or price-grid anchor), Stitched MC is diagnostic-only due to cross-block state leakage; **authoritative ranking and promotion decisions MUST use `>= 200` paired `20y` Strict In-Path Recompute MC paths** (`+252d` in-path warmup).
+   - Always report all three **paired win-rates** (CAGR, Sharpe, shallower MDD on identical paths) at both `5 bps` and `20 bps` alongside marginal P5 / P50 / P95 quantiles (with `MDD P95` denoting worst-5% severity).
 
 ---
 
@@ -65,12 +67,16 @@ Except for `100% Buy & Hold`, every dynamic or rebalancing strategy embeds assum
    - Freeze default NDX assumptions (`μ = 16%`, `c = 0.055`, etc.) and run unadjusted across low-return / secular-bear histories: `NDX 2000–2012`, `Nikkei 225`, `FTSE 100`, and `SSE Composite`.
    - Report worst MDD, underwater duration (years), and CAGR delta vs. `1× B&H` and `Lo Dual (20%/1.2×)` to quantify the exact downside cost of wrong forecasts.
 
-> Active batched execution plan (Track A: 4-Batch Sensitivity Plan — Batches 1–3 completed 2026-12-22, Batch 4 completed 2026-12-25 post-P0 `R_10=0.06218128` parity; Track B: `KF-Multi` — completed & rejected 2026-12-22) is tracked in [`reports/LESSONS_LEARNED.md` §3.5](./reports/LESSONS_LEARNED.md#35-pre-registered-research-backlog-2026-12-22--2026-12-23).
+> Completed workstreams (`Track A` Batches 1–4, `Track B KF-Multi`, `P1-A E3/E5/E4b`, `P2` Execution Friction & `QLD/TQQQ` Parity, `E2a/E2b IMM`, `O3` Spider-Web) and the 2027 Active Backlog are tracked in [`docs/MASTER_PLAN.md`](./docs/MASTER_PLAN.md) and [`reports/LESSONS_LEARNED.md` §3.5](./reports/LESSONS_LEARNED.md#35-pre-registered-research-backlog-2026-12-22--2026-12-23).
 
 ---
 
 ## 4. Governance, Pre-Registration & Audit Rules
 
-1. **Pre-Registration Required:** Any new strategy or multi-observation estimator (e.g., `KF-Multi` using `[HV10, VXN, IRX]`) MUST have its exact observation vector, state equations, missing-data handling, and promotion gates recorded in `reports/LESSONS_LEARNED.md` *before* parameter tuning or UI integration.
-2. **Symmetric Logging:** Rejected or downgraded candidates MUST be logged in `reports/LESSONS_LEARNED.md` §4 with stage, primary rejection reason, quantitative gap vs. baseline, and explicit re-evaluation condition.
-3. **CI Audit Integration:** `.github/workflows/` (`scripts/run_audit.py`) reads this file alongside `ARCHITECTURE_SPEC.md` and `reports/LESSONS_LEARNED.md` on every PR to enforce causality, Same-Beta attribution, cost stress, and security boundaries.
+1. **Pre-Registration & Falsification Criterion:** Any new strategy or multi-observation estimator (e.g., `KF-Multi` using `[HV10, VXN, IRX]`) MUST have its exact observation vector, state equations, missing-data handling, promotion gates, **and explicit Falsification Criterion** (what empirical result refutes the hypothesis) recorded in `reports/LESSONS_LEARNED.md` *before* parameter tuning or UI integration.
+2. **Anti-Confirmation-Bias & Comparison Symmetry:**
+   - **Same-Beta Solver Disclosure:** Whenever Same-Beta alignment alters exposure distributions (e.g., setting an `L_min` floor vs. applying a `vol_scale` multiplier), explicitly disclose the resulting exposure bounds and non-equivalence alongside unadjusted (`L_min = 0`) results.
+   - **Steel-Man Controls & Tuning-Budget Parity:** Test a credible strong version of competing hypotheses (not only straw-man baselines) and explicitly disclose any parameter-tuning asymmetry between established champions and newly tested controls.
+   - **Scope Precision:** State rejection conclusions strictly for the tested strategy family and regime (e.g., ungated price-only grids vs. circuit-breaker-gated variants) with falsifiable re-evaluation conditions.
+3. **Symmetric Logging:** Rejected or downgraded candidates MUST be logged in `reports/LESSONS_LEARNED.md` §4 with stage, primary rejection reason, quantitative gap vs. baseline, and explicit re-evaluation condition.
+4. **CI Audit Integration:** `.github/workflows/` (`scripts/run_audit.py`) reads this file alongside `ARCHITECTURE_SPEC.md` and `reports/LESSONS_LEARNED.md` on every PR to enforce causality, Same-Beta attribution, cost stress, and security boundaries.
