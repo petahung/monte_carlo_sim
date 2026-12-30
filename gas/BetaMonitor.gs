@@ -2589,6 +2589,122 @@ function shouldNotifyStrategyHealth_(health, lastNotifiedKey) {
   return { notify: true, key: key, reason: prev ? "updated_or_changed" : "initial_report" };
 }
 
+const VOL_SEVERITY_LEVELS = Object.freeze([
+  Object.freeze({ key: "low",      label: "低波", maxPct: 20,       bar: "#2563EB", mute: "#BFDBFE", bg: "#DBEAFE", text: "#1D4ED8" }),
+  Object.freeze({ key: "normal",   label: "常態", maxPct: 30,       bar: "#16A34A", mute: "#BBF7D0", bg: "#DCFCE7", text: "#15803D" }),
+  Object.freeze({ key: "elevated", label: "偏高", maxPct: 40,       bar: "#EA580C", mute: "#FED7AA", bg: "#FFEDD5", text: "#C2410C" }),
+  Object.freeze({ key: "high",     label: "高波", maxPct: 55,       bar: "#DC2626", mute: "#FECACA", bg: "#FEE2E2", text: "#B91C1C" }),
+  Object.freeze({ key: "extreme",  label: "極端", maxPct: Infinity, bar: "#991B1B", mute: "#FCA5A5", bg: "#FECACA", text: "#7F1D1D" })
+]);
+
+function classifyVolSeverity_(sigma) {
+  if (typeof sigma !== "number" || !isFinite(sigma) || sigma < 0) return null;
+  const pct = sigma * 100;
+  for (let i = 0; i < VOL_SEVERITY_LEVELS.length; i++) {
+    if (pct < VOL_SEVERITY_LEVELS[i].maxPct) {
+      return Object.assign({ index: i, pct: pct }, VOL_SEVERITY_LEVELS[i]);
+    }
+  }
+  const last = VOL_SEVERITY_LEVELS[VOL_SEVERITY_LEVELS.length - 1];
+  return Object.assign({ index: VOL_SEVERITY_LEVELS.length - 1, pct: pct }, last);
+}
+
+function buildVolPillBadge_(sev) {
+  if (!sev) return null;
+  return {
+    type: "box",
+    layout: "vertical",
+    flex: 0,
+    backgroundColor: sev.bg,
+    cornerRadius: "4px",
+    paddingTop: "1px",
+    paddingBottom: "1px",
+    paddingStart: "5px",
+    paddingEnd: "5px",
+    contents: [
+      { type: "text", text: sev.label, size: "xxs", weight: "bold", color: sev.text }
+    ]
+  };
+}
+
+function buildVolSeverityStrip_(sigma, titleLabel) {
+  const sev = classifyVolSeverity_(sigma);
+  if (!sev) return null;
+  const labelPrefix = titleLabel || "σ_KF";
+  const barRow = VOL_SEVERITY_LEVELS.map((lvl, idx) => {
+    const isActive = idx === sev.index;
+    return {
+      type: "box",
+      layout: "vertical",
+      flex: 1,
+      alignItems: "center",
+      contents: [
+        {
+          type: "box",
+          layout: "vertical",
+          height: isActive ? "12px" : "8px",
+          width: "100%",
+          backgroundColor: isActive ? lvl.bar : lvl.mute,
+          cornerRadius: "4px",
+          contents: [
+            { type: "text", text: " ", size: "xxs", color: isActive ? lvl.bar : lvl.mute }
+          ]
+        },
+        {
+          type: "text",
+          text: isActive ? ("▲ " + lvl.label) : lvl.label,
+          size: "xxs",
+          weight: isActive ? "bold" : "regular",
+          color: isActive ? lvl.text : "#94A3B8",
+          align: "center",
+          margin: "xs"
+        }
+      ]
+    };
+  });
+
+  return {
+    type: "box",
+    layout: "vertical",
+    margin: "sm",
+    paddingAll: "10px",
+    backgroundColor: "#FFFFFF",
+    borderColor: "#E2E8F0",
+    borderWidth: "1px",
+    cornerRadius: "8px",
+    contents: [
+      {
+        type: "box",
+        layout: "horizontal",
+        alignItems: "center",
+        contents: [
+          { type: "text", text: "波動嚴重度（" + labelPrefix + "）", size: "xxs", color: "#64748B", flex: 6 },
+          {
+            type: "box",
+            layout: "horizontal",
+            flex: 4,
+            justifyContent: "flex-end",
+            alignItems: "center",
+            spacing: "xs",
+            contents: [
+              buildVolPillBadge_(sev),
+              { type: "text", text: sev.pct.toFixed(1) + "%", size: "xxs", weight: "bold", color: sev.text, align: "end" }
+            ]
+          }
+        ]
+      },
+      {
+        type: "box",
+        layout: "horizontal",
+        margin: "sm",
+        spacing: "xs",
+        alignItems: "center",
+        contents: barRow
+      }
+    ]
+  };
+}
+
 function buildDailyOverviewText_(params) {
   const medals = ["🥇", "🥈", "🥉", "🔹"];
   const betas = params.betas || [];
@@ -2600,11 +2716,16 @@ function buildDailyOverviewText_(params) {
   const marketCtx = params.marketCtx;
   if (marketCtx && marketCtx.signal) {
     const s = marketCtx.signal;
+    const kfSev = classifyVolSeverity_(s.sigma_kf_sb);
+    const vxnSev = (isFinite(s.vxn) && s.vxn > 0) ? classifyVolSeverity_(s.vxn) : null;
     const vxnPart = (isFinite(s.vxn) && s.vxn > 0)
-      ? ("｜VXN " + (s.vxn * 100).toFixed(1) + "%" + (s.vxn_date && s.vxn_date !== s.date ? "(" + s.vxn_date + ")" : ""))
+      ? ("｜VXN " + (s.vxn * 100).toFixed(1) + "%" + (vxnSev ? " [" + vxnSev.label + "]" : "") + (s.vxn_date && s.vxn_date !== s.date ? "(" + s.vxn_date + ")" : ""))
       : "";
     lines.push("");
     lines.push("📡 市場日：" + s.date);
+    if (kfSev) {
+      lines.push("• 波動等級：" + kfSev.label + "（σ_KF " + kfSev.pct.toFixed(1) + "%）");
+    }
     lines.push("• σ_KF " + (s.sigma_kf_sb * 100).toFixed(1) + "%" + vxnPart);
     lines.push("• Dual " + (s.sigma_dual * 100).toFixed(1) + "%｜^IRX " + (s.rf_ann * 100).toFixed(2) + "%");
     const targets = marketCtx.targets || {};
@@ -2698,15 +2819,36 @@ function buildDailyOverviewFlex_(params) {
       ]
     });
 
-    const metricCell_ = (label, val) => ({
-      type: "box",
-      layout: "vertical",
-      flex: 1,
-      contents: [
-        { type: "text", text: label, size: "xxs", color: "#64748B" },
-        { type: "text", text: val, size: "sm", weight: "bold", color: "#0F172A", margin: "xs" }
-      ]
-    });
+    const kfSev = classifyVolSeverity_(s.sigma_kf_sb);
+    const vxnSev = hasVxn ? classifyVolSeverity_(s.vxn) : null;
+    const dualSev = classifyVolSeverity_(s.sigma_dual);
+
+    const volStrip = buildVolSeverityStrip_(s.sigma_kf_sb, "σ_KF");
+    if (volStrip) bodyContents.push(volStrip);
+
+    const metricCell_ = (label, val, sev) => {
+      const valueRowContents = [
+        { type: "text", text: val, size: "sm", weight: "bold", color: "#0F172A", flex: 0 }
+      ];
+      const badge = buildVolPillBadge_(sev);
+      if (badge) valueRowContents.push(badge);
+      return {
+        type: "box",
+        layout: "vertical",
+        flex: 1,
+        contents: [
+          { type: "text", text: label, size: "xxs", color: "#64748B" },
+          {
+            type: "box",
+            layout: "horizontal",
+            margin: "xs",
+            spacing: "xs",
+            alignItems: "center",
+            contents: valueRowContents
+          }
+        ]
+      };
+    };
 
     bodyContents.push({
       type: "box",
@@ -2721,16 +2863,16 @@ function buildDailyOverviewFlex_(params) {
           type: "box",
           layout: "horizontal",
           contents: [
-            metricCell_("σ_KF", (s.sigma_kf_sb * 100).toFixed(1) + "%"),
-            metricCell_(vxnLabel, vxnVal)
+            metricCell_("σ_KF", (s.sigma_kf_sb * 100).toFixed(1) + "%", kfSev),
+            metricCell_(vxnLabel, vxnVal, vxnSev)
           ]
         },
         {
           type: "box",
           layout: "horizontal",
           contents: [
-            metricCell_("Dual-HV", (s.sigma_dual * 100).toFixed(1) + "%"),
-            metricCell_("^IRX 無風險利率", (s.rf_ann * 100).toFixed(2) + "%")
+            metricCell_("Dual-HV", (s.sigma_dual * 100).toFixed(1) + "%", dualSev),
+            metricCell_("^IRX 無風險利率", (s.rf_ann * 100).toFixed(2) + "%", null)
           ]
         }
       ]

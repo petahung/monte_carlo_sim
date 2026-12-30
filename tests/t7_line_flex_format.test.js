@@ -425,3 +425,65 @@ test("T7-8: checkAndNotifyStrategyHealth_ deduplicates via LastHealthNotifiedKey
   assert.equal(sendCalls, 3);
 });
 
+test("T7-10: Volatility severity classifier, 5-segment Flex bar, and pill badges", () => {
+  const { ctx } = loadGasContext();
+
+  // Boundary & regime mapping
+  const cases = [
+    [0.15, "low", "低波", "#2563EB"],
+    [0.20, "normal", "常態", "#16A34A"],
+    [0.299, "normal", "常態", "#16A34A"],
+    [0.30, "elevated", "偏高", "#EA580C"],
+    [0.40, "high", "高波", "#DC2626"],
+    [0.55, "extreme", "極端", "#991B1B"],
+    [0.80, "extreme", "極端", "#991B1B"],
+  ];
+  for (const [sigma, key, label, barColor] of cases) {
+    const sev = ctx.classifyVolSeverity_(sigma);
+    assert.ok(sev, `Expected severity for ${sigma}`);
+    assert.equal(sev.key, key);
+    assert.equal(sev.label, label);
+    assert.equal(sev.bar, barColor);
+  }
+
+  // Invalid / missing sigma
+  assert.equal(ctx.classifyVolSeverity_(null), null);
+  assert.equal(ctx.classifyVolSeverity_(NaN), null);
+  assert.equal(ctx.classifyVolSeverity_(-0.1), null);
+  assert.equal(ctx.buildVolSeverityStrip_(NaN, "σ_KF"), null);
+
+  // Full daily overview Flex & text include severity strip and badges
+  const params = {
+    shortDate: "2026-12-30",
+    weekdayShort: "週三",
+    betas: [{ account: "Acct1", beta: 0.900 }],
+    marketCtx: {
+      signal: {
+        date: "2026-12-29",
+        sigma_kf_sb: 0.35,
+        sigma_dual: 0.25,
+        rf_ann: 0.04,
+        vxn: 0.42,
+        vxn_date: "2026-12-29",
+      },
+      targets: { rate_kelly_kf: 0.50 },
+      stale: false,
+    },
+    vxnWarn: "",
+    staleCalendarDays: 5,
+  };
+  const flex = ctx.buildDailyOverviewFlex_(params);
+  assertValidFlexMessage(flex);
+  const serialized = JSON.stringify(flex);
+  assert.ok(serialized.includes("波動嚴重度（σ_KF）"));
+  assert.ok(serialized.includes("▲ 偏高"));
+  assert.ok(serialized.includes("常態"));
+  assert.ok(serialized.includes("高波"));
+  assert.ok(serialized.includes("#EA580C"));
+
+  const text = ctx.buildDailyOverviewText_(params);
+  assert.ok(text.includes("波動等級：偏高（σ_KF 35.0%）"));
+  assert.ok(text.includes("VXN 42.0% [高波]"));
+});
+
+
