@@ -123,12 +123,14 @@ def smooth_multiplier(z_val: float, mode: str, m_min: float, alpha: float) -> fl
 
 
 def assert_strict_causality(D: Dataset) -> None:
-    """Verify perturbing last 30 days to +-20% leaves prior z_t bit-for-bit identical."""
+    """Verify perturbing last 30 days of ndx_r and rf_d leaves prior z_t bit-for-bit identical."""
     z_orig = compute_trend_z_causal(D.ndx_r, D.rf_d)
     r_pert = list(D.ndx_r)
+    rf_pert = list(D.rf_d)
     for i in range(D.n - 30, D.n):
         r_pert[i] = 0.20 if i % 2 == 0 else -0.20
-    z_pert = compute_trend_z_causal(r_pert, D.rf_d)
+        rf_pert[i] = 0.001 if i % 2 == 0 else 0.0
+    z_pert = compute_trend_z_causal(r_pert, rf_pert)
     max_diff = max(abs(z_orig[i] - z_pert[i]) for i in range(D.n - 30))
     assert max_diff == 0.0, f"Causality violation! max_diff={max_diff}"
 
@@ -222,8 +224,7 @@ def _eval_one_inpath_batch(args: Tuple[int, int]) -> Dict[str, Any]:
         r1 = [r1_all[j] for j in idxs]
         r2 = [r2_all[j] for j in idxs]
         rfd = [rfd_all[j] for j in idxs]
-        rfa = [rfa_all[j] for j in idxs]
-        rfa_lag = [rfa[0]] + rfa[:-1]
+        rfa = [rfa_all[j] for j in idxs]  # already t-1 lagged (D.rf_ann_lag)
 
         # 1) Strict in-path KF-Smooth↑
         kf_sig = [0.22] * L
@@ -286,7 +287,7 @@ def _eval_one_inpath_batch(args: Tuple[int, int]) -> Dict[str, Any]:
             for t in range(eval_days):
                 i = warmup + t
                 if base_kind == "rk":
-                    bw = rk_target(sig_arr[i], rfa_lag[i], k=0.50 * k_scale)
+                    bw = rk_target(sig_arr[i], rfa[i], k=0.50 * k_scale)
                 else:
                     bw = lo_target(sig_arr[i], vol_tgt=0.20 * k_scale, l_max=1.20)
                 mult = 1.0 if mode == "none" else smooth_multiplier(z_trend[i], mode, m_min, alpha)
@@ -521,13 +522,16 @@ def main() -> None:
         )
 
     # ── Part 3: Cross-Market 10 Global Indices Zero-Tuning OOS (post-6y = 1512d) ──
-    print("\n### 3. Cross-Market 10 Global Indices Zero-Tuning OOS (Post-6Y Warmup, Frozen m=0.5, a=1.0)")
-    print("| Market | C1 Sh/MDD/TO | C1xBear Sh/MDD/TO | C1xSym Sh/MDD/TO | C2 Sh/MDD/TO | C2xBear Sh/MDD/TO |")
-    print("|:-------|:------------:|:-----------------:|:----------------:|:------------:|:-----------------:|")
-    win_c1_bear_5 = 0
-    win_c1_sym_5 = 0
-    win_c2_bear_5 = 0
-    win_c1_bear_20 = 0
+    print("\n### 3. Cross-Market 10 Global Indices Zero-Tuning OOS (Post-6Y Warmup, Frozen m=0.5, a=1.0, 5bp / 20bp)")
+    print("| Market | C1 Sh(5/20)/MDD/TO | C1xBear Sh(5/20)/MDD/TO | C1xSym Sh(5/20)/MDD/TO | C2 Sh(5/20)/MDD/TO | C2xBear Sh(5/20)/MDD/TO |")
+    print("|:-------|:------------------:|:-----------------------:|:----------------------:|:------------------:|:-----------------------:|")
+    win_c1_bear_5 = win_c1_bear_20 = 0
+    win_c1_sym_5 = win_c1_sym_20 = 0
+    win_c2_bear_5 = win_c2_bear_20 = 0
+    win_c2_vs_sym_5 = win_c2_vs_sym_20 = 0
+    c2_tos: List[float] = []
+    sym_tos: List[float] = []
+
     for mkt in MARKETS:
         path = os.path.join(DATA_DIR, mkt["file"])
         Dm = load_cross_market_dataset(path)
@@ -537,14 +541,17 @@ def main() -> None:
         kf_m = compute_kf_custom(Dm, mode="standard")["sig"]
         z_m = compute_trend_z_causal(Dm.ndx_r, Dm.rf_d)
 
-        r_c1 = simulate_etf(Dm, build_trend_targets(Dm, kf_m, z_m, "rk", "none"), start_idx=si, cost_bps=5.0)
-        r_c1_20 = simulate_etf(Dm, build_trend_targets(Dm, kf_m, z_m, "rk", "none"), start_idx=si, cost_bps=20.0)
-        r_cb = simulate_etf(Dm, build_trend_targets(Dm, kf_m, z_m, "rk", "bear", 0.5, 1.0), start_idx=si, cost_bps=5.0)
-        r_cb_20 = simulate_etf(Dm, build_trend_targets(Dm, kf_m, z_m, "rk", "bear", 0.5, 1.0), start_idx=si, cost_bps=20.0)
-        r_cs = simulate_etf(Dm, build_trend_targets(Dm, kf_m, z_m, "rk", "sym", 0.5, 1.0), start_idx=si, cost_bps=5.0)
+        t_c1 = build_trend_targets(Dm, kf_m, z_m, "rk", "none")
+        t_cb = build_trend_targets(Dm, kf_m, z_m, "rk", "bear", 0.5, 1.0)
+        t_cs = build_trend_targets(Dm, kf_m, z_m, "rk", "sym", 0.5, 1.0)
+        t_c2 = build_trend_targets(Dm, Dm.sigma_dual_lag, z_m, "lo", "none")
+        t_c2b = build_trend_targets(Dm, Dm.sigma_dual_lag, z_m, "lo", "bear", 0.5, 1.0)
 
-        r_c2 = simulate_etf(Dm, build_trend_targets(Dm, Dm.sigma_dual_lag, z_m, "lo", "none"), start_idx=si, cost_bps=5.0)
-        r_c2b = simulate_etf(Dm, build_trend_targets(Dm, Dm.sigma_dual_lag, z_m, "lo", "bear", 0.5, 1.0), start_idx=si, cost_bps=5.0)
+        r_c1, r_c1_20 = simulate_etf(Dm, t_c1, start_idx=si, cost_bps=5.0), simulate_etf(Dm, t_c1, start_idx=si, cost_bps=20.0)
+        r_cb, r_cb_20 = simulate_etf(Dm, t_cb, start_idx=si, cost_bps=5.0), simulate_etf(Dm, t_cb, start_idx=si, cost_bps=20.0)
+        r_cs, r_cs_20 = simulate_etf(Dm, t_cs, start_idx=si, cost_bps=5.0), simulate_etf(Dm, t_cs, start_idx=si, cost_bps=20.0)
+        r_c2, r_c2_20 = simulate_etf(Dm, t_c2, start_idx=si, cost_bps=5.0), simulate_etf(Dm, t_c2, start_idx=si, cost_bps=20.0)
+        r_c2b, r_c2b_20 = simulate_etf(Dm, t_c2b, start_idx=si, cost_bps=5.0), simulate_etf(Dm, t_c2b, start_idx=si, cost_bps=20.0)
 
         if r_cb["sharpe"] > r_c1["sharpe"]:
             win_c1_bear_5 += 1
@@ -552,21 +559,38 @@ def main() -> None:
             win_c1_bear_20 += 1
         if r_cs["sharpe"] > r_c1["sharpe"]:
             win_c1_sym_5 += 1
+        if r_cs_20["sharpe"] > r_c1_20["sharpe"]:
+            win_c1_sym_20 += 1
         if r_c2b["sharpe"] > r_c2["sharpe"]:
             win_c2_bear_5 += 1
+        if r_c2b_20["sharpe"] > r_c2_20["sharpe"]:
+            win_c2_bear_20 += 1
+        if r_c2["sharpe"] > r_cs["sharpe"]:
+            win_c2_vs_sym_5 += 1
+        if r_c2_20["sharpe"] > r_cs_20["sharpe"]:
+            win_c2_vs_sym_20 += 1
+
+        c2_tos.append(r_c2["turnover"] * 100.0)
+        sym_tos.append(r_cs["turnover"] * 100.0)
 
         print(
             f"| {mkt['name']:<11} "
-            f"| {r_c1['sharpe']:.3f}/{r_c1['mdd']*100:5.1f}%/{r_c1['turnover']*100:3.0f}% "
-            f"| {r_cb['sharpe']:.3f}/{r_cb['mdd']*100:5.1f}%/{r_cb['turnover']*100:3.0f}% "
-            f"| {r_cs['sharpe']:.3f}/{r_cs['mdd']*100:5.1f}%/{r_cs['turnover']*100:3.0f}% "
-            f"| {r_c2['sharpe']:.3f}/{r_c2['mdd']*100:5.1f}%/{r_c2['turnover']*100:3.0f}% "
-            f"| {r_c2b['sharpe']:.3f}/{r_c2b['mdd']*100:5.1f}%/{r_c2b['turnover']*100:3.0f}% |"
+            f"| {r_c1['sharpe']:.3f}/{r_c1_20['sharpe']:.3f}/{r_c1['mdd']*100:5.1f}%/{r_c1['turnover']*100:3.0f}% "
+            f"| {r_cb['sharpe']:.3f}/{r_cb_20['sharpe']:.3f}/{r_cb['mdd']*100:5.1f}%/{r_cb['turnover']*100:3.0f}% "
+            f"| {r_cs['sharpe']:.3f}/{r_cs_20['sharpe']:.3f}/{r_cs['mdd']*100:5.1f}%/{r_cs['turnover']*100:3.0f}% "
+            f"| {r_c2['sharpe']:.3f}/{r_c2_20['sharpe']:.3f}/{r_c2['mdd']*100:5.1f}%/{r_c2['turnover']*100:3.0f}% "
+            f"| {r_c2b['sharpe']:.3f}/{r_c2b_20['sharpe']:.3f}/{r_c2b['mdd']*100:5.1f}%/{r_c2b['turnover']*100:3.0f}% |"
         )
 
     print(
-        f"\nCross-Market Sharpe Wins (5bp): C1xBear {win_c1_bear_5}/10 (20bp: {win_c1_bear_20}/10) | "
-        f"C1xSym {win_c1_sym_5}/10 | C2xBear {win_c2_bear_5}/10"
+        f"\nCross-Market Sharpe Wins (5bp / 20bp): "
+        f"C1xBear {win_c1_bear_5}/10 ({win_c1_bear_20}/10) | "
+        f"C1xSym {win_c1_sym_5}/10 ({win_c1_sym_20}/10) | "
+        f"C2xBear {win_c2_bear_5}/10 ({win_c2_bear_20}/10)"
+    )
+    print(
+        f"C2 (Lo Dual) vs C1xSym Sharpe Wins: {win_c2_vs_sym_5}/10 (5bp) / {win_c2_vs_sym_20}/10 (20bp) | "
+        f"TO range: C2 {min(c2_tos):.0f}%-{max(c2_tos):.0f}% vs C1xSym {min(sym_tos):.0f}%-{max(sym_tos):.0f}%"
     )
     print(f"Elapsed: {time.time() - t0:.1f}s")
 

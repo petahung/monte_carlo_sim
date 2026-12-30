@@ -154,7 +154,7 @@
 - **OHLC 區間波動率估計器（Garman-Klass / Yang-Zhang，2026-12-28 登錄）**：以每日 `OHLC` 取代純收盤 `HV10` 作為 `1D KF` 觀測輸入（`2026-12-29` 查核確認 `data/ndx_leveraged.csv` 目前僅含收盤價，須先補齊並驗證 `1986–2000` 區間 `Open/High/Low` 完整度）。**升版門檻**：嚴格 `t-1` 因果、`Forward-21d QLIKE < 0.295`、`5/20 bps` 同 β 配對 MC（權威基準為 `200p` Strict In-Path 重算）全面勝過 `1D KF-Smooth↑`，且年化換手 `< 250%`。**推翻條件**：`QLIKE ≥ 0.295`、`TO ≥ 250%`，或 `20 bps` In-Path Sharpe 勝率 `≤ 50%`。
 
 ### 5.2 Closed / Shelved Items（已結案或擱置）
-- **連續平滑趨勢乘數疊加（Continuous Smooth Trend × Vol Control）**：**Closed（已驗證並淘汰，2026-12-29）** — `experiments/smooth_trend_verify.py` 確認 `0/18` 高原點於 NDX 同 β 勝過 `C1`（`200p` Strict In-Path MC Sharpe 勝率僅 `18.5%–24.0%`）；跨市場 `C1×Sym` 勝出主因係抵銷 `μ=16%` 過度槓桿，無 `μ` 之 `S3a Lo Dual` 仍於 `7/10` 市場以不到一半換手領先；詳見 `LESSONS_LEARNED.md §4`。
+- **連續平滑趨勢乘數疊加（Continuous Smooth Trend × Vol Control）**：**Closed（已驗證並淘汰，2026-12-29）** — `experiments/smooth_trend_verify.py` 確認 `0/18` 高原點於 NDX 同 β 勝過 `C1`（`200p` Strict In-Path MC Sharpe 勝率僅 `15.5%–24.0%`）；跨市場 `C1×Sym` 勝出主因係抵銷 `μ=16%` 過度槓桿，無 `μ` 之 `S3a Lo Dual` 仍於 `7/10`（`20bp`: `8/10`）市場以不到一半換手領先；詳見 `LESSONS_LEARNED.md §4`。
 - **`E1a / E1b`（Asymmetric AGC）**：**Closed（不再重啟）** — `E3` 三個 plateau 點已全數淘汰（PR #77），`LESSONS_LEARNED.md §4`。
 - **`E2a / E2b`（2-State IMM）**：**Closed（已驗證並淘汰，PR #95）** — `experiments/e2_imm_verify.py` 確認 `E2a` 劣化 QLIKE、`E2b` 推升 TO 至 `315%–358%` 並於 `20 bps` 反轉；詳見 `LESSONS_LEARNED.md §4`。
 - **`O3`（Proportional Spider-Web / Drift / 3×）**：**Closed（附錄對照組，PR #102/#103）** — 純價格逆勢無熔斷網格家族 MDD `-91.8%~-99.5%`，永久保留作為反面教材。
