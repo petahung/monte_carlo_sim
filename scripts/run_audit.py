@@ -223,6 +223,8 @@ def build_prompt(diff: str, blockers: list[str], warnings: list[str]) -> str:
    - `syncPortfolioFromDrive_()` 是否具備 `FILE_ID` 去重與解析失敗防覆寫機制
 7. **[COMPLIANCE_BOUNDARY] 法遵與公開邊界**：公開端（GitHub Pages）是否混入個人持倉或付費／廣告牆訊號邏輯，破壞 GitHub(公開) / GAS(私有) 邊界？
 8. **[OPSEC_PRIVACY] 個人財務資料去識別化與禁重印紅線**：程式碼、測試檔（`tests/`）、範例或文件中是否出現疑似真實的個人姓名／帳戶名、持倉標的代號、精確股數、金額或現金零頭差？
+   - **豁免（避免誤報）**：公開模擬器的通用整數預設值（如 `1000000`、`100000`、`10000`、`1000` 等整百／整千／整萬佔位本金）、公開市場基準指數／ETF 討論（如回測設定中的 `NDX`、`QLD`、`TQQQ`、`SPY`）、以及明顯匿名合成佔位符（如 `Acct1`、`Acct2`、`Acct3`、`ETF2X`、`BOND1`、`U_TEST`），**不屬違規，不得誤判為 `FAIL`**。
+   - **攔截條件**：僅針對疑似真實的精確／非整數持倉數值（如具體零頭股數、金額、現金零頭差）、真實個人姓名／家庭稱謂、Email、LINE User ID、試算表／資料夾 ID 等判定違規。
    - **只要發現疑似真實私人財務資料，結論一律必須判為 `FAIL`（列入 Blockers）**，不得僅列為 Suggestion。
    - **嚴禁在公開核察報告中重印或引用任何疑似真實的原始代號、股數、金額、Email 或 User ID**；舉證時**僅可標註檔案路徑與行號**（例如「`tests/foo.test.js:120–135` 疑似含真實持倉數值，已略去原值」）。
 
