@@ -1828,6 +1828,11 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     curValMap[a.currency] += a.initShares * a.priceNtd;
   }
   const currencies = Object.keys(curPoolsMap).sort((a, b) => curValMap[b] - curValMap[a]);
+  const availCashByCur = {};
+  for (let i = 0; i < currencies.length; i++) {
+    const cur = currencies[i];
+    availCashByCur[cur] = Math.max(0, cashByCur[cur] || 0);
+  }
 
   let remExp = deltaExpTarget;
 
@@ -1852,7 +1857,7 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     });
   };
 
-  const executeSwap = (sellTier, buyTier) => {
+  const executeSwap = (cur, sellTier, buyTier) => {
     if (Math.abs(remExp) < epsExp) return;
     const sellers = weightList(sellTier, true);
     const buyers = weightList(buyTier, false);
@@ -1892,20 +1897,25 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     }
     if (actualSoldNtd <= 0) return;
 
+    // Floor buy leg to lotSize so a self-financing swap NEVER spends more than actualSoldNtd
+    let actualBoughtNtd = 0;
     for (let i = 0; i < buyers.length; i++) {
       const a = buyers[i].asset;
-      const sh = roundToLot_((actualSoldNtd * buyers[i].w) / a.priceNtd, a.lotSize);
+      const sh = floorToLot_((actualSoldNtd * buyers[i].w) / a.priceNtd, a.lotSize);
       if (sh > 0) {
         a.remShares += sh;
         a.deltaShares += sh;
-        actualExpDelta += sh * a.priceNtd * a.beta;
+        const amt = sh * a.priceNtd;
+        actualBoughtNtd += amt;
+        actualExpDelta += amt * a.beta;
       }
     }
+    availCashByCur[cur] = (availCashByCur[cur] || 0) + (actualSoldNtd - actualBoughtNtd);
 
     remExp -= actualExpDelta;
   };
 
-  const executeCashLeg = (tier) => {
+  const executeCashLeg = (cur, tier) => {
     if (Math.abs(remExp) < epsExp) return;
     const active = tier.filter(a => a.beta > 0.05);
     if (!active.length) return;
@@ -1921,6 +1931,7 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
       }
       if (betaAvg <= 1e-6) return;
       const sellVal = Math.min(Math.abs(remExp) / betaAvg, totalVal);
+      let actualSoldNtd = 0;
       let actualExpDelta = 0;
       for (let i = 0; i < sellers.length; i++) {
         const a = sellers[i].asset;
@@ -1929,34 +1940,44 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
         if (sh > 0) {
           a.remShares -= sh;
           a.deltaShares -= sh;
-          actualExpDelta -= sh * a.priceNtd * a.beta;
+          const amt = sh * a.priceNtd;
+          actualSoldNtd += amt;
+          actualExpDelta -= amt * a.beta;
         }
       }
+      availCashByCur[cur] = (availCashByCur[cur] || 0) + actualSoldNtd;
       remExp -= actualExpDelta;
     } else {
+      const curCash = Math.max(0, availCashByCur[cur] || 0);
+      if (curCash <= 0) return;
       const buyers = weightList(active, false);
       if (!buyers.length) return;
       let betaAvg = 0;
       for (let i = 0; i < buyers.length; i++) betaAvg += buyers[i].w * buyers[i].asset.beta;
       if (betaAvg <= 1e-6) return;
-      const buyVal = remExp / betaAvg;
+      const buyVal = Math.min(remExp / betaAvg, curCash);
+      let actualBoughtNtd = 0;
       let actualExpDelta = 0;
       for (let i = 0; i < buyers.length; i++) {
         const a = buyers[i].asset;
-        const sh = roundToLot_((buyVal * buyers[i].w) / a.priceNtd, a.lotSize);
+        const sh = floorToLot_((buyVal * buyers[i].w) / a.priceNtd, a.lotSize);
         if (sh > 0) {
           a.remShares += sh;
           a.deltaShares += sh;
-          actualExpDelta += sh * a.priceNtd * a.beta;
+          const amt = sh * a.priceNtd;
+          actualBoughtNtd += amt;
+          actualExpDelta += amt * a.beta;
         }
       }
+      availCashByCur[cur] = Math.max(0, curCash - actualBoughtNtd);
       remExp -= actualExpDelta;
     }
   };
 
   for (let c = 0; c < currencies.length; c++) {
     if (Math.abs(remExp) < epsExp) break;
-    const cPool = curPoolsMap[currencies[c]];
+    const cur = currencies[c];
+    const cPool = curPoolsMap[cur];
     const levTier  = cPool.filter(a => a.beta > 1.2);
     const coreTier = cPool.filter(a => a.beta >= 0.8 && a.beta <= 1.2);
     const defTier  = cPool.filter(a => a.beta >= 0 && a.beta < 0.8);
@@ -1967,24 +1988,66 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
       // P0 Guardrail: NEVER sell 2x/3x (levTier) to buy 1x (coreTier).
       // Reduce Beta: Lev -> Defensive (if any) or Cash; Core -> Defensive or Cash.
       if (defBuyTargets.length) {
-        executeSwap(levTier, defBuyTargets);
-        executeSwap(coreTier, defBuyTargets);
+        executeSwap(cur, levTier, defBuyTargets);
+        executeSwap(cur, coreTier, defBuyTargets);
       }
-      executeCashLeg(levTier);
-      executeCashLeg(coreTier);
-      executeCashLeg(defTier);
+      executeCashLeg(cur, levTier);
+      executeCashLeg(cur, coreTier);
+      executeCashLeg(cur, defTier);
     } else {
       // Increase Beta within same currency pool
       if (targetBeta <= 1.0 && coreTier.length) {
-        executeSwap(defTier, coreTier);
-        executeCashLeg(coreTier);
+        executeSwap(cur, defTier, coreTier);
+        executeCashLeg(cur, coreTier);
       }
-      executeSwap(coreTier, levTier);
-      executeSwap(defTier, levTier);
-      executeSwap(defTier, coreTier);
-      executeCashLeg(levTier);
-      executeCashLeg(coreTier);
-      executeCashLeg(defTier);
+      executeSwap(cur, coreTier, levTier);
+      executeSwap(cur, defTier, levTier);
+      executeSwap(cur, defTier, coreTier);
+      executeCashLeg(cur, levTier);
+      executeCashLeg(cur, coreTier);
+      executeCashLeg(cur, defTier);
+    }
+  }
+
+  // Apply minTradeNtd filter on effective share deltas
+  const effDeltas = pool.map(a => {
+    if (a.deltaShares === 0) return 0;
+    const amtNtd = Math.abs(a.deltaShares) * a.priceNtd;
+    return (minTradeNtd > 0 && amtNtd < minTradeNtd) ? 0 : a.deltaShares;
+  });
+
+  // Hard no-deficit invariant guard per currency (covers post-minTradeNtd asymmetry & rounding)
+  for (let c = 0; c < currencies.length; c++) {
+    const cur = currencies[c];
+    const availCur = Math.max(0, cashByCur[cur] || 0);
+    let netCash = 0;
+    const buyIdxs = [];
+    for (let i = 0; i < pool.length; i++) {
+      if (pool[i].currency !== cur || effDeltas[i] === 0) continue;
+      netCash -= effDeltas[i] * pool[i].priceNtd;
+      if (effDeltas[i] > 0) buyIdxs.push(i);
+    }
+    while (netCash < -availCur - 1e-6 && buyIdxs.length) {
+      let bestPos = -1;
+      let bestAmt = -1;
+      for (let j = 0; j < buyIdxs.length; j++) {
+        const idx = buyIdxs[j];
+        if (effDeltas[idx] <= 0) continue;
+        const amt = effDeltas[idx] * pool[idx].priceNtd;
+        if (amt > bestAmt) {
+          bestAmt = amt;
+          bestPos = idx;
+        }
+      }
+      if (bestPos < 0) break;
+      const a = pool[bestPos];
+      const step = Math.min(effDeltas[bestPos], a.lotSize);
+      effDeltas[bestPos] -= step;
+      netCash += step * a.priceNtd;
+      if (minTradeNtd > 0 && effDeltas[bestPos] > 0 && effDeltas[bestPos] * a.priceNtd < minTradeNtd) {
+        netCash += effDeltas[bestPos] * a.priceNtd;
+        effDeltas[bestPos] = 0;
+      }
     }
   }
 
@@ -1994,11 +2057,11 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
   const trades = [];
   for (let i = 0; i < pool.length; i++) {
     const a = pool[i];
-    if (a.deltaShares === 0) continue;
-    const amtNtd = Math.abs(a.deltaShares) * a.priceNtd;
-    if (minTradeNtd > 0 && amtNtd < minTradeNtd) continue;
+    const dSh = effDeltas[i];
+    if (dSh === 0) continue;
+    const amtNtd = Math.abs(dSh) * a.priceNtd;
 
-    const signedAmtNtd = a.deltaShares * a.priceNtd;
+    const signedAmtNtd = dSh * a.priceNtd;
     totalActualExpDelta += signedAmtNtd * a.beta;
     cashDeltaNtd -= signedAmtNtd;
     cashDeltaByCurrency[a.currency] = (cashDeltaByCurrency[a.currency] || 0) - signedAmtNtd;
@@ -2006,8 +2069,8 @@ function computeRebalanceTradePlan_(snapshot, targetBeta, opts) {
     trades.push({
       symbol: a.symbol,
       name: a.name,
-      action: a.deltaShares > 0 ? "買入" : "賣出",
-      shares: Math.abs(a.deltaShares),
+      action: dSh > 0 ? "買入" : "賣出",
+      shares: Math.abs(dSh),
       currency: a.currency,
       priceOrig: a.priceOrig,
       priceNtd: a.priceNtd,
