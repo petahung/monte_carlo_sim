@@ -143,9 +143,26 @@ tr:hover td{background:var(--bg-hover)}
 
 /* Comparison tags */
 .ctag{display:inline-flex;align-items:center;gap:5px;background:var(--bg-btn);border:1px solid var(--border-mid);border-radius:4px;padding:3px 8px;font-size:0.75rem;color:var(--text-dim);margin:2px}
-.ctag button{background:none;border:none;color:#6b7280;cursor:pointer;font-size:10px;line-height:1;padding:0}
+.ctag button{background:none;border:none;color:#6b7280;cursor:pointer;font-size:10px;line-height:1;padding:0 2px}
 .ctag button:hover{color:#f87171}
+.ctag-clickable{cursor:pointer;transition:border-color .15s,background .15s,color .15s,box-shadow .15s}
+.ctag-clickable:hover{border-color:var(--accent);background:var(--tab-act-bg);color:var(--text-bright)}
+.ctag-editing{border-color:var(--accent);background:var(--tab-act-bg);color:var(--accent-text);box-shadow:0 0 0 1px var(--accent)}
+.ctag-ico{font-size:0.72rem;opacity:0.7;line-height:1}
+.ctag-clickable:hover .ctag-ico,.ctag-editing .ctag-ico{opacity:1;color:var(--accent-title)}
 .ctags-wrap{min-height:28px;margin-bottom:8px}
+
+/* Edit comparison strategy banner inside sidebar */
+.edit-comp-banner{position:sticky;top:0;z-index:15;background:var(--tab-act-bg);border:1px solid var(--accent);border-radius:8px;padding:9px 10px;margin-bottom:8px;box-shadow:0 4px 14px rgba(0,0,0,0.32)}
+.ecb-top{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:3px}
+.ecb-title{font-size:0.72rem;font-weight:700;color:var(--accent-title);letter-spacing:.03em}
+.ecb-close{background:none;border:none;color:var(--text-dim);cursor:pointer;font-size:0.82rem;line-height:1;padding:2px 4px;border-radius:4px}
+.ecb-close:hover{background:var(--bg-btn-hover);color:var(--text-bright)}
+.ecb-name{font-size:0.76rem;font-weight:600;color:var(--text-bright);line-height:1.35;word-break:break-word;margin-bottom:3px}
+.ecb-hint{font-size:0.69rem;color:var(--text-dim);line-height:1.35;margin-bottom:7px}
+.ecb-actions{display:flex;gap:6px;align-items:center}
+@keyframes panel-focus-pulse{0%,100%{box-shadow:0 0 0 0 rgba(59,130,246,0)}45%{box-shadow:0 0 0 2px var(--accent)}}
+.panel-focus-pulse{animation:panel-focus-pulse .75s ease 2}
 
 /* Progress */
 .prog{background:var(--border);border-radius:3px;height:4px;overflow:hidden;margin:6px 0}
@@ -322,6 +339,20 @@ tr:hover td{background:var(--bg-hover)}
 <div class="body">
 <!-- ═══════════════════ SIDEBAR ═══════════════════ -->
 <div class="sidebar">
+
+  <!-- Comparison strategy edit banner -->
+  <div class="edit-comp-banner hidden" id="edit-comp-banner">
+    <div class="ecb-top">
+      <span class="ecb-title">⚙ 調整比較策略參數</span>
+      <button type="button" class="ecb-close" onclick="dismissEditCompBanner(true)" title="關閉">✕</button>
+    </div>
+    <div class="ecb-name" id="ecb-name"></div>
+    <div class="ecb-hint">修改下方設定後，點擊「＋ 加入比較」即可新增對比組</div>
+    <div class="ecb-actions">
+      <button type="button" class="btn btn-primary" style="flex:1;padding:5px 10px;font-size:0.76rem" onclick="addComp()">＋ 加入比較</button>
+      <button type="button" class="btn-sm" style="padding:5px 8px;font-size:0.74rem" onclick="updateEditingComp()" title="以目前設定直接覆蓋原本的比較項目">覆蓋原項</button>
+    </div>
+  </div>
 
   <!-- Date range filter -->
   <div class="panel" id="date-panel" style="display:none">
@@ -735,6 +766,7 @@ tr:hover td{background:var(--bg-hover)}
         <button class="btn-sm btn-danger" onclick="clearComps()">清除全部</button>
       </div>
     </div>
+    <div class="note" style="margin:-2px 0 6px;color:var(--text-muted)">💡 點擊任一策略可帶出設定面板調整參數，修改後再加入比較</div>
     <div class="ctags-wrap" id="ctags"></div>
     <div id="comp-run-wrap" class="hidden" style="margin-bottom:10px">
       <button class="btn btn-primary" id="comp-run-btn" onclick="doCompRun()">▶ 執行所有比較</button>
@@ -2591,7 +2623,7 @@ f*：最優下注比例　b：賠率　p：勝率　q = 1−p</div>
 
 <script>
 'use strict';
-Chart.register(ChartZoom);
+if (typeof Chart !== 'undefined' && typeof ChartZoom !== 'undefined') Chart.register(ChartZoom);
 
 // ── Theme toggle ─────────────────────────────────────────────
 // Apply theme immediately (before DOM paint) to avoid flash
@@ -3192,6 +3224,10 @@ function toggleSidebar() {
   document.querySelector('.sidebar').classList.toggle('mob-open');
   document.querySelector('.sidebar-overlay').classList.toggle('mob-open');
 }
+function openSidebar() {
+  document.querySelector('.sidebar').classList.add('mob-open');
+  document.querySelector('.sidebar-overlay').classList.add('mob-open');
+}
 function closeSidebar() {
   document.querySelector('.sidebar').classList.remove('mob-open');
   document.querySelector('.sidebar-overlay').classList.remove('mob-open');
@@ -3651,6 +3687,101 @@ function getParams() {
   };
 }
 
+function applyParamsToForm(p) {
+  if (!p) return;
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el != null && v != null) el.value = v; };
+  const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = !!v; };
+  const setSlider = (id, v, txtId, fmt) => {
+    const el = document.getElementById(id);
+    if (!el || v == null || !isFinite(v)) return;
+    el.value = v;
+    const t = document.getElementById(txtId);
+    if (t) t.textContent = fmt(v);
+  };
+
+  // Allocation & cash reinvest
+  const alloc = Array.isArray(p.alloc) ? p.alloc : [1,0,0,0];
+  [0,1,2,3].forEach(i => syncAlloc(i, Math.round((alloc[i] || 0) * 100)));
+  setChk('cash-reinvest', p.cashReinvest);
+
+  // Simulation settings
+  const yrs = p.years ?? 20;
+  setSlider('sim-y', yrs, 'sv-y', x => x + '年');
+  const simNEl = document.getElementById('sim-n');
+  if (simNEl && p.numSims != null) {
+    const strN = String(p.numSims);
+    if ([...simNEl.options].some(o => o.value === strN)) simNEl.value = strN;
+  }
+  setVal('samp', p.sampling || 'block');
+  setVal('block-len', p.blockLen ?? 126);
+  toggleBlockOpts();
+  setVal('init-v', p.initVal ?? 1000000);
+
+  // Rebalancing strategy (pass fromUser=false so custom slider values are preserved)
+  const r = p.rebal || {};
+  setVal('rebal-s', String(r.s ?? 2));
+  showRebalOpts(false);
+  setVal('rebal-int', String(r.interval ?? 252));
+  setSlider('beta-thr', r.betaThr ?? 0.3, 'bv', x => parseFloat(x).toFixed(2));
+  setSlider('gain-pct', Math.round((r.gainPct ?? 0.4) * 100), 'gpv', x => x + '%');
+  setSlider('down-pct', Math.round((r.downPct ?? 0.02) * 100), 'dpv', x => x + '%');
+  const ge = Array.isArray(r.glideEnd) ? r.glideEnd : [1,0,0,0];
+  [0,1,2,3].forEach(i => setVal('ge' + i, Math.round((ge[i] || 0) * 100)));
+  updateGlideBeta();
+
+  // Dynamic volatility / rate parameters
+  setSlider('dyn-mu',   (r.mu ?? 0.16) * 100,             'dyn-mu-v',   x => parseFloat(x).toFixed(1) + '%');
+  setSlider('dyn-k',    r.kellyK ?? 0.50,                 'dyn-k-v',    x => parseFloat(x).toFixed(2));
+  setSlider('dyn-sr',   r.srTarget ?? 0.65,               'dyn-sr-v',   x => parseFloat(x).toFixed(2));
+  setSlider('dyn-sp',   (r.borrowSpread ?? 0.0075) * 100, 'dyn-sp-v',   x => parseFloat(x).toFixed(2) + '%');
+  setSlider('dyn-c',    r.mmC ?? 0.055,                   'dyn-c-v',    x => parseFloat(x).toFixed(3));
+  setSlider('dyn-vt',   Math.round((r.volTarget ?? 0.28) * 100), 'dyn-vt-v', x => x + '%');
+  setSlider('dyn-bm',   r.bearMult ?? 0.50,               'dyn-bm-v',   x => parseFloat(x).toFixed(1) + '×');
+  setSlider('dyn-band', Math.round((r.deadband ?? 0.15) * 100),  'dyn-band-v', x => (x / 100).toFixed(2) + '×');
+  setSlider('dyn-lmax', r.lMax ?? 1.60,                   'dyn-lmax-v', x => parseFloat(x).toFixed(1) + '×');
+
+  // DCA
+  const dca = p.dca || {};
+  const dcaEn = !!dca.en;
+  setChk('dca-en', dcaEn);
+  document.getElementById('dca-opts')?.classList.toggle('hidden', !dcaEn);
+  setVal('dca-amt', (dcaEn || dca.amt > 0) ? dca.amt : 10000);
+  setVal('dca-int', String(dca.int ?? 21));
+
+  // Regular Withdrawal (mutually exclusive with Margin)
+  const wd = p.wd || {};
+  const wdEn = !!wd.en;
+  setChk('wd-en', wdEn);
+  document.getElementById('wd-opts')?.classList.toggle('hidden', !wdEn);
+  setVal('wd-type', wd.type || 'pct');
+  setVal('wd-val', (wdEn || wd.val > 0) ? wd.val : 4);
+  setVal('wd-int', String(wd.int ?? 21));
+  updateWdUI();
+
+  // Margin Loan
+  const mg = p.mg || {};
+  const mgEn = !wdEn && !!mg.en;
+  setChk('mg-en', mgEn);
+  document.getElementById('mg-opts')?.classList.toggle('hidden', !mgEn);
+  setVal('mg-wd', (mgEn || mg.wdAmt > 0) ? mg.wdAmt : 20000);
+  const hasLtv = Array.isArray(mg.ltv) && (mgEn || mg.ltv.some(v => v > 0));
+  [0,1,2,3].forEach(i => setVal('ltv' + i, hasLtv ? Math.round((mg.ltv[i] || 0) * 100) : 60));
+  setVal('ltv-liq', Math.round((mg.liqLtv ?? 0.7) * 100));
+  updateLtvVisibility();
+
+  // Initial Debt
+  const debt = p.initDebt || {};
+  const debtAmt = debt.amount || 0;
+  setVal('init-debt-amt', debtAmt);
+  toggleInitDebt();
+  if (debtAmt > 0) {
+    setChk('init-debt-liq-en', !!debt.liqEn);
+    setVal('init-debt-liq-ltv', Math.round((debt.liqLtv ?? 0.7) * 100));
+    setChk('repay-debt', !!debt.repayDebt);
+    toggleInitDebtLiq();
+  }
+}
+
 function samplingLabel(p) {
   if (p.sampling === 'block')      return `固定區塊 MBB (L=${p.blockLen || 126}d)`;
   if (p.sampling === 'stationary') return `平穩區塊 Stationary (L=${p.blockLen || 126}d)`;
@@ -3667,9 +3798,13 @@ function allocLabel(p) {
 }
 
 function rebalLabel(p) {
-  const { s, interval, betaThr, gainPct, downPct, mu, kellyK, srTarget, mmC, volTarget, bearMult, lMax, deadband } = p.rebal;
+  const { s, interval, betaThr, gainPct, downPct, mu, kellyK, srTarget, borrowSpread, mmC, volTarget, bearMult, lMax, deadband } = p.rebal;
   const intLabel = {21:'月', 63:'季', 126:'半年', 252:'年'}[interval] || interval+'d';
   const dStr = `δ${(deadband ?? 0.15).toFixed(2)}×`;
+  const muPct = (mu ?? 0.16) * 100;
+  const muStr = Math.abs(muPct - Math.round(muPct)) < 1e-4 ? Math.round(muPct).toString() : muPct.toFixed(1);
+  const kStr  = Math.abs((kellyK ?? 0.50) - 0.50) > 1e-4 ? `/k${(kellyK).toFixed(2)}` : '';
+  const spStr = Math.abs((borrowSpread ?? 0.0075) - 0.0075) > 1e-4 ? `/sp${(borrowSpread * 100).toFixed(2)}%` : '';
   return s===1 ? '不再平衡'
     : s===2 ? `固定${intLabel}`
     : s===3 ? `Beta≥${betaThr.toFixed(2)}`
@@ -3677,13 +3812,13 @@ function rebalLabel(p) {
     : s===5 ? `防守↑${Math.round(gainPct*100)}%↓${Math.round(downPct*100)}%`
     : s===6 ? `進取↑${Math.round(gainPct*100)}%↓${Math.round(downPct*100)}%`
     : s===7 ? `滑翔${intLabel}`
-    : s===8 ? `Rate-Kelly Dual(μ${Math.round((mu??0.16)*100)}%/${(lMax??1.6).toFixed(1)}×/${dStr})`
+    : s===8 ? `Rate-Kelly Dual(μ${muStr}%${kStr}${spStr}/${(lMax??1.6).toFixed(1)}×/${dStr})`
     : s===9 ? `Moreira-Muir KF(c${(mmC??0.055).toFixed(3)}/${(lMax??1.6).toFixed(1)}×/${dStr})`
     : s===10 ? `Lo Dual(${Math.round((volTarget??0.28)*100)}%/${(lMax??1.6).toFixed(1)}×/${dStr})`
     : s===11 ? `Lo防禦(${Math.round((volTarget??0.20)*100)}%/${(lMax??1.2).toFixed(1)}×/${dStr})`
     : s===12 ? `MA200×Lo(${Math.round((volTarget??0.28)*100)}%/×${(bearMult??0.5).toFixed(1)}/${dStr})`
-    : s===13 ? `Rate-Kelly KF同β(μ${Math.round((mu??0.16)*100)}%/${(lMax??1.6).toFixed(1)}×/${dStr})`
-    : s===14 ? `Rate-Lo防禦(SR${(srTarget??0.65).toFixed(2)}/${(lMax??1.6).toFixed(1)}×/${dStr})`
+    : s===13 ? `Rate-Kelly KF(μ${muStr}%${kStr}${spStr}/${(lMax??1.6).toFixed(1)}×/${dStr})`
+    : s===14 ? `Rate-Lo防禦(SR${(srTarget??0.65).toFixed(2)}${spStr}/${(lMax??1.6).toFixed(1)}×/${dStr})`
     : `S${s}`;
 }
 
@@ -5761,17 +5896,10 @@ function drawBetaChart(res) {
 //   COMPARISON
 // ╚══════════════════════════════════════════════════════════════╝
 let comps = [];
+let _editingCompId = null;
+let _compUid = 0;
 
-function addComp() {
-  const p = getParams();
-  const sum = p.alloc.reduce((a,b)=>a+b,0);
-  if (p.rebal.s < 8 && Math.abs(sum-1)>0.01) { alert('配置合計必須為 100%'); return; }
-  const id = Date.now();
-  p._id = id;
-  p._label = paramKey(p);
-  comps.push(p);
-  renderCompTags();
-  // Flash the 比較分析 tab to signal success
+function _flashCmpTab() {
   const cmpTab = [...document.querySelectorAll('.tab')].find(t => t.textContent.trim() === '比較分析');
   if (cmpTab) {
     cmpTab.classList.remove('tab-added');
@@ -5779,6 +5907,87 @@ function addComp() {
     cmpTab.classList.add('tab-added');
     cmpTab.addEventListener('animationend', () => cmpTab.classList.remove('tab-added'), { once: true });
   }
+}
+
+function dismissEditCompBanner(alsoCloseMobile) {
+  _editingCompId = null;
+  document.getElementById('edit-comp-banner')?.classList.add('hidden');
+  renderCompTags();
+  if (alsoCloseMobile) closeSidebar();
+}
+
+function loadCompToSettings(id) {
+  const p = comps.find(x => x._id === id);
+  if (!p) return;
+  _editingCompId = id;
+  applyParamsToForm(p);
+
+  const banner = document.getElementById('edit-comp-banner');
+  const nameEl = document.getElementById('ecb-name');
+  if (nameEl) nameEl.textContent = p._label;
+  if (banner) banner.classList.remove('hidden');
+
+  renderCompTags();
+  openSidebar();
+
+  requestAnimationFrame(() => {
+    const sidebar = document.querySelector('.sidebar');
+    if (!sidebar) return;
+    const isDyn = p.rebal && p.rebal.s >= 8;
+    const targetPanel = isDyn
+      ? document.getElementById('rebal-s')?.closest('.panel')
+      : document.getElementById('a0')?.closest('.panel');
+    if (isDyn && targetPanel) {
+      const bannerH = banner ? banner.offsetHeight + 20 : 0;
+      sidebar.scrollTo({ top: Math.max(0, targetPanel.offsetTop - bannerH), behavior: 'smooth' });
+    } else {
+      sidebar.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (targetPanel) {
+      targetPanel.classList.remove('panel-focus-pulse');
+      void targetPanel.offsetWidth;
+      targetPanel.classList.add('panel-focus-pulse');
+      targetPanel.addEventListener('animationend', () => targetPanel.classList.remove('panel-focus-pulse'), { once: true });
+    }
+  });
+}
+
+function updateEditingComp() {
+  if (_editingCompId == null) { addComp(); return; }
+  const idx = comps.findIndex(x => x._id === _editingCompId);
+  if (idx < 0) { addComp(); return; }
+  const p = getParams();
+  const sum = p.alloc.reduce((a,b)=>a+b,0);
+  if (p.rebal.s < 8 && Math.abs(sum-1)>0.01) { alert('配置合計必須為 100%'); return; }
+  p._id = _editingCompId;
+  p._label = paramKey(p);
+  comps[idx] = p;
+  _editingCompId = null;
+  document.getElementById('edit-comp-banner')?.classList.add('hidden');
+  renderCompTags();
+  closeSidebar();
+  _flashCmpTab();
+  document.querySelector('.main')?.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function addComp() {
+  const p = getParams();
+  const sum = p.alloc.reduce((a,b)=>a+b,0);
+  if (p.rebal.s < 8 && Math.abs(sum-1)>0.01) { alert('配置合計必須為 100%'); return; }
+  const wasEditing = _editingCompId != null;
+  const id = Date.now() * 1000 + (++_compUid % 1000);
+  p._id = id;
+  p._label = paramKey(p);
+  comps.push(p);
+  if (wasEditing) {
+    _editingCompId = null;
+    document.getElementById('edit-comp-banner')?.classList.add('hidden');
+  }
+  renderCompTags();
+  if (wasEditing || document.getElementById('tab-cmp')?.classList.contains('act')) {
+    closeSidebar();
+  }
+  _flashCmpTab();
   document.querySelector('.main')?.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -5786,20 +5995,30 @@ function renderCompTags() {
   const any = comps.length > 0;
   document.getElementById('cmp-empty').classList.toggle('hidden', any);
   document.getElementById('cmp-filled').classList.toggle('hidden', !any);
-  document.getElementById('ctags').innerHTML = comps.map(p =>
-    `<span class="ctag">${p._label}
-       <button onclick="removeComp(${p._id})" title="移除">✕</button>
-     </span>`).join('');
+  document.getElementById('ctags').innerHTML = comps.map(p => {
+    const isEditing = p._id === _editingCompId;
+    return `<span class="ctag ctag-clickable${isEditing ? ' ctag-editing' : ''}" data-comp-id="${p._id}" onclick="loadCompToSettings(${p._id})" title="點擊帶出設定調整參數，修改後可再加入比較">
+       <span class="ctag-ico" aria-hidden="true">⚙</span>
+       <span class="ctag-lbl">${_escHtml(p._label)}</span>
+       <button type="button" onclick="event.stopPropagation();removeComp(${p._id})" title="移除">✕</button>
+     </span>`;
+  }).join('');
   document.getElementById('comp-run-wrap').classList.toggle('hidden', !any);
 }
 
 function removeComp(id) {
   comps = comps.filter(p=>p._id!==id);
+  if (_editingCompId === id) {
+    _editingCompId = null;
+    document.getElementById('edit-comp-banner')?.classList.add('hidden');
+  }
   renderCompTags();
 }
 
 function clearComps() {
   comps = [];
+  _editingCompId = null;
+  document.getElementById('edit-comp-banner')?.classList.add('hidden');
   window._cmpBoxState = null;
   if (typeof _hbxHideTooltip === 'function') _hbxHideTooltip();
   renderCompTags();
