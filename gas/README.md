@@ -83,6 +83,8 @@
      https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec?action=notify&token=<NotifyToken>[&account=<YourAccount>][&force=1]
      ```
      內建併發鎖（`busy`）、週末／非新交易日／過期數據守衛（`stale_data` 連 `force=1` 亦不繞過）、同市場日去重（`deduped:true`）、10 分鐘最小間隔節流（`rate_limited`）與結構化 `results` 狀態（`alert_sent`/`within_band`/`disabled`/`beta_unavailable`/`config_error`，零資產／股數 PII）。Token 視同密碼，分享捷徑前務必移除。
+   - **LINE 官方帳號圖文選單 Webhook（`doPost()`，免暴露 Token）**：
+     將同一個 Web App `/exec` 網址填入 LINE Developers Console → Messaging API → **Webhook URL** 並開啟 **Use webhook**。`doPost()` 以常數時間比對 `event.source.userId` 白名單（僅接受 `Config` 登錄的 `<Account>LineID`，陌生人靜默忽略），支援圖文選單「文字」或「Postback」指令：`今日總覽`（主帳戶）、`檢查` / `檢查 <帳戶>`、`狀態`（免費 Reply API 即時查詢）、`說明`，並內建 60 秒觸發冷卻。
 
 ---
 

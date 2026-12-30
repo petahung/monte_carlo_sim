@@ -58,6 +58,7 @@ const RULE_LABELS = Object.freeze({
 
 const KNOWN_RULES = Object.freeze(Object.keys(RULE_LABELS));
 const NOTIFY_RATE_LIMIT_SEC = 600; // Minimum 10 minutes between actual notify executions
+const WEBHOOK_RATE_LIMIT_SEC = 60; // Minimum 60 seconds between heavy LINE Webhook trigger commands
 
 // ╔══════════════════════════════════════════════════════════════════════╗
 //   PROPERTIES & SPREADSHEET HELPERS
@@ -3794,6 +3795,305 @@ function jsonResponse_(obj) {
 }
 
 // ╔══════════════════════════════════════════════════════════════════════╗
+//   LINE OFFICIAL ACCOUNT WEBHOOK (doPost) — Whitelisted Rich Menu & Chat
+// ╚══════════════════════════════════════════════════════════════════════╝
+
+/**
+ * Resolve incoming LINE Webhook sender against Config-registered `<Account>LineID`
+ * Script Properties using constant-time comparison. Unrecognized senders are
+ * strictly rejected (fail-closed) so strangers adding the OA are silently ignored.
+ */
+function resolveLineWebhookSender_(userId, bundle, propReader) {
+  const uid = String(userId || "").trim();
+  if (!uid || !bundle || !Array.isArray(bundle.list)) {
+    return { authorized: false };
+  }
+  const readProp = propReader || function (k) { return getProp_(k, false); };
+  let matched = null;
+  for (let i = 0; i < bundle.list.length; i++) {
+    const cfg = bundle.list[i];
+    const expected = String(readProp(cfg.lineIdProp) || "").trim();
+    if (expected && constantTimeEqual_(uid, expected)) {
+      if (!matched || cfg.isPrimary) {
+        matched = cfg;
+      }
+    }
+  }
+  if (!matched) {
+    return { authorized: false };
+  }
+  return {
+    authorized: true,
+    account: matched.account,
+    isPrimary: Boolean(matched.isPrimary),
+    userId: uid
+  };
+}
+
+/**
+ * Pure parser for LINE Rich Menu / chat commands.
+ * Access boundary:
+ *  - Primary account: `overview`, `check_account` (self or any configured account), `status`, `help`.
+ *  - Non-primary whitelisted account: `check_account` (own account only), `status`, `help`.
+ *  - Unrecognized text: `{ type: "ignored" }` (never spams casual chat).
+ */
+function parseLineWebhookCommand_(rawText, sender, bundle) {
+  if (!sender || !sender.authorized) {
+    return { type: "ignored" };
+  }
+  const text = String(rawText || "").trim();
+  if (!text) return { type: "ignored" };
+  const lower = text.toLowerCase();
+
+  if (lower === "說明" || lower === "指令" || lower === "help" || lower === "/help" || lower === "?") {
+    return { type: "help" };
+  }
+  if (lower === "狀態" || lower === "status" || lower === "/status" || lower === "市場狀態" || lower === "目前狀態") {
+    return { type: "status", account: sender.account };
+  }
+  if (
+    lower === "今日總覽" || lower === "總覽" || lower === "每日總覽" ||
+    lower === "overview" || lower === "/overview" || lower === "check_all"
+  ) {
+    if (sender.isPrimary) {
+      return { type: "overview" };
+    }
+    return { type: "check_account", account: sender.account };
+  }
+
+  // Exact check self
+  if (lower === "檢查" || lower === "check" || lower === "/check" || lower === "再平衡檢查") {
+    return { type: "check_account", account: sender.account };
+  }
+
+  // Check specific account: "檢查 Acct1", "檢查Acct1", "check Acct1", "check_account:Acct1"
+  const m = text.match(/^(?:檢查|check_account|\/?check)\s*[:：]?\s*(.+)$/i);
+  if (m && m[1]) {
+    const reqRaw = String(m[1]).trim().toLowerCase();
+    const list = (bundle && Array.isArray(bundle.list)) ? bundle.list : [];
+    let matchedAcct = null;
+    for (let i = 0; i < list.length; i++) {
+      if (String(list[i].account || "").trim().toLowerCase() === reqRaw) {
+        matchedAcct = list[i].account;
+        break;
+      }
+    }
+    if (!matchedAcct) {
+      return { type: "ignored" };
+    }
+    if (!sender.isPrimary && matchedAcct !== sender.account) {
+      return { type: "forbidden", account: matchedAcct };
+    }
+    return { type: "check_account", account: matchedAcct };
+  }
+
+  return { type: "ignored" };
+}
+
+/**
+ * Pure 60-second cooldown for heavy LINE Webhook trigger commands (`overview` / `check_account`).
+ */
+function evaluateWebhookThrottle_(stateMap, nowMs) {
+  const map = stateMap || {};
+  const lastAt = String(map.last_webhook_at || "");
+  if (lastAt) {
+    const lastMs = Date.parse(lastAt);
+    if (isFinite(lastMs)) {
+      const elapsedSec = (nowMs - lastMs) / 1000;
+      if (elapsedSec >= 0 && elapsedSec < WEBHOOK_RATE_LIMIT_SEC) {
+        return {
+          allow: false,
+          retry_after_sec: Math.ceil(WEBHOOK_RATE_LIMIT_SEC - elapsedSec)
+        };
+      }
+    }
+  }
+  return { allow: true, retry_after_sec: 0 };
+}
+
+function formatWebhookStatusText_(account, actualBeta, evalRes, state, stale) {
+  const betaStr = isFinite(actualBeta) ? actualBeta.toFixed(3) : "異常";
+  const tgtStr = (evalRes && evalRes.primaryTargetBeta !== null && isFinite(evalRes.primaryTargetBeta))
+    ? (evalRes.primaryTargetBeta.toFixed(2) + "×")
+    : "—";
+  const statusIcon = (evalRes && evalRes.hasConfigError)
+    ? "⚠️ Config 設定錯誤"
+    : (evalRes && evalRes.anyTriggered ? "🟠 已達再平衡門檻" : "✅ 在死區內（無需再平衡）");
+  const lines = [
+    "📊 " + account + " 即時狀態",
+    "• 目前 Beta：" + betaStr + "｜目標：" + tgtStr,
+    "• 判定：" + statusIcon
+  ];
+  if (state) {
+    const kfPct = isFinite(state.sigma_kf_sb) ? (state.sigma_kf_sb * 100).toFixed(1) + "%" : "—";
+    const dualPct = isFinite(state.sigma_dual) ? (state.sigma_dual * 100).toFixed(1) + "%" : "—";
+    const rfPct = isFinite(state.rf_ann) ? (state.rf_ann * 100).toFixed(2) + "%" : "—";
+    lines.push("• 市場日：" + (state.date || "—") + (stale ? " ⚠️過期" : ""));
+    lines.push("• σ_KF " + kfPct + " · Dual " + dualPct + " · ^IRX " + rfPct);
+  }
+  return lines.join("\n");
+}
+
+function formatWebhookHelpText_(sender, bundle) {
+  const lines = [
+    "🤖 Beta 監控可用指令（可設為圖文選單「文字」按鈕）：",
+    "• 狀態 — 秒查目前 Beta、目標與市場指標（不發推播）",
+    "• 檢查 — 立即更新市場並檢查自身帳戶再平衡"
+  ];
+  if (sender && sender.isPrimary) {
+    lines.push("• 今日總覽 — 立即更新市場並發送全帳戶每日總覽卡片");
+    const accts = (bundle && Array.isArray(bundle.list))
+      ? bundle.list.map(c => c.account).filter(Boolean)
+      : [];
+    if (accts.length) {
+      lines.push("• 檢查 <帳戶> — 檢查指定帳戶（" + accts.join(" / ") + "）");
+    }
+  }
+  return lines.join("\n");
+}
+
+/**
+ * LINE Messaging API Webhook entry point.
+ * - Always returns HTTP 200 `{ ok: true }` (required by LINE Webhook verify ping).
+ * - Strictly ignores events from non-whitelisted LINE userIds.
+ * - Supports Rich Menu "文字" (`message.text`) and "Postback" (`postback.data`) actions.
+ */
+function doPost(e) {
+  try {
+    const rawBody = (e && e.postData && e.postData.contents) ? String(e.postData.contents) : "";
+    if (!rawBody) {
+      return jsonResponse_({ ok: true });
+    }
+    let body;
+    try {
+      body = JSON.parse(rawBody);
+    } catch (_parseErr) {
+      return jsonResponse_({ ok: true });
+    }
+    const events = (body && Array.isArray(body.events)) ? body.events : [];
+    if (!events.length) {
+      return jsonResponse_({ ok: true });
+    }
+
+    const ss = getMainSS_();
+    const bundle = loadAccountConfigs_(ss);
+
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (!ev || !ev.source || !ev.source.userId) continue;
+
+      const sender = resolveLineWebhookSender_(ev.source.userId, bundle);
+      if (!sender.authorized) {
+        // Silent fail-closed for non-whitelisted users
+        continue;
+      }
+
+      let rawText = "";
+      if (ev.type === "message" && ev.message && ev.message.type === "text") {
+        rawText = String(ev.message.text || "");
+      } else if (ev.type === "postback" && ev.postback && ev.postback.data) {
+        rawText = String(ev.postback.data || "");
+      } else {
+        continue;
+      }
+
+      const cmd = parseLineWebhookCommand_(rawText, sender, bundle);
+      if (cmd.type === "ignored") continue;
+
+      const replyToken = ev.replyToken ? String(ev.replyToken) : "";
+
+      if (cmd.type === "forbidden") {
+        if (replyToken) {
+          replyLineMessage_(replyToken, "⚠️ 僅限查詢本人帳戶。");
+        }
+        continue;
+      }
+
+      if (cmd.type === "help") {
+        if (replyToken) {
+          replyLineMessage_(replyToken, formatWebhookHelpText_(sender, bundle));
+        }
+        continue;
+      }
+
+      if (cmd.type === "status") {
+        const cfg = bundle.byName[cmd.account];
+        if (!cfg) continue;
+        const st = readStateMap_(ss);
+        const state = {
+          date: String(st.last_date || ""),
+          rf_ann: numOr_(st.rf_ann, 0.04),
+          sigma_dual: numOr_(st.sigma_dual, 0.20),
+          sigma_kf_sb: numOr_(st.sigma_kf_sb, 0.22)
+        };
+        const stale = st.data_stale === true || String(st.data_stale).toUpperCase() === "TRUE" || isDataStale_(state.date, new Date());
+        const sh = ss.getSheetByName(cmd.account);
+        const actualBeta = numOr_(readTabNamedValue_(ss, sh, cmd.account, "CurrentBeta"), NaN);
+        const lowerLimit = numOr_(readTabNamedValue_(ss, sh, cmd.account, "BetaLowerBound"), NaN);
+        const upperLimit = numOr_(readTabNamedValue_(ss, sh, cmd.account, "BetaUpperBound"), NaN);
+        const evalRes = evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg);
+        const statusText = formatWebhookStatusText_(cmd.account, actualBeta, evalRes, state, stale);
+        if (replyToken) {
+          replyLineMessage_(replyToken, statusText);
+        }
+        continue;
+      }
+
+      if (cmd.type === "overview" || cmd.type === "check_account") {
+        const lock = LockService.getScriptLock();
+        if (!lock.tryLock(0)) {
+          if (replyToken) {
+            replyLineMessage_(replyToken, "⏳ 系統正在執行前一次檢查，請稍候幾秒再試。");
+          }
+          continue;
+        }
+        try {
+          const now = new Date();
+          const prevState = readStateMap_(ss);
+          const throttle = evaluateWebhookThrottle_(prevState, now.getTime());
+          if (!throttle.allow) {
+            if (replyToken) {
+              replyLineMessage_(replyToken, "⏳ 觸發冷卻中，請於 " + throttle.retry_after_sec + " 秒後再試（或輸入「狀態」即時查詢）。");
+            }
+            continue;
+          }
+
+          const marketCtx = fetchAndPersistMarketState_(ss);
+          if (marketCtx.stale === true) {
+            if (replyToken) {
+              replyLineMessage_(replyToken, "⚠️ 市場數據已過期（最後日期：" + (marketCtx.signal ? marketCtx.signal.date : "未知") + "），暫停發送再平衡通知。");
+            }
+            continue;
+          }
+
+          if (cmd.type === "overview") {
+            checkEveryBeta(marketCtx, bundle);
+          } else {
+            const res = checkBetaAndNotify(cmd.account, marketCtx, bundle);
+            if (res && res.status === "within_band" && replyToken) {
+              const cfg = bundle.byName[cmd.account];
+              const sh = ss.getSheetByName(cmd.account);
+              const actualBeta = numOr_(readTabNamedValue_(ss, sh, cmd.account, "CurrentBeta"), NaN);
+              const lowerLimit = numOr_(readTabNamedValue_(ss, sh, cmd.account, "BetaLowerBound"), NaN);
+              const upperLimit = numOr_(readTabNamedValue_(ss, sh, cmd.account, "BetaUpperBound"), NaN);
+              const evalRes = evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, marketCtx.signal, cfg);
+              replyLineMessage_(replyToken, formatWebhookStatusText_(cmd.account, actualBeta, evalRes, marketCtx.signal, false));
+            }
+          }
+          mergeStateMap_(ss, { last_webhook_at: now.toISOString() });
+        } finally {
+          lock.releaseLock();
+        }
+      }
+    }
+    return jsonResponse_({ ok: true });
+  } catch (err) {
+    Logger.log("doPost error: " + err.toString());
+    return jsonResponse_({ ok: true });
+  }
+}
+
+// ╔══════════════════════════════════════════════════════════════════════╗
 //   ARCHIVE SNAPSHOT HELPER (Config-driven, preserved from original .gs)
 // ╚══════════════════════════════════════════════════════════════════════╝
 function copySheetToAnotherSpreadsheet() {
@@ -3909,6 +4209,52 @@ function sendLineMessage(userId, message, fallbackText) {
         return { success: false, code: "GAS_FETCH_ERROR", body: fallbackErr.toString() };
       }
     }
+    return { success: false, code: "GAS_FETCH_ERROR", body: e.toString() };
+  }
+}
+
+function buildLineReplyPayload_(replyToken, message) {
+  const msgObj = (message && typeof message === "object" && typeof message.type === "string")
+    ? message
+    : { type: "text", text: String(message || "") };
+  return {
+    replyToken: String(replyToken || "").trim(),
+    messages: [msgObj]
+  };
+}
+
+function replyLineMessage_(replyToken, message, fallbackText) {
+  const LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply";
+  const token = String(replyToken || "").trim();
+  if (!token) {
+    return { success: false, code: "EMPTY_REPLY_TOKEN", body: "" };
+  }
+  const accessToken = getProp_("LineAccessToken", true);
+  const isFlex = Boolean(message && typeof message === "object" && message.type === "flex");
+  const postReply_ = (msgInput) => {
+    const payload = buildLineReplyPayload_(token, msgInput);
+    const options = {
+      method: "post",
+      contentType: "application/json",
+      headers: { Authorization: "Bearer " + accessToken },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    };
+    const response = UrlFetchApp.fetch(LINE_REPLY_URL, options);
+    const resCode = response.getResponseCode();
+    const resText = response.getContentText();
+    Logger.log("LINE Reply HTTP " + resCode + ": " + resText);
+    return { success: resCode === 200, code: resCode, body: resText };
+  };
+
+  try {
+    const res = postReply_(message);
+    if (!res.success && isFlex && fallbackText && (res.code === 400 || res.code >= 500)) {
+      return postReply_(String(fallbackText));
+    }
+    return res;
+  } catch (e) {
+    Logger.log("LINE reply error: " + e.toString());
     return { success: false, code: "GAS_FETCH_ERROR", body: e.toString() };
   }
 }
