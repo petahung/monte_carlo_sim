@@ -2,7 +2,7 @@
 
 > **目的**：彙整 `petahung/monte_carlo_sim` 全倉庫（`reports/`、`*_SPEC.md`、`README*.md`、`docs/` 含 `legacy/`、`index.html`、`Quantitative_Finance_Primer_v2.html`、`gas/`、`scripts/`、`tests/`）所引用的學術文獻與理論出處，嚴格去重並標明目前定位。
 > **收錄原則**：嚴禁腦補——原文未載明標題、期刊或發表年份者一律標註 `[原文未載明]`。
-> **最後更新**：2026-12-25
+> **最後更新**：2026-12-30
 
 ---
 
@@ -13,6 +13,9 @@
 | **Moreira & Muir (2017)** | *Volatility Managed Portfolios*, *The Journal of Finance*, 72(4), 1611–1644 (`doi:10.1111/jofi.12513`) | 變異數倒數縮放 `w_t = min(L_max, c / σ²)`（固定常數 `c`） | `S2m`（`index.html`、`gas/BetaMonitor.gs`、`scripts/run_phase12_verify.py`、`scripts/run_param_sensitivity.js`、`scripts/run_mu_ab_experiment.py`） | `reports/EXTERNAL_OPINION_RATE_KELLY_SMOOTH_KF.md`、`index.html`、`README.md`、`README.zh-TW.md`、`STRATEGY_BENCHMARK_SPEC.md`、`reports/LESSONS_LEARNED.md`、`docs/MASTER_PLAN.md`、`gas/BetaMonitor.gs`、`gas/README.md`、`scripts/archive/gas_rebalance_signal.gs` | **Active SSOT**（Frozen Top 5 #3） |
 | **Harvey, Hoyle, Korgaonkar, Rattray, Sargaison & Van Hemert (2018)** | *The Impact of Volatility Targeting*, *The Journal of Portfolio Management*, 45(1), 14–33 (`doi:10.3905/jpm.2018.45.1.014`；第 16 頁**註腳 7** 記載 `1/σ` 換手率低於 `1/σ²`) | Volatility scaling (`1/σ`) 與 Variance scaling (`1/σ²`) 換手率與風險調整報酬差異 | `S3a/S4`（`1/σ`）vs. `S2a/S2b/S2m`（`1/σ²`）雙軌對照、Phase 1 最小實驗設計（`p=2` 固定依據） | `reports/EXTERNAL_OPINION_RATE_KELLY_SMOOTH_KF.md`、`docs/MASTER_PLAN.md` | **Active SSOT**（研究設計與歸因依據） |
 | **Lo (2016)** | `[原文未載明標題與出處]`（`index.html` 載明 *Volatility Targeting — Low-Vol Defensive (Lo, 2016)*） | 一次方目標波動縮放 `w_t = min(L_max, σ_tgt / σ)`，並延伸動態利率版 `Rate-Lo` | `S3a`、`S3b`、`S4`（`index.html`、`gas/BetaMonitor.gs`、`scripts/run_phase12_verify.py`、`scripts/run_mu_ab_experiment.py`） | `index.html`、`README.md`、`README.zh-TW.md`、`STRATEGY_BENCHMARK_SPEC.md`、`reports/LESSONS_LEARNED.md`、`gas/BetaMonitor.gs`、`scripts/run_phase12_verify.py` | **Active SSOT**（Frozen Top 5 #4 `S4`、#5 `S3a`） |
+| **Cederburg, O'Doherty, Wang & Yan (2020)** | *On the Performance of Volatility-Managed Portfolios*, *Journal of Financial Economics*, 138(1), 95–117 (`doi:10.1016/j.jfineco.2020.04.015`) | 103 種權益策略即時回測無系統性超額表現；指出事後全樣本常數縮放與實盤即時實作的落差 | 禁止 ex-post 常數（如 `×1.113`）進入生產引擎之反例依據（`STRATEGY_BENCHMARK_SPEC.md` §1） | `docs/REFERENCES.md`（外部文獻補強，原引自 Summitward 2026 導讀） | **Classic Benchmark**（反確認偏誤／即時可行性邊界） |
+| **Bongaerts, Kang & van Dijk (2020)** | *Conditional Volatility Targeting*, *Financial Analysts Journal*, 76(4), 54–71 (`doi:10.1080/0015198X.2020.1790853`) | 10 國股市（1982–2019）跨市場檢驗：傳統波動率控管在非美市場可能加深 MDD 並拉高 Expected Shortfall；僅在極端波動狀態調整曝險之條件式規則較穩健 | 跨市場 OOS 檢驗警覺（`Nikkei`/`FTSE`/`SSE`）與未來「條件式極端波動煞車」候選對照 | `docs/REFERENCES.md`（外部文獻補強，原引自 Summitward 2026 導讀） | **Classic Benchmark**（跨市場邊界與條件式控制參考） |
+| **Barroso & Detzel (2021)** | *Do Limits to Arbitrage Explain the Benefits of Volatility-Managed Portfolios?*, *Journal of Financial Economics*, 140(3), 744–767 (`doi:10.1016/j.jfineco.2021.02.009`) | 計入交易成本後多數非市場因子之波動率管理優勢歸零；市場因子雖可承受成本，但超額表現高度集中於高市場情緒期 | `5–20 bps` 成本壓力測試與 `< 250%/yr` 換手紅線之實證支撐（`STRATEGY_BENCHMARK_SPEC.md` §1–§2） | `docs/REFERENCES.md`（外部文獻補強，原引自 Summitward 2026 導讀） | **Classic Benchmark**（交易成本與情緒狀態邊界） |
 
 ---
 
@@ -22,6 +25,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Moskowitz, Ooi & Pedersen (2012)** | *Time Series Momentum*, *Journal of Financial Economics*, 104(2), 228–250 (`doi:10.1016/j.jfineco.2011.11.003`) | `252d` 與 `21/63/252` 混合時間序列動能訊號、60 日質心 EWMA 波動率 | `S5a`（AQR TSMOM 252d）、`S5b`（Multi-TSMOM）、`scripts/benchmark_strategies.py`、`scripts/run_phase12_verify.py`、`scripts/run_param_sensitivity.js` | `reports/EXTERNAL_OPINION_RATE_KELLY_SMOOTH_KF.md`、`scripts/benchmark_strategies.py`、`scripts/run_phase12_verify.py`、`reports/LESSONS_LEARNED.md` | **已否決或反例**（Track A Batches 1–2 淘汰，雙巴換手 `802%–1,620%`） |
 | **Daniel & Moskowitz (2016)** | *Momentum Crashes*, *Journal of Financial Economics*, 122(2), 221–247 (`doi:10.1016/j.jfineco.2015.12.002`) | 動能策略反彈期崩盤風險與波動率控管背景 | 外部審查對趨勢 overlay 之風險背景討論 | `reports/EXTERNAL_OPINION_RATE_KELLY_SMOOTH_KF.md` | **Classic Benchmark**（理論風險背景） |
+| **Barroso & Santa-Clara (2015)** | *Momentum Has Its Moments*, *Journal of Financial Economics*, 116(1), 111–120 (`doi:10.1016/j.jfineco.2014.11.010`) | 動能策略波動率高度時變且具可預測性，定波動縮放可大幅壓縮動能崩盤尾部風險並拉高 Sharpe | 2027 Active Backlog「連續平滑趨勢乘數 × 波動率控管」（`docs/MASTER_PLAN.md` §5.1） | `docs/REFERENCES.md`（外部文獻補強，原引自 Summitward 2026 導讀） | **Classic Benchmark**（趨勢 × 波動率疊加理論參考） |
 
 ---
 
