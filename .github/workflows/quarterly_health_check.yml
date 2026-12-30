@@ -35,7 +35,7 @@ jobs:
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add reports/strategy_health_log.csv reports/strategy_health_latest.md
+          git add reports/strategy_health_log.csv reports/strategy_health_latest.md data/strategy_health_latest.json
           git diff --cached --quiet || git commit -m "chore(health): quarterly strategy health check ${{ steps.health.outputs.as_of_date }} [${{ steps.health.outputs.status }}]"
           git push
 

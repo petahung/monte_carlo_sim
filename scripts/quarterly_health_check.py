@@ -389,12 +389,63 @@ def format_markdown(
     return "\n".join(lines)
 
 
+def build_health_json(
+    as_of_date: str,
+    run_date_utc: str,
+    status: str,
+    prev_status: str,
+    status_changed: bool,
+    triggers: List[str],
+    w5: Dict[str, Any],
+    w10: Dict[str, Any],
+    wfull: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Build lightweight, zero-PII JSON snapshot for GAS LINE notifications (SSOT under data/)."""
+    return {
+        "schema_version": 1,
+        "run_date_utc": run_date_utc,
+        "as_of_date": as_of_date,
+        "status": status,
+        "prev_status": prev_status,
+        "status_changed": bool(status_changed),
+        "triggers_5y": list(triggers),
+        "rolling_5y": {
+            "start_date": w5["start_date"],
+            "end_date": w5["end_date"],
+            "days": int(w5["days"]),
+            "kf_qlike": round(w5["kf_qlike"], 4),
+            "kf_qlike_full": round(wfull["kf_qlike"], 4),
+            "dual_qlike": round(w5["dual_qlike"], 4),
+            "vol_regime_dsharpe": round(w5["vol_regime"]["dsharpe_low_minus_high"], 4),
+            "vol_low_sharpe": round(w5["vol_regime"]["low_sharpe"], 4),
+            "vol_high_sharpe": round(w5["vol_regime"]["high_sharpe"], 4),
+            "s2b_vs_static_dsharpe_5bp": round(w5["dsharpe_5bp"], 4),
+            "s2b_vs_static_dsharpe_20bp": round(w5["dsharpe_20bp"], 4),
+            "s2b_mdd_pct": round(w5["s2b_5bp"]["mdd"] * 100.0, 2),
+            "static_sb_mdd_pct": round(w5["static_sb_5bp"]["mdd"] * 100.0, 2),
+            "s2b_vs_static_dmdd_pp": round(w5["dmdd_5bp_pp"], 2),
+            "s2b_avg_beta": round(w5["s2b_5bp"]["avg_beta"], 4),
+            "acf_abs_r_lag5": round(w5["clustering"]["acf_abs_r_lag5"], 4),
+            "hv10_rv10_r2_nonov": round(w5["clustering"]["r2_nonov"], 4),
+            "hv10_rv10_slope_nonov": round(w5["clustering"]["slope_nonov"], 4),
+            "hv10_sd_pp": round(w5["clustering"]["hv10_sd_pp"], 2),
+        },
+        "rolling_10y": {
+            "kf_qlike": round(w10["kf_qlike"], 4),
+            "vol_regime_dsharpe": round(w10["vol_regime"]["dsharpe_low_minus_high"], 4),
+            "s2b_vs_static_dsharpe_5bp": round(w10["dsharpe_5bp"], 4),
+            "s2b_vs_static_dmdd_pp": round(w10["dmdd_5bp_pp"], 2),
+        },
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Quarterly NDX Strategy Health Check (SSOT 3-Pillar)")
     ap.add_argument("--csv-in", default="data/ndx_leveraged.csv", help="Relative path to NDX leveraged CSV")
     ap.add_argument("--log-csv", default="reports/strategy_health_log.csv", help="Output CSV log path")
     ap.add_argument("--report-md", default="reports/strategy_health_latest.md", help="Output Markdown summary path")
-    ap.add_argument("--write", action="store_true", help="Write/update log CSV and latest Markdown report")
+    ap.add_argument("--out-json", default="data/strategy_health_latest.json", help="Output JSON snapshot path for GAS")
+    ap.add_argument("--write", action="store_true", help="Write/update log CSV, Markdown report, and data JSON")
     ap.add_argument("--json", action="store_true", help="Print JSON summary to stdout")
     args = ap.parse_args()
 
@@ -420,6 +471,7 @@ def main() -> int:
 
     log_path = os.path.join(ROOT_DIR, args.log_csv)
     md_path = os.path.join(ROOT_DIR, args.report_md)
+    json_path = os.path.join(ROOT_DIR, args.out_json)
     existing_rows, prev_row, prev_quarter_row = read_previous_log(log_path, as_of_date)
 
     status, triggers = classify_status(w5, wfull, prev_quarter_row)
@@ -462,9 +514,13 @@ def main() -> int:
     }
 
     md_text = format_markdown(as_of_date, run_date_utc, status, prev_status, triggers, w5, w10, wfull)
+    health_json = build_health_json(
+        as_of_date, run_date_utc, status, prev_status, status_changed, triggers, w5, w10, wfull
+    )
 
     if args.write:
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        os.makedirs(os.path.dirname(json_path), exist_ok=True)
         # Idempotent upsert by as_of_date
         updated_rows = [r for r in existing_rows if r.get("as_of_date") != as_of_date]
         updated_rows.append(row_dict)
@@ -474,6 +530,9 @@ def main() -> int:
             writer.writerows(updated_rows)
         with open(md_path, "w", encoding="utf-8") as f:
             f.write(md_text)
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(health_json, f, indent=2)
+            f.write("\n")
 
     # Emit GitHub Actions outputs if running in CI
     gh_out = os.environ.get("GITHUB_OUTPUT")
@@ -488,7 +547,7 @@ def main() -> int:
             f.write(f"should_notify={'true' if should_notify else 'false'}\n")
 
     if args.json:
-        print(json.dumps(row_dict, indent=2))
+        print(json.dumps(health_json, indent=2))
     else:
         print(md_text)
 

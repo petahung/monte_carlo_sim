@@ -13,8 +13,9 @@
 // ╔══════════════════════════════════════════════════════════════════════╗
 //   FROZEN CONSTANTS (0.000% parity with index.html & benchmark_strategies.py)
 // ╚══════════════════════════════════════════════════════════════════════╝
-const MARKET_CSV_URL = "https://raw.githubusercontent.com/petahung/monte_carlo_sim/main/data/ndx_leveraged.csv";
-const VXN_CSV_URL    = "https://raw.githubusercontent.com/petahung/monte_carlo_sim/main/data/vxn_history.csv";
+const MARKET_CSV_URL           = "https://raw.githubusercontent.com/petahung/monte_carlo_sim/main/data/ndx_leveraged.csv";
+const VXN_CSV_URL              = "https://raw.githubusercontent.com/petahung/monte_carlo_sim/main/data/vxn_history.csv";
+const STRATEGY_HEALTH_JSON_URL = "https://raw.githubusercontent.com/petahung/monte_carlo_sim/main/data/strategy_health_latest.json";
 
 const KF_CONST = Object.freeze({
   BIAS_10: -0.05760323520651889, // 0.5 * (digamma(4.5) - ln(4.5))
@@ -2501,6 +2502,93 @@ const OVERVIEW_OTHER_TARGETS = Object.freeze([
   { key: "lo_20_12",        label: "Lo Dual (20%/1.2×)" }
 ]);
 
+const HEALTH_STATUS_META = Object.freeze({
+  GREEN:  { icon: "🟢", label: "GREEN",  zh: "健康",     bg: "#ECFDF5", text: "#065F46", headerBg: "#065F46" },
+  YELLOW: { icon: "🟡", label: "YELLOW", zh: "觀察",     bg: "#FEF3C7", text: "#92400E", headerBg: "#B45309" },
+  RED:    { icon: "🔴", label: "RED",    zh: "啟動審查", bg: "#FEE2E2", text: "#991B1B", headerBg: "#991B1B" }
+});
+
+const HEALTH_TRIGGER_LABELS = Object.freeze({
+  P1_QLIKE_DEGRADE:     "P1 波動預測退化 (5Y KF QLIKE > Full + 0.08)",
+  P2_VOL_REGIME_INVERT: "P2 高波動優勢反轉 (Vol-Regime ΔSharpe < 0)",
+  P3_SAME_BETA_LAG:     "P3 同β歸因落後 (ΔSharpe < -0.05 且 ΔMDD < -3pp)"
+});
+
+function parseStrategyHealthJson_(rawText) {
+  if (!rawText || typeof rawText !== "string") return null;
+  try {
+    const obj = JSON.parse(rawText);
+    if (!obj || typeof obj !== "object") return null;
+    const status = String(obj.status || "").trim().toUpperCase();
+    const asOfDate = String(obj.as_of_date || "").trim();
+    if (!HEALTH_STATUS_META[status] || !/^\d{4}-\d{2}-\d{2}$/.test(asOfDate)) return null;
+    return {
+      schema_version: Number(obj.schema_version) || 1,
+      run_date_utc: String(obj.run_date_utc || ""),
+      as_of_date: asOfDate,
+      status: status,
+      prev_status: String(obj.prev_status || "NONE").trim().toUpperCase(),
+      status_changed: Boolean(obj.status_changed),
+      triggers_5y: Array.isArray(obj.triggers_5y) ? obj.triggers_5y.map(String).filter(Boolean) : [],
+      rolling_5y: (obj.rolling_5y && typeof obj.rolling_5y === "object") ? obj.rolling_5y : {},
+      rolling_10y: (obj.rolling_10y && typeof obj.rolling_10y === "object") ? obj.rolling_10y : {}
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function fetchStrategyHealth_() {
+  try {
+    const res = UrlFetchApp.fetch(STRATEGY_HEALTH_JSON_URL, { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) {
+      Logger.log("Warn: strategy health JSON HTTP " + res.getResponseCode() + "; skipping.");
+      return null;
+    }
+    const parsed = parseStrategyHealthJson_(res.getContentText());
+    if (!parsed) {
+      Logger.log("Warn: strategy health JSON malformed; skipping.");
+    }
+    return parsed;
+  } catch (e) {
+    Logger.log("Warn: strategy health fetch failed: " + e.toString());
+    return null;
+  }
+}
+
+function getHealthStatusMeta_(status) {
+  const key = String(status || "").trim().toUpperCase();
+  return HEALTH_STATUS_META[key] || HEALTH_STATUS_META.GREEN;
+}
+
+function formatHealthSummaryLine_(health) {
+  if (!health || !health.status || !health.as_of_date) return "";
+  const meta = getHealthStatusMeta_(health.status);
+  const trigCount = Array.isArray(health.triggers_5y) ? health.triggers_5y.length : 0;
+  const suffix = trigCount > 0 ? (" · " + trigCount + "項觸發") : "";
+  return "🩺 策略健康度：" + meta.icon + " " + meta.label + "（" + health.as_of_date + suffix + "）";
+}
+
+function computeStrategyHealthNotifyKey_(health) {
+  if (!health || !health.as_of_date || !health.status) return "";
+  const status = String(health.status).trim().toUpperCase();
+  if (!HEALTH_STATUS_META[status]) return "";
+  const trigs = Array.isArray(health.triggers_5y)
+    ? health.triggers_5y.map(String).filter(Boolean).sort().join(",")
+    : "";
+  return health.as_of_date + "|" + status + (trigs ? ("|" + trigs) : "");
+}
+
+function shouldNotifyStrategyHealth_(health, lastNotifiedKey) {
+  const key = computeStrategyHealthNotifyKey_(health);
+  if (!key) return { notify: false, key: "", reason: "invalid_health" };
+  const prev = String(lastNotifiedKey || "").trim();
+  if (prev === key) {
+    return { notify: false, key: key, reason: "already_notified" };
+  }
+  return { notify: true, key: key, reason: prev ? "updated_or_changed" : "initial_report" };
+}
+
 function buildDailyOverviewText_(params) {
   const medals = ["🥇", "🥈", "🥉", "🔹"];
   const betas = params.betas || [];
@@ -2535,6 +2623,11 @@ function buildDailyOverviewText_(params) {
       const days = params.staleCalendarDays || STALE_CALENDAR_DAYS;
       lines.push("⚠️ 市場數據逾 " + days + " 日未更新！");
     }
+  }
+  const healthLine = formatHealthSummaryLine_(params.strategyHealth);
+  if (healthLine) {
+    lines.push("");
+    lines.push(healthLine);
   }
   return lines.join("\n");
 }
@@ -2730,6 +2823,34 @@ function buildDailyOverviewFlex_(params) {
     }
   }
 
+  if (params.strategyHealth && params.strategyHealth.status && params.strategyHealth.as_of_date) {
+    const h = params.strategyHealth;
+    const hMeta = getHealthStatusMeta_(h.status);
+    const trigCount = Array.isArray(h.triggers_5y) ? h.triggers_5y.length : 0;
+    const suffix = trigCount > 0 ? (" · " + trigCount + "項觸發") : "";
+    bodyContents.push({
+      type: "box",
+      layout: "horizontal",
+      margin: "md",
+      backgroundColor: hMeta.bg,
+      cornerRadius: "8px",
+      paddingAll: "10px",
+      alignItems: "center",
+      contents: [
+        { type: "text", text: "🩺 策略健康度", size: "xs", weight: "bold", color: hMeta.text, flex: 4 },
+        {
+          type: "text",
+          text: hMeta.icon + " " + hMeta.label + " (" + h.as_of_date + suffix + ")",
+          size: "xs",
+          weight: "bold",
+          color: hMeta.text,
+          align: "end",
+          flex: 6
+        }
+      ]
+    });
+  }
+
   if (!bodyContents.length) {
     bodyContents.push({
       type: "text",
@@ -2765,6 +2886,179 @@ function buildDailyOverviewFlex_(params) {
       }
     }
   };
+}
+
+function fmtSigned_(val, digits, suffix) {
+  if (typeof val !== "number" || !isFinite(val)) return "—";
+  return (val >= 0 ? "+" : "") + val.toFixed(digits) + (suffix || "");
+}
+
+function fmtNum_(val, digits, suffix) {
+  if (typeof val !== "number" || !isFinite(val)) return "—";
+  return val.toFixed(digits) + (suffix || "");
+}
+
+function getHealthGovernanceNote_(status) {
+  const s = String(status || "").trim().toUpperCase();
+  if (s === "RED") {
+    return "⚠️ 已連續 2 季觸發 ≥2 項，請啟動 Phase 1–4 審查並評估退守 μ-free S3a Lo 20%/1.2×（系統絕不自動改動參數）。";
+  }
+  if (s === "YELLOW") {
+    return "👀 觀察狀態：請持續追蹤下一季檢核結果（系統絕不自動改動參數）。";
+  }
+  return "✅ 三支柱均在健康門檻內，維持現行策略運作。";
+}
+
+function buildStrategyHealthText_(health) {
+  const meta = getHealthStatusMeta_(health.status);
+  const w5 = health.rolling_5y || {};
+  const triggers = Array.isArray(health.triggers_5y) ? health.triggers_5y : [];
+  const lines = [
+    "🩺 季度策略健康度診斷（NDX）",
+    "狀態：" + meta.icon + " " + meta.label + "（" + meta.zh + "）｜基準日：" + health.as_of_date
+  ];
+  if (health.prev_status && health.prev_status !== "NONE" && health.status_changed) {
+    lines.push("狀態變動：" + health.prev_status + " → " + health.status);
+  }
+  if (triggers.length > 0) {
+    lines.push("");
+    lines.push("🚨 5Y 觸發項目：");
+    for (let i = 0; i < triggers.length; i++) {
+      lines.push("• " + (HEALTH_TRIGGER_LABELS[triggers[i]] || triggers[i]));
+    }
+  } else {
+    lines.push("觸發項目：無");
+  }
+  lines.push("");
+  lines.push("📊 Rolling 5Y 三支柱診斷：");
+  lines.push("• P1 KF QLIKE：" + fmtNum_(w5.kf_qlike, 4) + "（全樣本 " + fmtNum_(w5.kf_qlike_full, 4) + "）");
+  lines.push("• P2 Vol-Regime ΔSharpe：" + fmtSigned_(w5.vol_regime_dsharpe, 3) + "（低 " + fmtNum_(w5.vol_low_sharpe, 2) + " vs 高 " + fmtNum_(w5.vol_high_sharpe, 2) + "）");
+  lines.push("• P3 S2b vs 同β靜態：ΔSharpe " + fmtSigned_(w5.s2b_vs_static_dsharpe_5bp, 3) + "（20bp " + fmtSigned_(w5.s2b_vs_static_dsharpe_20bp, 3) + "）｜ΔMDD " + fmtSigned_(w5.s2b_vs_static_dmdd_pp, 1, "pp"));
+  lines.push("• 波動率叢聚參考：ACF|r|5 " + fmtNum_(w5.acf_abs_r_lag5, 2) + "｜HV10→RV10 R² " + fmtNum_(w5.hv10_rv10_r2_nonov, 2) + "（SD " + fmtNum_(w5.hv10_sd_pp, 1, "pp") + "）");
+  lines.push("");
+  lines.push(getHealthGovernanceNote_(health.status));
+  return lines.join("\n");
+}
+
+function buildStrategyHealthFlex_(health) {
+  const meta = getHealthStatusMeta_(health.status);
+  const w5 = health.rolling_5y || {};
+  const triggers = Array.isArray(health.triggers_5y) ? health.triggers_5y : [];
+  const altText = "🩺 策略健康度 " + meta.icon + " " + meta.label + "（" + health.as_of_date + "）" +
+    (triggers.length ? ("｜" + triggers.length + "項觸發") : "｜健康");
+
+  const bodyContents = [];
+
+  if (triggers.length > 0) {
+    bodyContents.push({
+      type: "box",
+      layout: "vertical",
+      backgroundColor: meta.bg,
+      cornerRadius: "8px",
+      paddingAll: "10px",
+      spacing: "xs",
+      contents: [
+        { type: "text", text: "🚨 5Y 觸發項目（" + triggers.length + " 項）", size: "xs", weight: "bold", color: meta.text }
+      ].concat(triggers.map(t => ({
+        type: "text",
+        text: "• " + (HEALTH_TRIGGER_LABELS[t] || t),
+        size: "xs",
+        color: meta.text,
+        wrap: true
+      })))
+    });
+  }
+
+  const metricRow_ = (label, val) => ({
+    type: "box",
+    layout: "horizontal",
+    alignItems: "center",
+    contents: [
+      { type: "text", text: label, size: "xs", color: "#475569", flex: 5 },
+      { type: "text", text: val, size: "xs", weight: "bold", color: "#0F172A", align: "end", flex: 5, wrap: true }
+    ]
+  });
+
+  bodyContents.push({
+    type: "box",
+    layout: "vertical",
+    margin: triggers.length > 0 ? "md" : "none",
+    backgroundColor: "#F8FAFC",
+    cornerRadius: "8px",
+    paddingAll: "12px",
+    spacing: "sm",
+    contents: [
+      { type: "text", text: "📊 Rolling 5Y 三支柱診斷", size: "xs", weight: "bold", color: "#1E293B" },
+      { type: "separator", color: "#E2E8F0" },
+      metricRow_("P1 KF QLIKE (5Y/全)", fmtNum_(w5.kf_qlike, 4) + " / " + fmtNum_(w5.kf_qlike_full, 4)),
+      metricRow_("P2 Vol-Regime ΔSh", fmtSigned_(w5.vol_regime_dsharpe, 3) + " (" + fmtNum_(w5.vol_low_sharpe, 2) + "/" + fmtNum_(w5.vol_high_sharpe, 2) + ")"),
+      metricRow_("P3 S2b vs 同β ΔSh", fmtSigned_(w5.s2b_vs_static_dsharpe_5bp, 3) + " (20bp " + fmtSigned_(w5.s2b_vs_static_dsharpe_20bp, 3) + ")"),
+      metricRow_("P3 S2b vs 同β ΔMDD", fmtSigned_(w5.s2b_vs_static_dmdd_pp, 1, "pp") + " (" + fmtNum_(w5.s2b_mdd_pct, 1, "%") + ")"),
+      { type: "separator", color: "#E2E8F0" },
+      metricRow_("叢聚參考 ACF|r|5 / R²", fmtNum_(w5.acf_abs_r_lag5, 2) + " / " + fmtNum_(w5.hv10_rv10_r2_nonov, 2) + " (SD " + fmtNum_(w5.hv10_sd_pp, 1, "pp") + ")")
+    ]
+  });
+
+  bodyContents.push({
+    type: "box",
+    layout: "vertical",
+    margin: "md",
+    backgroundColor: meta.bg,
+    cornerRadius: "8px",
+    paddingAll: "10px",
+    contents: [
+      { type: "text", text: getHealthGovernanceNote_(health.status), size: "xs", color: meta.text, wrap: true }
+    ]
+  });
+
+  const subHeader = "狀態：" + meta.icon + " " + meta.label + "（" + meta.zh + "）｜基準日 " + health.as_of_date;
+  return {
+    type: "flex",
+    altText: truncateAltText_(altText, 400),
+    contents: {
+      type: "bubble",
+      size: "mega",
+      header: {
+        type: "box",
+        layout: "vertical",
+        backgroundColor: meta.headerBg,
+        paddingAll: "16px",
+        contents: [
+          { type: "text", text: "QUARTERLY STRATEGY HEALTH", size: "xxs", weight: "bold", color: "#E2E8F0" },
+          { type: "text", text: "季度策略健康度診斷", size: "lg", weight: "bold", color: "#FFFFFF", margin: "xs" },
+          { type: "text", text: subHeader, size: "xs", color: "#F8FAFC", margin: "xs" }
+        ]
+      },
+      body: {
+        type: "box",
+        layout: "vertical",
+        paddingAll: "16px",
+        contents: bodyContents
+      }
+    }
+  };
+}
+
+function checkAndNotifyStrategyHealth_(health, primaryLineId) {
+  if (!health || !primaryLineId) {
+    return { notified: false, reason: "missing_input" };
+  }
+  const props = PropertiesService.getScriptProperties();
+  const lastKey = props.getProperty("LastHealthNotifiedKey") || "";
+  const decision = shouldNotifyStrategyHealth_(health, lastKey);
+  if (!decision.notify) {
+    return { notified: false, reason: decision.reason, key: decision.key };
+  }
+  const text = buildStrategyHealthText_(health);
+  const flex = buildStrategyHealthFlex_(health);
+  const res = sendLineMessage(primaryLineId, flex, text);
+  if (res && res.success) {
+    props.setProperty("LastHealthNotifiedKey", decision.key);
+    Logger.log("Info: Strategy health LINE notification sent (" + decision.key + ").");
+    return { notified: true, reason: decision.reason, key: decision.key };
+  }
+  Logger.log("Warn: Strategy health LINE notification failed; will retry on next run.");
+  return { notified: false, reason: "send_failed", key: decision.key };
 }
 
 // ╔══════════════════════════════════════════════════════════════════════╗
@@ -3066,7 +3360,7 @@ function checkBetaAndNotify(accountName, marketCtx, cfgBundle) {
   return { account: accountName, status: "alert_sent", triggered_rules: triggered.map(r => r.rule) };
 }
 
-function checkEveryBeta(marketCtx, cfgBundle) {
+function checkEveryBeta(marketCtx, cfgBundle, strategyHealthArg) {
   const ss = getMainSS_();
   const bundle = cfgBundle || loadAccountConfigs_(ss);
   const enabledAccts = bundle.list.filter(c => c.enabled);
@@ -3098,6 +3392,7 @@ function checkEveryBeta(marketCtx, cfgBundle) {
   const weekdaysShort = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
   const weekdayShort = weekdaysShort[dt.getDay()];
   const vxnWarnDaily = (marketCtx && marketCtx.signal) ? formatVxnLagWarning_(marketCtx.signal) : "";
+  const strategyHealth = (strategyHealthArg !== undefined) ? strategyHealthArg : fetchStrategyHealth_();
 
   const overviewParams = {
     shortDate: shortDate,
@@ -3105,13 +3400,19 @@ function checkEveryBeta(marketCtx, cfgBundle) {
     betas: betas,
     marketCtx: marketCtx,
     vxnWarn: vxnWarnDaily,
-    staleCalendarDays: STALE_CALENDAR_DAYS
+    staleCalendarDays: STALE_CALENDAR_DAYS,
+    strategyHealth: strategyHealth
   };
 
   const overviewText = buildDailyOverviewText_(overviewParams);
   const overviewFlex = buildDailyOverviewFlex_(overviewParams);
   sendLineMessage(primaryLineId, overviewFlex, overviewText);
   logBetaToSheet([formattedDate].concat(betas.map(x => x.beta.toFixed(3))));
+  try {
+    checkAndNotifyStrategyHealth_(strategyHealth, primaryLineId);
+  } catch (healthErr) {
+    Logger.log("Warn: checkAndNotifyStrategyHealth_ skipped: " + healthErr.toString());
+  }
   Logger.log("Info: checkEveryBeta() finished.");
   return { account: "all", status: "alert_sent", triggered_rules: [] };
 }
