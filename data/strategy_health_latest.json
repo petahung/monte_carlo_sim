@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "run_date_utc": "2026-12-30T01:30:45Z",
+  "as_of_date": "2026-12-28",
+  "status": "GREEN",
+  "prev_status": "GREEN",
+  "status_changed": false,
+  "triggers_5y": [],
+  "rolling_5y": {
+    "start_date": "2021-12-20",
+    "end_date": "2026-12-28",
+    "days": 1260,
+    "kf_qlike": 0.2395,
+    "kf_qlike_full": 0.3006,
+    "dual_qlike": 0.2729,
+    "vol_regime_dsharpe": 0.4261,
+    "vol_low_sharpe": 0.6123,
+    "vol_high_sharpe": 0.1862,
+    "s2b_vs_static_dsharpe_5bp": 0.0699,
+    "s2b_vs_static_dsharpe_20bp": 0.0533,
+    "s2b_mdd_pct": -34.38,
+    "static_sb_mdd_pct": -41.78,
+    "s2b_vs_static_dmdd_pp": 7.4,
+    "s2b_avg_beta": 1.2158,
+    "acf_abs_r_lag5": 0.1884,
+    "hv10_rv10_r2_nonov": 0.2752,
+    "hv10_rv10_slope_nonov": 0.5244,
+    "hv10_sd_pp": 10.59
+  },
+  "rolling_10y": {
+    "kf_qlike": 0.4073,
+    "vol_regime_dsharpe": 0.515,
+    "s2b_vs_static_dsharpe_5bp": 0.0845,
+    "s2b_vs_static_dmdd_pp": 9.23
+  }
+}

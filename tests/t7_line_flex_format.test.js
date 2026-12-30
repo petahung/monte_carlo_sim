@@ -282,3 +282,146 @@ test("T7-5: sendLineMessage falls back to plain text when Flex push returns HTTP
   assert.equal(res.code, 200);
   assert.deepEqual(calls, ["flex", "text"]);
 });
+
+test("T7-6: Strategy health JSON parser validates repo snapshot and rejects malformed input", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { ctx } = loadGasContext();
+
+  const raw = fs.readFileSync(path.join(__dirname, "..", "data", "strategy_health_latest.json"), "utf8");
+  const parsed = ctx.parseStrategyHealthJson_(raw);
+  assert.ok(parsed, "repo data/strategy_health_latest.json must parse cleanly");
+  assert.ok(["GREEN", "YELLOW", "RED"].includes(parsed.status));
+  assert.match(parsed.as_of_date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(typeof parsed.rolling_5y.kf_qlike, "number");
+  assert.equal(typeof parsed.rolling_5y.acf_abs_r_lag5, "number");
+
+  assert.equal(ctx.parseStrategyHealthJson_("not json"), null);
+  assert.equal(ctx.parseStrategyHealthJson_('{"status":"UNKNOWN","as_of_date":"2026-12-28"}'), null);
+  assert.equal(ctx.parseStrategyHealthJson_('{"status":"GREEN","as_of_date":"bad-date"}'), null);
+});
+
+test("T7-7: Daily overview 1-line health pill and quarterly health Flex/Text cards pass LINE schema", () => {
+  const { ctx } = loadGasContext();
+  const baseHealth = {
+    schema_version: 1,
+    as_of_date: "2026-12-28",
+    status: "GREEN",
+    prev_status: "NONE",
+    status_changed: false,
+    triggers_5y: [],
+    rolling_5y: {
+      kf_qlike: 0.2400,
+      kf_qlike_full: 0.3000,
+      vol_regime_dsharpe: 0.4200,
+      vol_low_sharpe: 0.60,
+      vol_high_sharpe: 0.18,
+      s2b_vs_static_dsharpe_5bp: 0.0700,
+      s2b_vs_static_dsharpe_20bp: 0.0500,
+      s2b_mdd_pct: -35.0,
+      s2b_vs_static_dmdd_pp: 7.0,
+      acf_abs_r_lag5: 0.19,
+      hv10_rv10_r2_nonov: 0.28,
+      hv10_sd_pp: 10.5,
+    },
+  };
+
+  // Daily overview includes 1-line health status
+  const overviewParams = {
+    shortDate: "2026-12-29",
+    weekdayShort: "週二",
+    betas: [{ account: "Acct1", beta: 1.000 }],
+    marketCtx: null,
+    vxnWarn: "",
+    staleCalendarDays: 5,
+    strategyHealth: baseHealth,
+  };
+  const overviewFlex = ctx.buildDailyOverviewFlex_(overviewParams);
+  assertValidFlexMessage(overviewFlex);
+  assert.ok(JSON.stringify(overviewFlex).includes("GREEN (2026-12-28)"));
+  const overviewText = ctx.buildDailyOverviewText_(overviewParams);
+  assert.ok(overviewText.includes("策略健康度：🟢 GREEN（2026-12-28）"));
+
+  // Quarterly diagnostic cards for GREEN, YELLOW, RED
+  for (const variant of [
+    baseHealth,
+    Object.assign({}, baseHealth, {
+      status: "YELLOW",
+      prev_status: "GREEN",
+      status_changed: true,
+      triggers_5y: ["P1_QLIKE_DEGRADE"],
+    }),
+    Object.assign({}, baseHealth, {
+      status: "RED",
+      prev_status: "YELLOW",
+      status_changed: true,
+      triggers_5y: ["P1_QLIKE_DEGRADE", "P2_VOL_REGIME_INVERT"],
+    }),
+  ]) {
+    const flex = ctx.buildStrategyHealthFlex_(variant);
+    assertValidFlexMessage(flex);
+    const text = ctx.buildStrategyHealthText_(variant);
+    assert.ok(text.includes(variant.status));
+    assert.ok(text.includes("0.2400"));
+    assert.ok(text.includes("ACF|r|5 0.19"));
+    if (variant.triggers_5y.length > 0) {
+      assert.ok(JSON.stringify(flex).includes("觸發項目"));
+      assert.ok(text.includes("P1 波動預測退化"));
+    }
+  }
+});
+
+test("T7-8: checkAndNotifyStrategyHealth_ deduplicates via LastHealthNotifiedKey and retries on send failure", () => {
+  const { ctx } = loadGasContext();
+  const store = {};
+  let sendShouldSucceed = false;
+  let sendCalls = 0;
+
+  ctx.Logger = { log: () => {} };
+  ctx.PropertiesService = {
+    getScriptProperties: () => ({
+      getProperty: (k) => (k in store ? store[k] : ""),
+      setProperty: (k, v) => { store[k] = String(v); },
+    }),
+  };
+  ctx.sendLineMessage = () => {
+    sendCalls += 1;
+    return { success: sendShouldSucceed, code: sendShouldSucceed ? 200 : 500 };
+  };
+
+  const h1 = {
+    as_of_date: "2026-12-28",
+    status: "GREEN",
+    prev_status: "NONE",
+    status_changed: false,
+    triggers_5y: [],
+    rolling_5y: { kf_qlike: 0.24, kf_qlike_full: 0.30 },
+  };
+
+  // 1. Failed send must NOT persist key (allows retry next run)
+  const rFail = ctx.checkAndNotifyStrategyHealth_(h1, "U_TEST");
+  assert.equal(rFail.notified, false);
+  assert.equal(rFail.reason, "send_failed");
+  assert.equal(store.LastHealthNotifiedKey, undefined);
+
+  // 2. Successful send persists key
+  sendShouldSucceed = true;
+  const rOk = ctx.checkAndNotifyStrategyHealth_(h1, "U_TEST");
+  assert.equal(rOk.notified, true);
+  assert.equal(store.LastHealthNotifiedKey, "2026-12-28|GREEN");
+  assert.equal(sendCalls, 2);
+
+  // 3. Same date & status is deduplicated (no push)
+  const rDup = ctx.checkAndNotifyStrategyHealth_(h1, "U_TEST");
+  assert.equal(rDup.notified, false);
+  assert.equal(rDup.reason, "already_notified");
+  assert.equal(sendCalls, 2);
+
+  // 4. Status change triggers new push and updates key
+  const hYellow = Object.assign({}, h1, { status: "YELLOW", triggers_5y: ["P1_QLIKE_DEGRADE"] });
+  const rChg = ctx.checkAndNotifyStrategyHealth_(hYellow, "U_TEST");
+  assert.equal(rChg.notified, true);
+  assert.equal(store.LastHealthNotifiedKey, "2026-12-28|YELLOW|P1_QLIKE_DEGRADE");
+  assert.equal(sendCalls, 3);
+});
+

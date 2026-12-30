@@ -25,6 +25,8 @@
 | `StockerXOutputSheetID` | 選填 | 轉譯輸出之資產配置試算表 ID（未填時首次執行 `buildStockerXAllocationSheet()` 會自動於 `StockerXFolderID` 內建立並回存；絕不覆寫 `MainSheetID` 原表） |
 
 > **StockerX 轉譯規則**：每日排程呼叫 `syncPortfolioFromDrive_()`（手動強制重算可呼叫 `syncPortfolioNow()`／`buildStockerXAllocationSheet(true)`），以 `Script Properties` 內自動維護的 `LastTranslatedFileID_<Account>` 去重，將 `District = CRYPTO` 拆分至獨立 `Crypto` 分頁，主帳戶分頁僅保留持倉股數並於底部附上**手動現金與場外負債列**（台幣／美金定存、房貸、信貸、股票質押，負債請填負數以正確計入淨資產 Beta），日後更新 CSV 重新轉譯時會自動保留您手動填入的現金／負債與 Beta 上下限。
+>
+> **策略健康度 LINE 通知（方案 A）**：每日總覽自動讀取 GitHub `data/strategy_health_latest.json` 並於底部附上一行燈號摘要（抓取失敗時靜默降級，不影響每日監控）；每當季度報告更新或燈號／觸發項變動時，以自動維護之 `LastHealthNotifiedKey` 去重，額外推播一次完整三支柱與波動率叢聚診斷卡片至主要帳戶。
 
 ---
 
