@@ -4015,11 +4015,51 @@ function formatWebhookHelpText_(sender, bundle) {
   return lines.join("\n");
 }
 
+function sanitizeWebhookLogCell_(rawVal) {
+  const s = String(rawVal === null || rawVal === undefined ? "" : rawVal).slice(0, 200);
+  return /^[=+\-@]/.test(s) ? ("'" + s) : s;
+}
+
+/**
+ * Pure row builder for optional LINE Webhook audit log (`WebhookLogSheetID`).
+ * Columns: [Timestamp, userId, AccountOrUnauthorized, EventType, MessageOrData, CommandType]
+ */
+function buildWebhookLogRow_(timestamp, userId, sender, evType, rawText, cmdType) {
+  return [
+    timestamp,
+    sanitizeWebhookLogCell_(userId),
+    (sender && sender.authorized) ? String(sender.account || "") : "UNAUTHORIZED",
+    sanitizeWebhookLogCell_(evType || ""),
+    sanitizeWebhookLogCell_(rawText || ""),
+    sanitizeWebhookLogCell_(cmdType || "")
+  ];
+}
+
+/**
+ * Opt-in audit logger for LINE Webhook events.
+ * Default OFF: returns immediately with zero overhead when `WebhookLogSheetID` is unset.
+ * Never throws or logs secret IDs so it can never disrupt `doPost()`.
+ */
+function appendWebhookAuditLog_(userId, sender, evType, rawText, cmdType) {
+  const logSheetId = getProp_("WebhookLogSheetID", false);
+  if (!logSheetId) return false;
+  try {
+    const logSS = SpreadsheetApp.openById(logSheetId);
+    const logSh = logSS.getSheetByName("Line") || logSS.getActiveSheet();
+    logSh.appendRow(buildWebhookLogRow_(new Date(), userId, sender, evType, rawText, cmdType));
+    return true;
+  } catch (logErr) {
+    Logger.log("Warn: Webhook audit log write failed: " + logErr.toString());
+    return false;
+  }
+}
+
 /**
  * LINE Messaging API Webhook entry point.
  * - Always returns HTTP 200 `{ ok: true }` (required by LINE Webhook verify ping).
  * - Strictly ignores events from non-whitelisted LINE userIds.
  * - Supports Rich Menu "文字" (`message.text`) and "Postback" (`postback.data`) actions.
+ * - Optional opt-in audit log when `WebhookLogSheetID` Script Property is configured (default OFF).
  */
 function doPost(e) {
   try {
@@ -4045,22 +4085,27 @@ function doPost(e) {
       const ev = events[i];
       if (!ev || !ev.source || !ev.source.userId) continue;
 
-      const sender = resolveLineWebhookSender_(ev.source.userId, bundle);
-      if (!sender.authorized) {
-        // Silent fail-closed for non-whitelisted users
-        continue;
-      }
-
       let rawText = "";
+      let supportedEvent = false;
       if (ev.type === "message" && ev.message && ev.message.type === "text") {
         rawText = String(ev.message.text || "");
+        supportedEvent = true;
       } else if (ev.type === "postback" && ev.postback && ev.postback.data) {
         rawText = String(ev.postback.data || "");
-      } else {
-        continue;
+        supportedEvent = true;
       }
 
-      const cmd = parseLineWebhookCommand_(rawText, sender, bundle);
+      const sender = resolveLineWebhookSender_(ev.source.userId, bundle);
+      const cmd = (sender.authorized && supportedEvent)
+        ? parseLineWebhookCommand_(rawText, sender, bundle)
+        : { type: sender.authorized ? "ignored" : "unauthorized" };
+
+      appendWebhookAuditLog_(ev.source.userId, sender, ev.type, rawText, cmd.type);
+
+      if (!sender.authorized || !supportedEvent) {
+        // Silent fail-closed for non-whitelisted users or non-text/postback events
+        continue;
+      }
       if (cmd.type === "ignored") continue;
 
       const replyToken = ev.replyToken ? String(ev.replyToken) : "";
