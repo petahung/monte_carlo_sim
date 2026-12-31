@@ -880,10 +880,12 @@ function onOpen() {
 }
 
 /**
- * Check if any account in `StockerXOutputSheetID` has a newer translated CSV
- * than `LastAppliedFileID_<Account>`, prompt via `ui.alert()`, and update only
- * matching holding share counts (Col G) in the Main sheet while preserving formulas,
- * formatting, and manual Cash/Loan rows.
+ * Check if any account in `StockerXFolderID` / `StockerXOutputSheetID` has a newer CSV
+ * than `LastAppliedFileID_<Account>`:
+ *  1) Automatically runs `syncPortfolioFromDrive_()` first (no need to open GAS Editor).
+ *  2) Prompts via `ui.alert()` with pending account list.
+ *  3) Updates only matching holding share counts (Col G) in the Main sheet while preserving
+ *     formulas, formatting, and manual Cash/Loan rows.
  */
 function promptAndSyncStockerXPositions() {
   const ui = SpreadsheetApp.getUi();
@@ -894,14 +896,23 @@ function promptAndSyncStockerXPositions() {
     return;
   }
 
+  const bundle = loadAccountConfigs_(ss);
+  // Step 1: Automatically translate any newer Drive StockerX CSV first
+  let autoTranslateFailed = false;
+  try {
+    syncPortfolioFromDrive_(ss, bundle);
+  } catch (syncErr) {
+    autoTranslateFailed = true;
+    Logger.log("Warn: Auto StockerX Drive translation failed: " + syncErr.toString());
+  }
+
   const outId = getProp_("StockerXOutputSheetID", false);
   if (!outId) {
-    ui.alert("找不到 Script Property：StockerXOutputSheetID，請先執行一次 StockerX 轉譯。");
+    ui.alert("找不到 Script Property：StockerXOutputSheetID，請確認已設定 StockerXFolderID 並放入 CSV。");
     return;
   }
 
   const props = PropertiesService.getScriptProperties();
-  const bundle = loadAccountConfigs_(ss);
   const pendingAccounts = [];
 
   for (let i = 0; i < bundle.list.length; i++) {
@@ -914,41 +925,142 @@ function promptAndSyncStockerXPositions() {
   }
 
   if (!pendingAccounts.length) {
-    ui.alert("目前已是最新倉位，沒有偵測到新的 StockerX 轉譯結果。");
+    ui.alert(
+      autoTranslateFailed
+        ? "⚠️ 自動轉譯 Drive CSV 未成功（請檢查 GAS 執行紀錄）；既有轉譯紀錄中沒有待同步倉位。"
+        : "目前已是最新倉位，Drive 中沒有偵測到新的 StockerX CSV。"
+    );
     return;
   }
 
   const acctNames = pendingAccounts.map(p => p.account).join("、");
+  const warnPrefix = autoTranslateFailed
+    ? "⚠️ 注意：本次自動轉譯 Drive CSV 未成功，以下僅顯示既有待同步項目。\n\n"
+    : "";
   const resp = ui.alert(
     "偵測到新版 StockerX 倉位",
-    "以下帳戶有尚未帶入的新版倉位：\n" + acctNames + "\n\n是否將這些帳戶的「當前股數（G 欄）」同步至本表？（原表公式、格式與手動現金/負債將完整保留）",
+    warnPrefix + "以下帳戶有尚未帶入的新版倉位：\n" + acctNames + "\n\n是否將這些帳戶的「當前股數（G 欄）」同步至本表？（原表公式、格式與手動現金/負債將完整保留）",
     ui.ButtonSet.YES_NO
   );
   if (resp !== ui.Button.YES) return;
 
-  const outSS = SpreadsheetApp.openById(outId);
-  const summaryLines = [];
+  const applied = applyPendingStockerXPositions_(ss, bundle, "", true);
+  ui.alert("同步完成", formatPositionSyncSummary_(applied), ui.ButtonSet.OK);
+}
 
-  for (let i = 0; i < pendingAccounts.length; i++) {
-    const acct = pendingAccounts[i].account;
+/**
+ * Shared headless StockerX position sync (used by both Sheets menu & LINE Webhook `同步倉位`).
+ * - Optionally runs `syncPortfolioFromDrive_()` first unless `skipTranslate` is true.
+ *   (Note: `syncPortfolioFromDrive_()` refreshes the shared Drive output sheet across accounts,
+ *    while `targetAccount` restricts Main-sheet writes and reply output to the requested account.)
+ * - Updates only Col G matching tickers for accounts with `LastTranslatedFileID_<Acct> !== LastAppliedFileID_<Acct>`.
+ * - Flushes spreadsheet and reads back recalculated `CurrentBeta`.
+ */
+function applyPendingStockerXPositions_(ss, bundle, targetAccount, skipTranslate) {
+  if (!skipTranslate) {
+    syncPortfolioFromDrive_(ss, bundle);
+  }
+  const outId = getProp_("StockerXOutputSheetID", false);
+  if (!outId) {
+    return { ok: false, error: "NO_OUTPUT_SHEET", results: [] };
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  const pending = [];
+  for (let i = 0; i < bundle.list.length; i++) {
+    const acct = bundle.list[i].account;
+    if (targetAccount && acct !== targetAccount) continue;
+    const translatedId = props.getProperty("LastTranslatedFileID_" + acct) || "";
+    const appliedId = props.getProperty("LastAppliedFileID_" + acct) || "";
+    if (translatedId && translatedId !== appliedId) {
+      pending.push({ account: acct, fileId: translatedId });
+    }
+  }
+
+  if (!pending.length) {
+    return { ok: true, results: [] };
+  }
+
+  const outSS = SpreadsheetApp.openById(outId);
+  const results = [];
+
+  for (let i = 0; i < pending.length; i++) {
+    const acct = pending[i].account;
     const dstSh = ss.getSheetByName(acct);
     const srcSh = outSS.getSheetByName(acct);
     if (!dstSh || !srcSh) {
-      summaryLines.push("• " + acct + "：略過（找不到對應分頁）");
+      results.push({ account: acct, skipped: true, reason: "找不到對應分頁", updated: 0, changes: [], missingInMain: [], newBeta: null });
       continue;
     }
 
-    const result = syncSharesOnly_(srcSh, dstSh);
-    props.setProperty("LastAppliedFileID_" + acct, pendingAccounts[i].fileId);
-
-    let line = "• " + acct + "：已更新 " + result.updated + " 檔標的股數";
-    if (result.missingInMain.length) {
-      line += "（原表尚無此代碼，請視需要手動新增：" + result.missingInMain.join(", ") + "）";
-    }
-    summaryLines.push(line);
+    const res = syncSharesOnly_(srcSh, dstSh);
+    props.setProperty("LastAppliedFileID_" + acct, pending[i].fileId);
+    results.push({
+      account: acct,
+      skipped: false,
+      updated: res.updated,
+      changes: res.changes || [],
+      missingInMain: res.missingInMain || [],
+      newBeta: null
+    });
   }
 
-  ui.alert("同步完成", summaryLines.join("\n"), ui.ButtonSet.OK);
+  SpreadsheetApp.flush();
+  for (let i = 0; i < results.length; i++) {
+    if (results[i].skipped) continue;
+    const sh = ss.getSheetByName(results[i].account);
+    const b = numOr_(readTabNamedValue_(ss, sh, results[i].account, "CurrentBeta"), NaN);
+    results[i].newBeta = isFinite(b) ? Number(b.toFixed(3)) : null;
+  }
+
+  return { ok: true, results: results };
+}
+
+/**
+ * Pure Traditional Chinese formatter for StockerX position sync results
+ * (shared by Sheets `ui.alert` and LINE Webhook `同步倉位` Reply).
+ */
+function formatPositionSyncSummary_(syncRes) {
+  if (!syncRes || !syncRes.ok) {
+    if (syncRes && syncRes.error === "NO_OUTPUT_SHEET") {
+      return "⚠️ 尚未設定 StockerXFolderID / StockerXOutputSheetID，無法執行倉位同步。";
+    }
+    return "⚠️ 倉位同步失敗，請稍後再試。";
+  }
+  const list = Array.isArray(syncRes.results) ? syncRes.results : [];
+  if (!list.length) {
+    return "✅ 所有帳戶皆已同步至最新 StockerX CSV，無需更新。";
+  }
+
+  const lines = ["🔄 StockerX 倉位同步結果"];
+  let anyChanged = false;
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i];
+    if (r.skipped) {
+      lines.push("• " + r.account + "：略過（" + (r.reason || "異常") + "）");
+      continue;
+    }
+    const betaPart = (r.newBeta !== null && isFinite(r.newBeta)) ? ("｜新 Beta " + r.newBeta.toFixed(3)) : "";
+    lines.push("• " + r.account + "：更新 " + r.updated + " 檔" + betaPart);
+    if (r.changes && r.changes.length) {
+      anyChanged = true;
+      const shown = r.changes.slice(0, 6);
+      for (let j = 0; j < shown.length; j++) {
+        const ch = shown[j];
+        lines.push("  - " + ch.code + "：" + formatInt_(ch.oldShares) + " → " + formatInt_(ch.newShares));
+      }
+      if (r.changes.length > 6) {
+        lines.push("  - …等共 " + r.changes.length + " 檔變動");
+      }
+    }
+    if (r.missingInMain && r.missingInMain.length) {
+      lines.push("  ⚠️ 原表尚無代碼（請手動新增）：" + r.missingInMain.join(", "));
+    }
+  }
+  if (anyChanged) {
+    lines.push("💡 若有買賣交割，請確認手動現金/負債列是否同步更新。");
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -972,12 +1084,13 @@ function syncSharesOnly_(srcSh, dstSh) {
   }
 
   const dstLastRow = dstSh.getLastRow();
-  if (dstLastRow < 6) return { updated: 0, missingInMain: Object.keys(srcMap) };
+  if (dstLastRow < 6) return { updated: 0, changes: [], missingInMain: Object.keys(srcMap) };
 
   const dstCodes = dstSh.getRange(6, 1, dstLastRow - 5, 1).getValues();
   const dstSharesRange = dstSh.getRange(6, 7, dstLastRow - 5, 1);
   const dstShares = dstSharesRange.getValues();
   const matched = {};
+  const changes = [];
   let updated = 0;
 
   for (let i = 0; i < dstCodes.length; i++) {
@@ -985,9 +1098,11 @@ function syncSharesOnly_(srcSh, dstSh) {
     if (!code || /^(CASH_|LOAN_)/i.test(code)) continue;
     if (Object.prototype.hasOwnProperty.call(srcMap, code)) {
       matched[code] = true;
+      const oldSh = sxNum_(dstShares[i][0]);
       const newSh = srcMap[code];
-      if (sxNum_(dstShares[i][0]) !== newSh) {
+      if (oldSh !== newSh) {
         dstShares[i][0] = newSh;
+        changes.push({ code: code, oldShares: oldSh, newShares: newSh });
         updated++;
       }
     }
@@ -998,7 +1113,7 @@ function syncSharesOnly_(srcSh, dstSh) {
   }
 
   const missingInMain = Object.keys(srcMap).filter(sym => !matched[sym] && Math.abs(srcMap[sym]) > 1e-8);
-  return { updated: updated, missingInMain: missingInMain };
+  return { updated: updated, changes: changes, missingInMain: missingInMain };
 }
 
 // Manual Cash & Off-Brokerage Financing/Leverage rows (preserved across CSV re-syncs)
@@ -3950,6 +4065,35 @@ function parseLineWebhookCommand_(rawText, sender, bundle) {
     return { type: "check_account", account: sender.account };
   }
 
+  // Sync StockerX positions: "同步倉位", "同步", "sync", "/sync", "sync_positions"
+  if (
+    lower === "同步倉位" || lower === "同步" || lower === "更新倉位" ||
+    lower === "sync" || lower === "/sync" || lower === "sync_positions"
+  ) {
+    return { type: "sync_positions", account: sender.isPrimary ? "" : sender.account };
+  }
+
+  // Sync specific account: "同步 Acct1", "同步Acct1", "同步倉位 Acct1", "sync Acct1"
+  const sm = text.match(/^(?:同步倉位|更新倉位|同步|sync_positions|\/?sync)\s*[:：]?\s*(.+)$/i);
+  if (sm && sm[1]) {
+    const reqRaw = String(sm[1]).trim().toLowerCase();
+    const list = (bundle && Array.isArray(bundle.list)) ? bundle.list : [];
+    let matchedAcct = null;
+    for (let i = 0; i < list.length; i++) {
+      if (String(list[i].account || "").trim().toLowerCase() === reqRaw) {
+        matchedAcct = list[i].account;
+        break;
+      }
+    }
+    if (!matchedAcct) {
+      return { type: "ignored" };
+    }
+    if (!sender.isPrimary && matchedAcct !== sender.account) {
+      return { type: "forbidden", account: matchedAcct };
+    }
+    return { type: "sync_positions", account: matchedAcct };
+  }
+
   // Exact check self
   if (lower === "檢查" || lower === "check" || lower === "/check" || lower === "再平衡檢查") {
     return { type: "check_account", account: sender.account };
@@ -3980,7 +4124,7 @@ function parseLineWebhookCommand_(rawText, sender, bundle) {
 }
 
 /**
- * Pure 60-second cooldown for heavy LINE Webhook trigger commands (`overview` / `check_account`).
+ * Pure 60-second cooldown for heavy LINE Webhook trigger commands (`overview` / `check_account` / `sync_positions`).
  */
 function evaluateWebhookThrottle_(stateMap, nowMs) {
   const map = stateMap || {};
@@ -4027,7 +4171,8 @@ function formatWebhookHelpText_(sender, bundle) {
   const lines = [
     "🤖 Beta 監控可用指令（可設為圖文選單「文字」按鈕）：",
     "• 狀態 — 秒查目前 Beta、目標與市場指標（不發推播）",
-    "• 檢查 — 立即更新市場並檢查自身帳戶再平衡"
+    "• 檢查 — 立即更新市場並檢查自身帳戶再平衡",
+    "• 同步倉位 — 自動轉譯 Drive 最新 StockerX CSV 並帶入股數"
   ];
   if (sender && sender.isPrimary) {
     lines.push("• 今日總覽 — 立即更新市場並發送全帳戶每日總覽卡片");
@@ -4035,7 +4180,7 @@ function formatWebhookHelpText_(sender, bundle) {
       ? bundle.list.map(c => c.account).filter(Boolean)
       : [];
     if (accts.length) {
-      lines.push("• 檢查 <帳戶> — 檢查指定帳戶（" + accts.join(" / ") + "）");
+      lines.push("• 檢查 <帳戶> / 同步 <帳戶> — 指定帳戶（" + accts.join(" / ") + "）");
     }
   }
   return lines.join("\n");
@@ -4169,6 +4314,40 @@ function doPost(e) {
         const statusText = formatWebhookStatusText_(cmd.account, actualBeta, evalRes, state, stale);
         if (replyToken) {
           replyLineMessage_(replyToken, statusText);
+        }
+        continue;
+      }
+
+      if (cmd.type === "sync_positions") {
+        const lock = LockService.getScriptLock();
+        if (!lock.tryLock(0)) {
+          if (replyToken) {
+            replyLineMessage_(replyToken, "⏳ 系統正在執行前一次任務，請稍候幾秒再試。");
+          }
+          continue;
+        }
+        try {
+          const now = new Date();
+          const prevState = readStateMap_(ss);
+          const throttle = evaluateWebhookThrottle_(prevState, now.getTime());
+          if (!throttle.allow) {
+            if (replyToken) {
+              replyLineMessage_(replyToken, "⏳ 觸發冷卻中，請於 " + throttle.retry_after_sec + " 秒後再試（或輸入「狀態」即時查詢）。");
+            }
+            continue;
+          }
+          const syncRes = applyPendingStockerXPositions_(ss, bundle, cmd.account, false);
+          mergeStateMap_(ss, { last_webhook_at: now.toISOString() });
+          if (replyToken) {
+            replyLineMessage_(replyToken, formatPositionSyncSummary_(syncRes));
+          }
+        } catch (syncErr) {
+          Logger.log("doPost sync_positions error: " + syncErr.toString());
+          if (replyToken) {
+            replyLineMessage_(replyToken, "⚠️ 倉位同步失敗，請稍後再試或檢查 GAS 執行紀錄。");
+          }
+        } finally {
+          lock.releaseLock();
         }
         continue;
       }
