@@ -129,3 +129,22 @@ test("T9-7: buildWebhookLogRow_ and sanitizeWebhookLogCell_ guard formula inject
   const longText = "A".repeat(250);
   assert.equal(ctx.sanitizeWebhookLogCell_(longText).length, 200);
 });
+
+test("T9-8: normalizeDateYmd_ handles Date objects from Google Sheets without false-positive stale", () => {
+  const { ctx } = loadGasContext();
+  const sheetDate = new Date(2026, 11, 30, 0, 0, 0); // local 2026-12-30
+  assert.equal(ctx.normalizeDateYmd_(sheetDate), "2026-12-30");
+  assert.equal(ctx.normalizeDateYmd_("2026/12/30"), "2026-12-30");
+  assert.equal(ctx.normalizeDateYmd_("2026-12-30"), "2026-12-30");
+  assert.equal(ctx.normalizeDateYmd_(""), "");
+
+  // Must not false-positive stale when passed a fresh JS Date object
+  assert.equal(ctx.isDataStale_(sheetDate, new Date("2026-12-31T08:00:00Z")), false);
+  // Must still detect genuinely stale Date object (>5 days old)
+  assert.equal(ctx.isDataStale_(new Date(2026, 11, 20, 0, 0, 0), new Date("2026-12-31T08:00:00Z")), true);
+
+  // evaluateNotifyThrottle_ same-day dedupe works even if last_notify_date is a Date object
+  const deduped = ctx.evaluateNotifyThrottle_({ last_notify_date: sheetDate }, "2026-12-30", Date.parse("2026-12-31T08:00:00Z"), false);
+  assert.equal(deduped.allow, false);
+  assert.equal(deduped.response.deduped, true);
+});
