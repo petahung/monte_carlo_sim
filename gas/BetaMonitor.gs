@@ -703,11 +703,37 @@ function evaluateAccountRules_(actualBeta, lowerLimit, upperLimit, state, cfg) {
   };
 }
 
+/**
+ * Normalize a date cell value (ISO string, slash date, or JS Date object from
+ * Google Sheets `getValues()`) into a canonical `YYYY-MM-DD` string.
+ */
+function normalizeDateYmd_(val) {
+  if (val === null || val === undefined || val === "") return "";
+  if (val instanceof Date || (typeof val === "object" && typeof val.getTime === "function")) {
+    if (isNaN(val.getTime())) return "";
+    if (typeof Utilities !== "undefined" && typeof Session !== "undefined") {
+      return Utilities.formatDate(val, Session.getScriptTimeZone(), "yyyy-MM-dd");
+    }
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, "0");
+    const d = String(val.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + d;
+  }
+  const s = String(val).trim();
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) {
+    return iso[1] + "-" + iso[2].padStart(2, "0") + "-" + iso[3].padStart(2, "0");
+  }
+  return s;
+}
+
 function isDataStale_(csvDateStr, nowDate) {
-  if (!csvDateStr) return true;
-  const parts = String(csvDateStr).split("-");
+  const norm = normalizeDateYmd_(csvDateStr);
+  if (!norm) return true;
+  const parts = norm.split("-");
   if (parts.length !== 3) return true;
   const csvMs = Date.UTC(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  if (!isFinite(csvMs)) return true;
   const ref = nowDate || new Date();
   const ageDays = (ref.getTime() - csvMs) / (1000 * 60 * 60 * 24);
   return ageDays > STALE_CALENDAR_DAYS;
@@ -773,7 +799,7 @@ function fetchAndPersistMarketState_(ss) {
   sig.vxn_date = vxnInfo.date;
 
   const stale = isDataStale_(sig.date, new Date());
-  const isNewTradingDay = String(prevState.last_date || "") !== sig.date;
+  const isNewTradingDay = normalizeDateYmd_(prevState.last_date) !== sig.date;
 
   const defCfg = {
     mu: 0.16, kellyK: 0.50, spread: 0.0075, lMax: 1.60,
@@ -3722,9 +3748,9 @@ function evaluateNotifyGuards_(dayOfWeek, marketCtx, force) {
  */
 function evaluateNotifyThrottle_(stateMap, marketDate, nowMs, force) {
   const map = stateMap || {};
-  const lastDate = String(map.last_notify_date || "");
+  const lastDate = normalizeDateYmd_(map.last_notify_date);
   const lastAt = String(map.last_notify_at || "");
-  if (!force && marketDate && lastDate === String(marketDate)) {
+  if (!force && marketDate && lastDate === normalizeDateYmd_(marketDate)) {
     return { allow: false, response: { ok: true, action: "notify", deduped: true, date: String(marketDate) } };
   }
   if (lastAt) {
@@ -3821,7 +3847,7 @@ function doGet(e) {
 
     const st = readStateMap_(ss);
     const state = {
-      date: String(st.last_date || ""),
+      date: normalizeDateYmd_(st.last_date),
       rf_ann: numOr_(st.rf_ann, 0.04),
       sigma_dual: numOr_(st.sigma_dual, 0.20),
       sigma_kf_sb: numOr_(st.sigma_kf_sb, 0.22)
@@ -4129,7 +4155,7 @@ function doPost(e) {
         if (!cfg) continue;
         const st = readStateMap_(ss);
         const state = {
-          date: String(st.last_date || ""),
+          date: normalizeDateYmd_(st.last_date),
           rf_ann: numOr_(st.rf_ann, 0.04),
           sigma_dual: numOr_(st.sigma_dual, 0.20),
           sigma_kf_sb: numOr_(st.sigma_kf_sb, 0.22)
