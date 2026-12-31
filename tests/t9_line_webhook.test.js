@@ -148,3 +148,44 @@ test("T9-8: normalizeDateYmd_ handles Date objects from Google Sheets without fa
   assert.equal(deduped.allow, false);
   assert.equal(deduped.response.deduped, true);
 });
+
+test("T9-9: parseLineWebhookCommand_ handles 同步倉位 / sync with primary & non-primary boundaries", () => {
+  const { ctx } = loadGasContext();
+  const primary = { authorized: true, account: "Acct1", isPrimary: true };
+  const fam = { authorized: true, account: "Acct2", isPrimary: false };
+
+  assert.deepEqual(plain(ctx.parseLineWebhookCommand_("同步倉位", primary, MOCK_BUNDLE)), { type: "sync_positions", account: "" });
+  assert.deepEqual(plain(ctx.parseLineWebhookCommand_("sync", primary, MOCK_BUNDLE)), { type: "sync_positions", account: "" });
+  assert.deepEqual(plain(ctx.parseLineWebhookCommand_("同步Acct2", primary, MOCK_BUNDLE)), { type: "sync_positions", account: "Acct2" });
+
+  // Non-primary syncs own account only, forbidden from syncing others
+  assert.deepEqual(plain(ctx.parseLineWebhookCommand_("同步倉位", fam, MOCK_BUNDLE)), { type: "sync_positions", account: "Acct2" });
+  assert.deepEqual(plain(ctx.parseLineWebhookCommand_("同步 Acct1", fam, MOCK_BUNDLE)), { type: "forbidden", account: "Acct1" });
+});
+
+test("T9-10: formatPositionSyncSummary_ formats share diffs, missing tickers, and no-op status", () => {
+  const { ctx } = loadGasContext();
+  assert.match(ctx.formatPositionSyncSummary_({ ok: true, results: [] }), /無需更新/);
+  assert.match(ctx.formatPositionSyncSummary_({ ok: false, error: "NO_OUTPUT_SHEET" }), /StockerXFolderID/);
+
+  const msg = ctx.formatPositionSyncSummary_({
+    ok: true,
+    results: [
+      {
+        account: "Acct1",
+        skipped: false,
+        updated: 2,
+        newBeta: 1.000,
+        changes: [
+          { code: "ETF1", oldShares: 1000, newShares: 2000 },
+          { code: "ETF2X", oldShares: 500, newShares: 300 },
+        ],
+        missingInMain: ["BOND1"],
+      },
+    ],
+  });
+  assert.match(msg, /Acct1：更新 2 檔｜新 Beta 1\.000/);
+  assert.match(msg, /ETF1：1,000 → 2,000/);
+  assert.match(msg, /原表尚無代碼.*BOND1/);
+  assert.match(msg, /手動現金\/負債列/);
+});
