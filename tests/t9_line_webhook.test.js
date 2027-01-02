@@ -189,3 +189,33 @@ test("T9-10: formatPositionSyncSummary_ formats share diffs, missing tickers, an
   assert.match(msg, /原表尚無代碼.*BOND1/);
   assert.match(msg, /手動現金\/負債列/);
 });
+
+test("T9-11: computeShareSyncUpdates_ updates only first occurrence of duplicate tickers and warns", () => {
+  const { ctx } = loadGasContext();
+  const srcMap = { ETF1: 2000, BOND2: 5000, NEW1: 100 };
+  const dstCodes = [["ETF1"], ["BOND2"], ["BOND2"], ["CASH_NTD"]];
+  const dstShares = [[1000], [3000], [3000], [50000]];
+
+  const plan = plain(ctx.computeShareSyncUpdates_(srcMap, dstCodes, dstShares));
+  assert.equal(plan.updated, 2);
+  assert.deepEqual(plan.nextShares, [[2000], [5000], [3000], [50000]]);
+  assert.deepEqual(plan.duplicateInMain, ["BOND2"]);
+  assert.deepEqual(plan.missingInMain, ["NEW1"]);
+  assert.equal(plan.changes.length, 2);
+
+  const summary = ctx.formatPositionSyncSummary_({
+    ok: true,
+    results: [
+      {
+        account: "Acct1",
+        skipped: false,
+        updated: plan.updated,
+        newBeta: 1.0,
+        changes: plan.changes,
+        missingInMain: plan.missingInMain,
+        duplicateInMain: plan.duplicateInMain,
+      },
+    ],
+  });
+  assert.match(summary, /偵測到重複代碼.*BOND2/);
+});

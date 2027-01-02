@@ -989,7 +989,7 @@ function applyPendingStockerXPositions_(ss, bundle, targetAccount, skipTranslate
     const dstSh = ss.getSheetByName(acct);
     const srcSh = outSS.getSheetByName(acct);
     if (!dstSh || !srcSh) {
-      results.push({ account: acct, skipped: true, reason: "找不到對應分頁", updated: 0, changes: [], missingInMain: [], newBeta: null });
+      results.push({ account: acct, skipped: true, reason: "找不到對應分頁", updated: 0, changes: [], missingInMain: [], duplicateInMain: [], newBeta: null });
       continue;
     }
 
@@ -1001,6 +1001,7 @@ function applyPendingStockerXPositions_(ss, bundle, targetAccount, skipTranslate
       updated: res.updated,
       changes: res.changes || [],
       missingInMain: res.missingInMain || [],
+      duplicateInMain: res.duplicateInMain || [],
       newBeta: null
     });
   }
@@ -1053,6 +1054,9 @@ function formatPositionSyncSummary_(syncRes) {
         lines.push("  - …等共 " + r.changes.length + " 檔變動");
       }
     }
+    if (r.duplicateInMain && r.duplicateInMain.length) {
+      lines.push("  ⚠️ 偵測到重複代碼（僅更新首列，請清理重複列）：" + r.duplicateInMain.join(", "));
+    }
     if (r.missingInMain && r.missingInMain.length) {
       lines.push("  ⚠️ 原表尚無代碼（請手動新增）：" + r.missingInMain.join(", "));
     }
@@ -1064,8 +1068,52 @@ function formatPositionSyncSummary_(syncRes) {
 }
 
 /**
+ * Pure share-update planner with duplicate-ticker guard:
+ * - Updates only the FIRST matching row for each non-manual ticker.
+ * - Flags any duplicate tickers in `duplicateInMain` without writing to subsequent rows.
+ */
+function computeShareSyncUpdates_(srcMap, dstCodes, dstShares) {
+  const nextShares = dstShares.map(row => [row[0]]);
+  const matched = {};
+  const seenCodes = {};
+  const dupMap = {};
+  const changes = [];
+  let updated = 0;
+
+  for (let i = 0; i < dstCodes.length; i++) {
+    const code = String(dstCodes[i][0] || "").trim().toUpperCase();
+    if (!code || /^(CASH_|LOAN_)/i.test(code)) continue;
+    if (seenCodes[code]) {
+      dupMap[code] = true;
+      continue;
+    }
+    seenCodes[code] = true;
+    if (Object.prototype.hasOwnProperty.call(srcMap, code)) {
+      matched[code] = true;
+      const oldSh = sxNum_(nextShares[i][0]);
+      const newSh = srcMap[code];
+      if (oldSh !== newSh) {
+        nextShares[i][0] = newSh;
+        changes.push({ code: code, oldShares: oldSh, newShares: newSh });
+        updated++;
+      }
+    }
+  }
+
+  const missingInMain = Object.keys(srcMap).filter(sym => !matched[sym] && Math.abs(srcMap[sym]) > 1e-8);
+  const duplicateInMain = Object.keys(dupMap);
+  return {
+    updated: updated,
+    nextShares: nextShares,
+    changes: changes,
+    missingInMain: missingInMain,
+    duplicateInMain: duplicateInMain
+  };
+}
+
+/**
  * Pure cell-level updater: matches ticker in Col A (row 6+) and writes
- * only non-manual holding share counts into Col G.
+ * only non-manual holding share counts into Col G (first occurrence only).
  */
 function syncSharesOnly_(srcSh, dstSh) {
   const srcVals = srcSh.getDataRange().getValues();
@@ -1084,36 +1132,23 @@ function syncSharesOnly_(srcSh, dstSh) {
   }
 
   const dstLastRow = dstSh.getLastRow();
-  if (dstLastRow < 6) return { updated: 0, changes: [], missingInMain: Object.keys(srcMap) };
+  if (dstLastRow < 6) return { updated: 0, changes: [], missingInMain: Object.keys(srcMap), duplicateInMain: [] };
 
   const dstCodes = dstSh.getRange(6, 1, dstLastRow - 5, 1).getValues();
   const dstSharesRange = dstSh.getRange(6, 7, dstLastRow - 5, 1);
   const dstShares = dstSharesRange.getValues();
-  const matched = {};
-  const changes = [];
-  let updated = 0;
+  const plan = computeShareSyncUpdates_(srcMap, dstCodes, dstShares);
 
-  for (let i = 0; i < dstCodes.length; i++) {
-    const code = String(dstCodes[i][0] || "").trim().toUpperCase();
-    if (!code || /^(CASH_|LOAN_)/i.test(code)) continue;
-    if (Object.prototype.hasOwnProperty.call(srcMap, code)) {
-      matched[code] = true;
-      const oldSh = sxNum_(dstShares[i][0]);
-      const newSh = srcMap[code];
-      if (oldSh !== newSh) {
-        dstShares[i][0] = newSh;
-        changes.push({ code: code, oldShares: oldSh, newShares: newSh });
-        updated++;
-      }
-    }
+  if (plan.updated > 0) {
+    dstSharesRange.setValues(plan.nextShares);
   }
 
-  if (updated > 0) {
-    dstSharesRange.setValues(dstShares);
-  }
-
-  const missingInMain = Object.keys(srcMap).filter(sym => !matched[sym] && Math.abs(srcMap[sym]) > 1e-8);
-  return { updated: updated, changes: changes, missingInMain: missingInMain };
+  return {
+    updated: plan.updated,
+    changes: plan.changes,
+    missingInMain: plan.missingInMain,
+    duplicateInMain: plan.duplicateInMain
+  };
 }
 
 // Manual Cash & Off-Brokerage Financing/Leverage rows (preserved across CSV re-syncs)
